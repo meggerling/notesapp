@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "testflight": "bash scripts/testflight.sh",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",

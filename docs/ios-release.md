@@ -86,6 +86,13 @@ account** to keep notes on the phone only.
 
 ## 4. Upload
 
+**From the terminal (recommended):** `npm run testflight` builds the web app, archives a release build
+with a new build number (date and time), and uploads it. It signs with the Apple ID signed in to Xcode
+(**Xcode → Settings → Accounts**); the first run creates the App Store distribution certificate and profile.
+The app record must already exist in App Store Connect (bundle ID `com.meggerling.notes`).
+
+**Or in Xcode:**
+
 1. In Xcode, choose **Any iOS Device (arm64)** as the destination.
 2. **Product → Archive**.
 3. In the Organizer that opens: **Distribute App → App Store Connect → Upload**.

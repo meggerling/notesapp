@@ -8,6 +8,7 @@
     "apps/*"
   ],
   "scripts": {
+    "testflight": "npm run testflight -w @quill/web",
     "dev": "npm run dev -w @quill/server & npm run dev -w @quill/web",
     "build": "npm run build -w @quill/web",
     "start": "npm run start -w @quill/server",
