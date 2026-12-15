@@ -29,6 +29,7 @@ export async function createNote(folderId: string | null): Promise<string> {
     trashedAt: null,
     deleted: false,
     dirty: 1,
+    baseUpdatedAt: null,
   });
   scheduleSync();
   return id;

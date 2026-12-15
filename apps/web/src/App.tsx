@@ -289,20 +289,29 @@ const SYNC_LABEL: Record<SyncState["kind"], string> = {
 
 function SyncPill({ onSignIn }: { onSignIn: () => void }) {
   const s = useSyncExternalStore(syncStatus.subscribe, syncStatus.get);
-  const title =
+  const pending = useLiveQuery(
+    async () => (await db.notes.where("dirty").equals(1).count()) + (await db.folders.where("dirty").equals(1).count()),
+    [],
+    0,
+  );
+  // Waiting changes matter when they can't go up right now; while signed in to sync.
+  const showPending = pending > 0 && (s.kind === "offline" || s.kind === "paused" || s.kind === "error" || s.kind === "signedOut");
+  const waiting = `${pending} change${pending === 1 ? "" : "s"} saved on this device, waiting to sync.`;
+  const status =
     s.kind === "local"
       ? "Not signed in. Notes are saved on this device only. Click to sign in."
       : s.kind === "signedOut"
         ? "Signed out. Click to sign in again."
       : s.kind === "offline"
-        ? "Can't reach the server. Changes are saved here and will sync when you're back online."
+        ? "No connection to the server. Keep working: changes are saved here and sync automatically when you're back online."
         : s.kind === "paused"
           ? "Work Offline is on. Changes are saved here."
           : s.kind === "error"
-            ? s.message
+            ? `The server reported a problem (${s.message}). Changes are saved here; retrying automatically.`
             : s.kind === "synced"
               ? `Last synced ${new Date(s.at).toLocaleTimeString()}`
               : "Syncing";
+  const title = showPending ? `${status} ${waiting}` : status;
   return (
     <button
       className={`sync-pill ${s.kind}`}
@@ -311,6 +320,7 @@ function SyncPill({ onSignIn }: { onSignIn: () => void }) {
     >
       <span className="dot" />
       {SYNC_LABEL[s.kind]}
+      {showPending && <span className="pending-count">· {pending} waiting</span>}
     </button>
   );
 }
