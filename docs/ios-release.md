@@ -34,7 +34,7 @@ cd apps/web && npx cap open ios
 3. In Xcode, select the **App** project → **App** target → **Signing & Capabilities**:
    - **Team**: choose your Apple ID (add it under Xcode → Settings → Accounts if it isn't there).
      A free Apple ID is enough to run on your own phone; apps signed that way expire after 7 days.
-   - **Bundle Identifier**: must be unique. Replace `com.example.quillnotes` with your own
+   - **Bundle Identifier**: must be unique. It is `com.meggerling.notes`; if you change it, change it here and
      (for example `com.yourname.quillnotes`), and set the same value as `appId` in
      `apps/web/capacitor.config.ts`.
 4. Plug in your iPhone (or use Wi-Fi pairing), pick it in the device menu at the top, and press **Run** (⌘R).
