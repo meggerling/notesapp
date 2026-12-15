@@ -153,6 +153,30 @@ export class NotesDB {
     return r ? { id: r.id, username: r.username, createdAt: r.created_at } : undefined;
   }
 
+  /**
+   * The account the old shared QUILL_TOKEN acts as: the first account, which took over the notes
+   * from before accounts existed. Once that account is deleted the old token is retired for good,
+   * so it can never start reaching whichever account is now the oldest.
+   */
+  legacyTokenOwner(): string | undefined {
+    const retired = this.db.prepare("SELECT 1 FROM meta WHERE key = 'legacy_token_retired'").get();
+    return retired ? undefined : this.firstUser()?.id;
+  }
+
+  /** Permanently deletes an account with all its notes, folders, sessions and connector link. */
+  deleteUser(userId: string) {
+    this.tx(() => {
+      if (this.legacyTokenOwner() === userId) {
+        this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legacy_token_retired', 1)").run();
+      }
+      this.db.prepare("DELETE FROM notes WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM folders WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+    });
+  }
+
   setPassword(userId: string, passwordHash: string) {
     this.db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, userId);
   }

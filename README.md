@@ -39,6 +39,9 @@ For development with hot reload: `npm run dev` (web on http://localhost:5173, AP
 - **Signing out removes that account's notes from the device** (they stay on the server). If there are
   unsynced changes, you're warned first.
 - **Changing your password signs out your other devices.**
+- **Settings → Delete Account…** permanently deletes the account with all its notes, folders, sessions
+  and connector link (after asking for the password). Deleting the first account also retires the old
+  `QUILL_TOKEN` link, so it can never reach another account.
 - Set `ALLOW_SIGNUPS=false` to stop new accounts from being created (the first account always can be).
 - Sign in with Apple, Google and Microsoft is planned.
 

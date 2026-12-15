@@ -5,6 +5,7 @@ import {
   changePassword,
   connectorInfo,
   createConnectorLink,
+  deleteAccount,
   describeError,
   revokeConnectorLink,
   signOut,
@@ -48,6 +49,7 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
               </label>
               <PasswordForm />
               <SignOutButton onDone={onClose} />
+              <DeleteAccount onDone={onClose} />
             </>
           ) : (
             <>
@@ -89,6 +91,58 @@ function SignOutButton({ onDone }: { onDone: () => void }) {
     >
       {busy ? "Checking…" : "Sign Out"}
     </button>
+  );
+}
+
+function DeleteAccount({ onDone }: { onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  if (!open) {
+    return (
+      <button className="text-btn danger" onClick={() => setOpen(true)}>
+        Delete Account…
+      </button>
+    );
+  }
+  return (
+    <form
+      className="password-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!confirm("Delete your account and all of its notes permanently? This can't be undone.")) return;
+        setBusy(true);
+        setError("");
+        try {
+          await deleteAccount(password);
+          onDone();
+        } catch (err) {
+          setError(describeError(err));
+          setBusy(false);
+        }
+      }}
+    >
+      <p className="notice">
+        This permanently deletes <strong>{settings.get().username}</strong> and every note and folder in it, on all your
+        devices. Claude and ChatGPT lose access too. This can't be undone.
+      </p>
+      <input type="text" name="username" autoComplete="username" value={settings.get().username} readOnly hidden />
+      <label className="field">
+        <span>Enter your password to confirm</span>
+        <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+      </label>
+      {error && <p className="error">{error}</p>}
+      <div className="row-buttons">
+        <button type="button" className="text-btn" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+        <button className="primary-btn small destructive" disabled={busy || !password}>
+          {busy ? "Deleting…" : "Delete Account"}
+        </button>
+      </div>
+    </form>
   );
 }
 

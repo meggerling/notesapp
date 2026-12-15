@@ -64,6 +64,16 @@ export async function signOut() {
   settings.set({ token: "", userId: "", localOnly: false, offline: false });
 }
 
+/**
+ * Permanently deletes the account on the server (notes, folders, connector link, every session),
+ * then clears this device the same way signing out does.
+ */
+export async function deleteAccount(password: string) {
+  await api("/api/me", { method: "DELETE", body: { password } });
+  await clearLocalData();
+  settings.set({ token: "", userId: "", username: "", localOnly: false, offline: false });
+}
+
 export async function changePassword(currentPassword: string, newPassword: string) {
   await api("/api/auth/password", { body: { currentPassword, newPassword } });
 }
