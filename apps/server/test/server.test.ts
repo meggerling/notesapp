@@ -8,7 +8,8 @@ import { type Note, htmlToText, markdownToHtml, noteTitle } from "@quill/shared"
 import { NotesDB } from "../src/db.ts";
 import { createApp } from "../src/app.ts";
 
-const TOKEN = "test-token";
+// Shaped like a Render-generated token: base64 with "/", "+" and "=".
+const TOKEN = "u/fnXCTk+zaKP61/cw==";
 let server: Server;
 let base: string;
 
@@ -116,9 +117,11 @@ test("MCP: full tool flow over header auth", async () => {
 });
 
 test("MCP: token-in-URL auth (for Claude.ai and ChatGPT connectors)", async () => {
-  const client = await mcpClient(`${base}/mcp/${TOKEN}`);
-  const folders = parse(await client.callTool({ name: "list_folders", arguments: {} }));
-  assert.equal(folders[0].name, "Notes");
-  await client.close();
+  for (const url of [`${base}/mcp/${encodeURIComponent(TOKEN)}`, `${base}/mcp/${TOKEN}`]) {
+    const client = await mcpClient(url);
+    const folders = parse(await client.callTool({ name: "list_folders", arguments: {} }));
+    assert.equal(folders[0].name, "Notes");
+    await client.close();
+  }
   await assert.rejects(mcpClient(`${base}/mcp/wrong-token`));
 });

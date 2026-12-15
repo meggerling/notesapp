@@ -30,7 +30,8 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
   }
 
   const mcpBase = `${s.serverUrl.replace(/\/$/, "") || location.origin}/mcp`;
-  const secretUrl = `${mcpBase}/${s.token}`;
+  // Encode so tokens containing "/", "+" or "=" survive inside a URL.
+  const secretUrl = `${mcpBase}/${encodeURIComponent(s.token)}`;
   const copy = (text: string) => void navigator.clipboard?.writeText(text);
 
   return (
@@ -141,7 +142,8 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
 function CopyField({ value, masked, onCopy }: { value: string; masked: boolean; onCopy: (v: string) => void }) {
   const [copied, setCopied] = useState(false);
   const token = settings.get().token;
-  const shown = masked && token ? value.split(token).join("•".repeat(8)) : value;
+  const dots = "•".repeat(8);
+  const shown = masked && token ? value.split(encodeURIComponent(token)).join(dots).split(token).join(dots) : value;
   return (
     <div className="copy-field">
       <code>{shown}</code>

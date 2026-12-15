@@ -40,7 +40,12 @@ export function createApp({ db, token, publicUrl, staticDir }: AppOptions) {
 
   const requireToken = (req: Request, res: Response, next: NextFunction) => {
     const header = req.header("authorization") ?? "";
-    const given = header.startsWith("Bearer ") ? header.slice(7) : (req.params.token as string | undefined) ?? "";
+    // The URL form is /mcp/<token>. Tokens may contain "/" (Render generates base64), so the
+    // route captures every remaining path segment and joins them back together.
+    const fromPath = req.params.token as string | string[] | undefined;
+    const given = header.startsWith("Bearer ")
+      ? header.slice(7)
+      : Array.isArray(fromPath) ? fromPath.join("/") : (fromPath ?? "");
     if (given && safeEqual(given, token)) return next();
     res.status(401).json({ error: "unauthorized" });
   };
@@ -88,9 +93,9 @@ export function createApp({ db, token, publicUrl, staticDir }: AppOptions) {
     void res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
 
   app.post("/mcp", requireToken, handleMcp);
-  app.post("/mcp/:token", requireToken, handleMcp);
-  app.get(["/mcp", "/mcp/:token"], mcpNotAllowed);
-  app.delete(["/mcp", "/mcp/:token"], mcpNotAllowed);
+  app.post("/mcp/*token", requireToken, handleMcp);
+  app.get(["/mcp", "/mcp/*token"], mcpNotAllowed);
+  app.delete(["/mcp", "/mcp/*token"], mcpNotAllowed);
 
   // ---- Web app ------------------------------------------------------------------
   if (staticDir && existsSync(staticDir)) {
