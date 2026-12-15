@@ -6,7 +6,7 @@
  *  - Keyboard commands to move an item up/down or to the top/bottom of its group.
  *  - A drag handle beside each item: drag to reorder, click/tap for the item menu.
  */
-import { Extension, InputRule } from "@tiptap/core";
+import { Extension, InputRule } from "@tiptap/react";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";

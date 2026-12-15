@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EditorContent, useEditor, useEditorState, type Editor as TEditor } from "@tiptap/react";
+import { EditorContent, getHTMLFromFragment, useEditor, useEditorState, type Editor as TEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
@@ -52,9 +52,13 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
     autofocus: note.body === "<h1></h1>" ? "start" : false,
     onUpdate: ({ editor }) => {
       clearTimeout(pending.current);
+      // Keep the document itself (it never changes once made) and serialize it with its
+      // own schema. The editor may already be torn down when we flush on leaving the
+      // note, and editor.getHTML() throws then: the edit was lost and the app crashed.
+      const doc = editor.state.doc;
       const save = () => {
         pending.current = undefined;
-        const html = editor.getHTML();
+        const html = getHTMLFromFragment(doc.content, doc.type.schema);
         if (html === lastSaved.current) return;
         lastSaved.current = html;
         void saveNoteBody(note.id, html);
