@@ -43,8 +43,9 @@ cd apps/web && npx cap open ios
 
 Whenever you change the web code, run `npm run ios` again and press Run in Xcode.
 
-To sync notes, open the app's **Settings** (gear) and enter your server's **https** URL and token
-(see "Deploying to Render" in the README). Without a server, notes stay on the phone.
+The app opens on the sign-in screen. Sign in or create an account to sync notes; it connects to the
+server in `apps/web/.env.ios` (change it on the sign-in screen if needed). Choose **Use without an
+account** to keep notes on the phone only.
 
 ## 3. Before submitting to the App Store
 
@@ -75,8 +76,12 @@ To sync notes, open the app's **Settings** (gear) and enter your server's **http
 - [ ] Description, keywords, support URL, category (Productivity), age rating.
 
 **App Review**
-- [ ] The app works without a server, so a reviewer can use it right away. If you want them to test
-      sync, put a test server URL and token in **App Review Information → Notes**.
+- [ ] The app works without an account (**Use without an account**), so a reviewer can use it right
+      away. To let them test sign-in and sync, create a test account and put its username and
+      password in **App Review Information → Sign-In Information**.
+- [ ] **Account deletion is required.** Apps that let people create an account must also let them
+      delete it from inside the app (guideline 5.1.1(v)). Quill doesn't have this yet: add it before
+      submitting.
 - [ ] Apps that are "just a website" get rejected (guideline 4.2). This one is fine because it works
       fully offline with bundled assets, but the more native it feels, the safer.
 
