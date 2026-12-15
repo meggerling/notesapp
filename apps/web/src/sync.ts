@@ -1,16 +1,16 @@
-import type { Folder, Note, SyncPullResponse, SyncPushResponse } from "@quill/shared";
+import { newId, noteTitle, type Folder, type Note, type PushNote, type SyncPullResponse, type SyncPushResponse } from "@quill/shared";
 import { db, getCursor, setCursor, type LocalFolder, type LocalNote } from "./db";
 import { settings } from "./settings";
-import { AuthError, api } from "./api";
+import { AuthError, ServerError, api } from "./api";
 
 export type SyncState =
   | { kind: "local" } // using the app without an account
   | { kind: "signedOut" } // the session ended; sign in again to resume syncing
   | { kind: "paused" } // user chose Work Offline
-  | { kind: "offline" } // server unreachable / no network
+  | { kind: "offline" } // no network, or the server can't be reached
   | { kind: "syncing" }
   | { kind: "synced"; at: number }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string }; // the server answered with an error
 
 let state: SyncState = { kind: "local" };
 const listeners = new Set<() => void>();
@@ -27,7 +27,10 @@ export const syncStatus = {
   },
 };
 
-/** Server copy wins unless the local copy has newer unsynced edits. */
+/**
+ * Remote changes from a pull. A note with unsynced local edits is left alone: the next push sends
+ * those edits with their base version, and the server decides (see resolveRejected).
+ */
 async function applyRemote(folders: Folder[], notes: Note[]) {
   await db.transaction("rw", db.notes, db.folders, async () => {
     for (const f of folders) {
@@ -38,11 +41,101 @@ async function applyRemote(folders: Folder[], notes: Note[]) {
     }
     for (const n of notes) {
       const local = await db.notes.get(n.id);
-      if (local?.dirty && local.updatedAt > n.updatedAt) continue;
+      if (local?.dirty) {
+        // Unknown base (edited before versions were tracked): the old rule, newest edit wins.
+        if (local.baseUpdatedAt !== undefined || local.updatedAt > n.updatedAt) continue;
+      }
       if (n.deleted) await db.notes.delete(n.id);
-      else await db.notes.put({ ...n, dirty: 0 });
+      else await db.notes.put({ ...n, dirty: 0, baseUpdatedAt: n.updatedAt });
     }
   });
+}
+
+/** Text that marks the copy of edits that couldn't be applied, in the note's title. */
+const CONFLICT_SUFFIX = " (conflicted copy)";
+
+function markConflicted(body: string): string {
+  if (/^<h1>/i.test(body)) return body.replace(/<\/h1>/i, `${CONFLICT_SUFFIX}</h1>`);
+  return `<h1>${noteTitle(body) || "Untitled"}${CONFLICT_SUFFIX}</h1>` + body;
+}
+
+/**
+ * The server sent back its own copy of these notes (`sent` is what this device uploaded). Take it;
+ * and if this device's text differs (someone else edited the note while this one was offline), keep
+ * this device's text as a new note next to it, so neither edit is lost.
+ */
+async function resolveRejected(serverNotes: Note[], sent: LocalNote[]) {
+  await db.transaction("rw", db.notes, async () => {
+    for (const r of serverNotes) {
+      const local = await db.notes.get(r.id);
+      const serverBody = r.deleted ? "" : r.body;
+      const uploaded = sent.find((s) => s.id === r.id);
+      if (local?.dirty && local.body !== serverBody && uploaded?.body === serverBody && !r.deleted) {
+        // The server took the upload (under a later timestamp) and the note was edited again since:
+        // keep the newer edits, based on the server's version.
+        await db.notes.update(r.id, { baseUpdatedAt: r.updatedAt });
+        continue;
+      }
+      if (local && !local.deleted && local.trashedAt === null && local.body !== serverBody) {
+        const t = Date.now();
+        await db.notes.add({
+          ...local,
+          id: newId(),
+          body: markConflicted(local.body),
+          pinned: false,
+          createdAt: t,
+          updatedAt: t,
+          dirty: 1,
+          baseUpdatedAt: null,
+        });
+      }
+      if (r.deleted) await db.notes.delete(r.id);
+      else await db.notes.put({ ...r, dirty: 0, baseUpdatedAt: r.updatedAt });
+    }
+  });
+}
+
+/** Small batches: on a weak connection each one that gets through is saved, instead of all or nothing. */
+const BATCH = 20;
+
+async function push() {
+  const dirtyFolders = await db.folders.where("dirty").equals(1).toArray();
+  const dirtyNotes = await db.notes.where("dirty").equals(1).toArray();
+  const toPush = (n: LocalNote): PushNote => {
+    const { dirty: _, ...rest } = n;
+    return rest;
+  };
+  const stripFolder = ({ dirty: _, ...rest }: LocalFolder): Folder => rest;
+
+  for (let i = 0; i === 0 || i < dirtyNotes.length; i += BATCH) {
+    const notes = dirtyNotes.slice(i, i + BATCH);
+    const folders = i === 0 ? dirtyFolders : [];
+    if (!notes.length && !folders.length) return;
+    const res = await api<SyncPushResponse>("/api/sync", {
+      body: { folders: folders.map(stripFolder), notes: notes.map(toPush) },
+    });
+    const rejected = new Set(res.rejected.notes.map((n) => n.id));
+    // Mark what the server took as synced. A record edited again during the upload stays dirty, but
+    // its base moves to the version just uploaded, so its next push isn't mistaken for a conflict.
+    await db.transaction("rw", db.notes, db.folders, async () => {
+      for (const s of notes) {
+        if (rejected.has(s.id)) continue;
+        const cur = await db.notes.get(s.id);
+        if (!cur) continue;
+        if (cur.updatedAt !== s.updatedAt) await db.notes.update(s.id, { baseUpdatedAt: s.updatedAt });
+        else if (cur.deleted) await db.notes.delete(s.id);
+        else await db.notes.update(s.id, { dirty: 0, baseUpdatedAt: s.updatedAt });
+      }
+      for (const s of folders) {
+        const cur = await db.folders.get(s.id);
+        if (!cur || cur.updatedAt !== s.updatedAt) continue;
+        if (cur.deleted) await db.folders.delete(s.id);
+        else await db.folders.update(s.id, { dirty: 0 });
+      }
+    });
+    await applyRemote(res.rejected.folders, []);
+    await resolveRejected(res.rejected.notes, notes);
+  }
 }
 
 let running: Promise<void> | null = null;
@@ -63,51 +156,45 @@ export function syncNow(): Promise<void> {
   return running;
 }
 
+// After a failure, try again soon, then less often: 2s, 5s, 15s, 30s, then every minute.
+const RETRY_DELAYS = [2_000, 5_000, 15_000, 30_000, 60_000];
+let failures = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleRetry() {
+  clearTimeout(retryTimer);
+  const delay = RETRY_DELAYS[Math.min(failures, RETRY_DELAYS.length - 1)];
+  failures++;
+  retryTimer = setTimeout(() => void syncNow(), delay);
+}
+
 async function syncOnce() {
+  clearTimeout(retryTimer);
   const { token, offline, localOnly } = settings.get();
   if (!token) return setState({ kind: localOnly ? "local" : "signedOut" });
   if (offline) return setState({ kind: "paused" });
-  if (!navigator.onLine) return setState({ kind: "offline" });
+  if (!navigator.onLine) return setState({ kind: "offline" }); // the "online" event resumes syncing
 
   setState({ kind: "syncing" });
   try {
     // 1. Push everything changed locally.
-    const dirtyNotes = await db.notes.where("dirty").equals(1).toArray();
-    const dirtyFolders = await db.folders.where("dirty").equals(1).toArray();
-    if (dirtyNotes.length || dirtyFolders.length) {
-      const strip = <T extends { dirty: 0 | 1 }>({ dirty: _, ...rest }: T) => rest;
-      const res = await api<SyncPushResponse>("/api/sync", {
-        body: { folders: dirtyFolders.map(strip), notes: dirtyNotes.map(strip) },
-      });
-      // Clear `dirty` only if the record wasn't edited again while we were pushing.
-      await db.transaction("rw", db.notes, db.folders, async () => {
-        const clear = async (table: typeof db.notes | typeof db.folders, sent: (LocalNote | LocalFolder)[]) => {
-          for (const s of sent) {
-            const cur = await table.get(s.id);
-            if (!cur || cur.updatedAt !== s.updatedAt) continue;
-            if ((cur as LocalNote).deleted) await table.delete(s.id);
-            else await table.update(s.id, { dirty: 0 });
-          }
-        };
-        await clear(db.notes, dirtyNotes);
-        await clear(db.folders, dirtyFolders);
-      });
-      // Server had newer copies of these: take them.
-      await applyRemote(res.rejected.folders, res.rejected.notes);
-    }
-
+    await push();
     // 2. Pull everything changed elsewhere (other devices, Claude, ChatGPT).
     const pulled = await api<SyncPullResponse>(`/api/sync?since=${await getCursor()}`);
     await applyRemote(pulled.folders, pulled.notes);
     await setCursor(pulled.cursor);
+    failures = 0;
     setState({ kind: "synced", at: Date.now() });
   } catch (e) {
     if (e instanceof AuthError) {
       // Session expired or revoked. Keep local notes and unsynced edits; they upload
       // when the same account signs in again.
       if (settings.get().token === token) settings.set({ token: "" });
-      setState({ kind: "signedOut" });
-    } else setState({ kind: "offline" }); // network failure: keep working locally, retry later
+      return setState({ kind: "signedOut" });
+    }
+    // Edits stay saved on this device either way; keep trying in the background.
+    setState(e instanceof ServerError ? { kind: "error", message: e.message } : { kind: "offline" });
+    scheduleRetry();
   }
 }
 
@@ -130,7 +217,10 @@ export async function resetForNewServer() {
 
 export function startSyncLoop() {
   void syncNow();
-  window.addEventListener("online", () => void syncNow());
+  window.addEventListener("online", () => {
+    failures = 0;
+    void syncNow();
+  });
   window.addEventListener("offline", () => {
     if (settings.get().token) setState({ kind: "offline" });
   });

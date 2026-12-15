@@ -13,6 +13,9 @@ if (isNative) {
   void CapApp.addListener("appStateChange", ({ isActive }) => isActive && void syncNow());
 }
 
+// Browsers may clear site storage under pressure; notes written offline live only there until they sync.
+if (!isNative) void navigator.storage?.persist?.().catch(() => {});
+
 void purgeOldTrash();
 startSyncLoop();
 

@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import {
   type Folder,
   type Note,
+  type PushNote,
   type SyncPullResponse,
   type SyncPushRequest,
   type SyncPushResponse,
@@ -20,7 +21,8 @@ export interface User {
 /**
  * Every write gets a monotonically increasing `seq`. Clients remember the
  * highest seq they've seen (their cursor) and pull everything newer.
- * Conflicts resolve last-writer-wins on `updatedAt`.
+ * Note edits carry the version they started from, so concurrent edits are detected (see putNote);
+ * folders, and notes from older clients, resolve last-writer-wins on `updatedAt`.
  *
  * All note and folder data is scoped to a user. Ids are random UUIDs; a write
  * to an id owned by another user is ignored, so ids can't be used to reach
@@ -273,10 +275,25 @@ export class NotesDB {
     return null;
   }
 
-  putNote(userId: string, n: Note): Note | null {
+  /**
+   * Returns the stored note when `n` wasn't stored exactly as sent (the caller hands it back to the
+   * device). With `baseUpdatedAt`, an edit is only taken if the note hasn't changed since that
+   * version; this doesn't depend on device clocks, which drift on devices that were offline.
+   */
+  putNote(userId: string, pushed: PushNote): Note | null {
+    const { baseUpdatedAt, ...rest } = pushed;
+    let n: Note = rest;
     const existing = this.db.prepare("SELECT * FROM notes WHERE id = ?").get(n.id) as any;
     if (existing && existing.user_id !== userId) return null;
-    if (existing && existing.updated_at > n.updatedAt) return NotesDB.note(existing);
+    let adjusted = false;
+    if (existing && baseUpdatedAt !== undefined) {
+      if (existing.updated_at !== baseUpdatedAt) return NotesDB.note(existing);
+      // Fast-forward from the version the device saw. Keep updatedAt increasing even if its clock is behind.
+      if (n.updatedAt <= existing.updated_at) {
+        n = { ...n, updatedAt: existing.updated_at + 1 };
+        adjusted = true;
+      }
+    } else if (existing && existing.updated_at > n.updatedAt) return NotesDB.note(existing);
     const body = n.deleted ? "" : n.body;
     this.db
       .prepare(
@@ -300,7 +317,7 @@ export class NotesDB {
         n.deleted ? 1 : 0,
         this.nextSeq(),
       );
-    return null;
+    return adjusted ? { ...n, body } : null;
   }
 
   // ---- sync -----------------------------------------------------------------

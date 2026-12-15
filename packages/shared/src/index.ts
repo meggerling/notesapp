@@ -28,13 +28,25 @@ export interface SyncPullResponse {
   cursor: number;
 }
 
+/**
+ * A note as a device uploads it. `baseUpdatedAt` is the server version this edit started from
+ * (null for a note created on the device). When the server's copy has moved on since then, someone
+ * else edited the note meanwhile (another device, Claude, ChatGPT): the server keeps its copy and
+ * sends it back, and the device keeps its own edits as a separate note rather than losing either.
+ * Older clients leave it out and get last-writer-wins on `updatedAt`.
+ */
+export type PushNote = Note & { baseUpdatedAt?: number | null };
+
 export interface SyncPushRequest {
   folders: Folder[];
-  notes: Note[];
+  notes: PushNote[];
 }
 
 export interface SyncPushResponse {
-  /** Records the server kept instead of the pushed version (server copy was newer). */
+  /**
+   * The server's copy, for records it didn't take as pushed: it was newer, it changed since the
+   * pushed edit's base, or it was stored with a later `updatedAt`. Devices adopt these.
+   */
   rejected: { folders: Folder[]; notes: Note[] };
   cursor: number;
 }
@@ -60,14 +72,35 @@ export function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/** List items can be flagged red (most urgent), yellow or green. */
+export type Priority = "red" | "yellow" | "green";
+export const PRIORITIES: readonly Priority[] = ["red", "yellow", "green"];
+/** How a flag is written in Markdown/plain text: "- [ ] 🔴 Call the bank". */
+export const PRIORITY_EMOJI: Record<Priority, string> = { red: "🔴", yellow: "🟡", green: "🟢" };
+
+/** Splits a leading flag emoji off a list item's text. */
+function takePriority(text: string): { priority: Priority | null; text: string } {
+  for (const p of PRIORITIES) {
+    const e = PRIORITY_EMOJI[p];
+    if (text.startsWith(e)) return { priority: p, text: text.slice(e.length).trimStart() };
+  }
+  return { priority: null, text };
+}
+const priorityAttr = (p: Priority | null) => (p ? ` data-priority="${p}"` : "");
+
 /** Converts note HTML to readable plain text (checklists become [ ] / [x]). */
 export function htmlToText(html: string): string {
   // An empty paragraph is a deliberate blank line; other block boundaries are single breaks.
   let s = html.replace(/<p>(\s|<br\s*\/?>)*<\/p>/gi, "\u0000");
-  // Checklist items: <li data-type="taskItem" data-checked="true">
-  s = s.replace(/<li[^>]*data-checked="true"[^>]*>/gi, "\n- [x] ");
-  s = s.replace(/<li[^>]*data-checked="false"[^>]*>/gi, "\n- [ ] ");
-  s = s.replace(/<li[^>]*>/gi, "\n- ");
+  // List items. Checklist items carry data-checked; flagged items carry data-priority.
+  s = s.replace(/<li([^>]*)>/gi, (_m, attrs: string) => {
+    const checked = /data-checked="(true|false)"/i.exec(attrs);
+    const priority = /data-priority="(red|yellow|green)"/i.exec(attrs);
+    let out = "\n- ";
+    if (checked) out += checked[1] === "true" ? "[x] " : "[ ] ";
+    if (priority) out += PRIORITY_EMOJI[priority[1] as Priority] + " ";
+    return out;
+  });
   s = s.replace(/<br\s*\/?>/gi, "\n");
   s = s.replace(/<\/(p|h[1-6]|div|blockquote|pre|ul|ol)>/gi, "\n");
   s = s.replace(/<[^>]+>/g, "");
@@ -117,15 +150,18 @@ export function markdownToHtml(md: string): string {
     if ((m = line.match(/^\s*[-*]\s+\[( |x|X)\]\s+(.*)$/))) {
       openList("task");
       const checked = m[1].toLowerCase() === "x";
+      const item = takePriority(m[2]);
       out.push(
-        `<li data-type="taskItem" data-checked="${checked}"><label><input type="checkbox"${checked ? " checked" : ""}><span></span></label><div><p>${inlineMd(m[2])}</p></div></li>`,
+        `<li data-type="taskItem" data-checked="${checked}"${priorityAttr(item.priority)}><label><input type="checkbox"${checked ? " checked" : ""}><span></span></label><div><p>${inlineMd(item.text)}</p></div></li>`,
       );
     } else if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) {
       openList("ul");
-      out.push(`<li><p>${inlineMd(m[1])}</p></li>`);
+      const item = takePriority(m[1]);
+      out.push(`<li${priorityAttr(item.priority)}><p>${inlineMd(item.text)}</p></li>`);
     } else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
       openList("ol");
-      out.push(`<li><p>${inlineMd(m[1])}</p></li>`);
+      const item = takePriority(m[1]);
+      out.push(`<li${priorityAttr(item.priority)}><p>${inlineMd(item.text)}</p></li>`);
     } else if ((m = line.match(/^(#{1,3})\s+(.*)$/))) {
       closeList();
       const level = m[1].length;

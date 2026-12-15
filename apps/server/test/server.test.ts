@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { type Note, htmlToText, markdownToHtml, noteTitle } from "@quill/shared";
+import { type Note, type PushNote, htmlToText, markdownToHtml, noteTitle } from "@quill/shared";
 import { NotesDB } from "../src/db.ts";
 import { createApp, type AppOptions } from "../src/app.ts";
 
@@ -59,7 +59,7 @@ const note = (over: Partial<Note>): Note => ({
   deleted: false,
   ...over,
 });
-const push = (token: string, notes: Note[]) => post("/api/sync", { folders: [], notes }, token).then(json);
+const push = (token: string, notes: PushNote[]) => post("/api/sync", { folders: [], notes }, token).then(json);
 const pull = (token: string, since = 0) => get(`/api/sync?since=${since}`, token).then(json);
 
 // ---------------------------------------------------------------------------------------
@@ -169,6 +169,39 @@ describe("sync", () => {
     const stale = await push(t, [{ ...n, updatedAt: 4000, body: "<p>older</p>" }]);
     assert.equal(stale.rejected.notes[0].body, "<p>newer</p>");
     assert.equal((await push(t, [{ ...n, updatedAt: 6000, body: "<p>newest</p>" }])).rejected.notes.length, 0);
+  });
+
+  test("an offline edit never silently overwrites a change made elsewhere in the meantime", async () => {
+    const t = await signup("offline-ivan");
+    const n = note({ updatedAt: 1000, body: "<p>v1</p>" });
+    await push(t, [{ ...n, baseUpdatedAt: null }]);
+    // Meanwhile another device (or Claude) edits it...
+    await push(t, [{ ...n, updatedAt: 2000, body: "<p>edited elsewhere</p>", baseUpdatedAt: 1000 }]);
+    // ...and this device comes back online with an edit made from v1, with a clock far ahead.
+    const res = await push(t, [{ ...n, updatedAt: 9_999_999, body: "<p>edited offline</p>", baseUpdatedAt: 1000 }]);
+    assert.equal(res.rejected.notes[0].body, "<p>edited elsewhere</p>", "server keeps its copy and hands it back");
+    assert.equal((await pull(t)).notes[0].body, "<p>edited elsewhere</p>");
+  });
+
+  test("an edit from the current version is taken even if the device clock is behind", async () => {
+    const t = await signup("offline-judy");
+    const n = note({ updatedAt: 5000, body: "<p>v1</p>" });
+    await push(t, [{ ...n, baseUpdatedAt: null }]);
+    const res = await push(t, [{ ...n, updatedAt: 3000, body: "<p>v2</p>", baseUpdatedAt: 5000 }]);
+    const stored = (await pull(t)).notes[0];
+    assert.equal(stored.body, "<p>v2</p>");
+    assert.ok(stored.updatedAt > 5000, "timestamp still moves forward");
+    assert.deepEqual(res.rejected.notes[0], stored, "the device is told the stored timestamp");
+  });
+
+  test("re-sending an upload whose reply was lost doesn't conflict with itself", async () => {
+    const t = await signup("offline-ken");
+    const n = note({ updatedAt: 1000, body: "<p>v1</p>" });
+    await push(t, [{ ...n, baseUpdatedAt: null }]);
+    const v2 = { ...n, updatedAt: 2000, body: "<p>v2</p>", baseUpdatedAt: 1000 };
+    await push(t, [v2]);
+    const again = await push(t, [v2]); // the reply never arrived, so the device tries again
+    assert.equal(again.rejected.notes[0].body, "<p>v2</p>", "same text comes back: nothing to keep apart");
   });
 
   test("users only ever see their own notes", async () => {
