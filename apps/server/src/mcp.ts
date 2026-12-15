@@ -17,7 +17,9 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
       instructions:
         "Quill Notes is the user's personal notes app (an Apple Notes-style app). " +
         "Use search_notes or list_notes to find notes, get_note to read one, and create_note / update_note to write. " +
-        "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic).",
+        "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic). " +
+        "List and checklist items can be flagged by starting their text with 🔴 (urgent), 🟡 or 🟢, " +
+        "e.g. '- [ ] 🔴 Call the bank'; flagged items are kept at the top of their list.",
     },
   );
 
@@ -141,7 +143,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
     "create_note",
     {
       title: "Create note",
-      description: "Create a new note. Content is Markdown; supports headings, lists and '- [ ] ' checklists.",
+      description: "Create a new note. Content is Markdown; supports headings, lists and '- [ ] ' checklists. " +
+        "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢.",
       inputSchema: {
         title: z.string().describe("Note title (shown as the first line)"),
         content: z.string().default("").describe("Note body in Markdown"),
