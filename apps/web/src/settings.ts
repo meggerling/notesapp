@@ -1,28 +1,44 @@
 import { Capacitor } from "@capacitor/core";
 
 export interface Settings {
-  /** Sync server base URL, e.g. https://notes.example.com. Empty = same origin. */
+  /** Sync server base URL, e.g. https://notes.example.com. */
   serverUrl: string;
-  /** Access token printed by the server on startup. Empty = local-only mode. */
+  /** Session token from signing in. Empty = not signed in. */
   token: string;
+  /** Signed-in account (kept after sign-out to prefill the sign-in form). */
+  username: string;
+  userId: string;
   /** User chose "Work Offline": never contact the server. */
   offline: boolean;
+  /** User chose to use the app without an account (notes stay on this device). */
+  localOnly: boolean;
 }
 
 const KEY = "quill.settings";
 const listeners = new Set<() => void>();
 
-/** In the browser the server usually hosts the app; in the iOS app there is no origin to fall back to. */
 export const isNative = Capacitor.isNativePlatform();
-export const defaultServerUrl = isNative ? "" : location.origin;
+/**
+ * In the browser the server hosts the app, so it's the same origin. The iOS app has
+ * no origin; its server comes from VITE_SERVER_URL at build time (see .env.ios).
+ */
+export const defaultServerUrl = (import.meta.env.VITE_SERVER_URL as string | undefined) || (isNative ? "" : location.origin);
 
 function read(): Settings {
+  let s: Partial<Settings> = {};
   try {
-    const s = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { serverUrl: s.serverUrl ?? defaultServerUrl, token: s.token ?? "", offline: !!s.offline };
+    s = JSON.parse(localStorage.getItem(KEY) ?? "{}");
   } catch {
-    return { serverUrl: defaultServerUrl, token: "", offline: false };
+    /* storage unavailable or corrupt: start fresh */
   }
+  return {
+    serverUrl: s.serverUrl || defaultServerUrl,
+    token: s.token ?? "",
+    username: s.username ?? "",
+    userId: s.userId ?? "",
+    offline: !!s.offline,
+    localOnly: !!s.localOnly,
+  };
 }
 
 let current = read();
@@ -43,7 +59,3 @@ export const settings = {
     return () => void listeners.delete(l);
   },
 };
-
-export function apiUrl(path: string): string {
-  return current.serverUrl.replace(/\/$/, "") + path;
-}

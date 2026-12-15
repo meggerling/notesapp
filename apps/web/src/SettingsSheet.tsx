@@ -1,38 +1,25 @@
-import { useState, useSyncExternalStore } from "react";
-import { settings, isNative } from "./settings";
-import { resetForNewServer, syncNow } from "./sync";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { settings } from "./settings";
+import {
+  type ConnectorInfo,
+  changePassword,
+  connectorInfo,
+  createConnectorLink,
+  describeError,
+  revokeConnectorLink,
+  signOut,
+  unsyncedCount,
+} from "./account";
 
-export function SettingsSheet({ onClose }: { onClose: () => void }) {
+export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSignIn: () => void }) {
   const s = useSyncExternalStore(settings.subscribe, settings.get);
-  const [url, setUrl] = useState(s.serverUrl);
-  const [token, setToken] = useState(s.token);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [showSecret, setShowSecret] = useState(false);
-  const connected = !!s.token;
-
-  async function connect() {
-    setBusy(true);
-    setError("");
-    const base = url.trim().replace(/\/$/, "");
-    try {
-      const res = await fetch(`${base}/api/me`, { headers: { Authorization: `Bearer ${token.trim()}` } });
-      if (res.status === 401) throw new Error("That token was rejected by the server.");
-      if (!res.ok) throw new Error(`The server responded with ${res.status}.`);
-      await resetForNewServer();
-      settings.set({ serverUrl: base, token: token.trim(), offline: false });
-      await syncNow();
-    } catch (e) {
-      setError(e instanceof TypeError ? "Couldn't reach that server. Check the URL and your connection." : String((e as Error).message));
-    } finally {
-      setBusy(false);
-    }
+  const signedIn = !!s.token;
+  let host = s.serverUrl;
+  try {
+    host = new URL(s.serverUrl).host;
+  } catch {
+    /* keep as typed */
   }
-
-  const mcpBase = `${s.serverUrl.replace(/\/$/, "") || location.origin}/mcp`;
-  // Encode so tokens containing "/", "+" or "=" survive inside a URL.
-  const secretUrl = `${mcpBase}/${encodeURIComponent(s.token)}`;
-  const copy = (text: string) => void navigator.clipboard?.writeText(text);
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
@@ -45,112 +32,220 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
         </header>
 
         <section className="sheet-section">
-          <h3>Sync</h3>
-          {connected ? (
+          <h3>Account</h3>
+          {signedIn ? (
             <>
-              <p className="muted">
-                Syncing with <strong>{s.serverUrl || location.origin}</strong>. Notes are always stored on this device
-                too, so everything keeps working offline.
+              <p className="account-line">
+                Signed in as <strong>{s.username}</strong>
+                <span className="muted"> · {host}</span>
               </p>
               <label className="switch-row">
                 <span>
                   Work Offline
-                  <small>Pause syncing. Changes are kept here and upload when you turn this off.</small>
+                  <small>Pause syncing. Changes are kept on this device and upload when you turn this off.</small>
                 </span>
                 <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} />
               </label>
-              <button
-                className="text-btn danger"
-                onClick={() => {
-                  if (confirm("Stop syncing with this server? Your notes stay on this device.")) settings.set({ token: "" });
-                }}
-              >
-                Disconnect
-              </button>
+              <PasswordForm />
+              <SignOutButton onDone={onClose} />
             </>
           ) : (
             <>
               <p className="muted">
-                Your notes are only on this device. Connect to your Quill server to sync across devices and use them from
-                Claude and ChatGPT.
+                You're using Quill without an account, so your notes are only on this device. Sign in to sync them
+                across your devices and use them from Claude and ChatGPT.
               </p>
-              <label className="field">
-                <span>Server URL</span>
-                <input
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="https://notes.example.com"
-                  inputMode="url"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                />
-              </label>
-              <label className="field">
-                <span>Access token</span>
-                <input
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  type="password"
-                  placeholder="Printed when the server starts"
-                  autoCapitalize="off"
-                />
-              </label>
-              {error && <p className="error">{error}</p>}
-              <button className="primary-btn" disabled={busy || !token.trim() || (isNative && !url.trim())} onClick={connect}>
-                {busy ? "Connecting…" : "Connect"}
+              <button className="primary-btn" onClick={onSignIn}>
+                Sign In or Create Account
               </button>
             </>
           )}
         </section>
 
-        {connected && (
-          <section className="sheet-section">
-            <h3>Claude & ChatGPT</h3>
-            <p className="muted">
-              Let AI assistants search, read and write your notes. Anyone with these links can access your notes, so
-              keep them private.
-            </p>
-            <div className="connector">
-              <strong>Claude.ai / Claude Desktop</strong>
-              <small>Settings → Connectors → Add custom connector, and paste:</small>
-              <CopyField value={secretUrl} masked={!showSecret} onCopy={copy} />
-            </div>
-            <div className="connector">
-              <strong>ChatGPT</strong>
-              <small>Settings → Apps & Connectors → Advanced → Developer mode, then Create, with no authentication:</small>
-              <CopyField value={secretUrl} masked={!showSecret} onCopy={copy} />
-            </div>
-            <div className="connector">
-              <strong>Claude Code</strong>
-              <CopyField
-                value={`claude mcp add --transport http quill ${mcpBase} --header "Authorization: Bearer ${s.token}"`}
-                masked={!showSecret}
-                onCopy={copy}
-              />
-            </div>
-            <label className="switch-row">
-              <span>Show secrets</span>
-              <input type="checkbox" checked={showSecret} onChange={(e) => setShowSecret(e.target.checked)} />
-            </label>
-          </section>
-        )}
+        {signedIn && <ConnectorSection />}
       </div>
     </div>
   );
 }
 
-function CopyField({ value, masked, onCopy }: { value: string; masked: boolean; onCopy: (v: string) => void }) {
+function SignOutButton({ onDone }: { onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="text-btn danger"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        const pending = await unsyncedCount();
+        const message = pending
+          ? `${pending} change${pending === 1 ? " hasn't" : "s haven't"} synced yet and will be lost if you sign out now. Sign out anyway?`
+          : "Sign out? Your notes will be removed from this device. They stay safe in your account.";
+        if (confirm(message)) {
+          await signOut();
+          onDone();
+        }
+        setBusy(false);
+      }}
+    >
+      {busy ? "Checking…" : "Sign Out"}
+    </button>
+  );
+}
+
+function PasswordForm() {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (!open) {
+    return (
+      <button className="text-btn" onClick={() => setOpen(true)}>
+        Change Password…
+      </button>
+    );
+  }
+  return (
+    <form
+      className="password-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setStatus(null);
+        try {
+          await changePassword(current, next);
+          setStatus({ ok: true, text: "Password changed. Your other devices have been signed out." });
+          setCurrent("");
+          setNext("");
+        } catch (err) {
+          setStatus({ ok: false, text: describeError(err) });
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {/* Hidden username lets password managers update the right saved login. */}
+      <input type="text" name="username" autoComplete="username" value={settings.get().username} readOnly hidden />
+      <label className="field">
+        <span>Current password</span>
+        <input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+      </label>
+      <label className="field">
+        <span>New password</span>
+        <input type="password" autoComplete="new-password" required minLength={8} value={next} onChange={(e) => setNext(e.target.value)} />
+        <small className="muted">At least 8 characters.</small>
+      </label>
+      {status && <p className={status.ok ? "success" : "error"}>{status.text}</p>}
+      <div className="row-buttons">
+        <button type="button" className="text-btn" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+        <button className="primary-btn small" disabled={busy}>
+          {busy ? "Saving…" : "Change Password"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ConnectorSection() {
+  const [info, setInfo] = useState<ConnectorInfo | null | undefined>(undefined);
+  const [fresh, setFresh] = useState<{ key: string; mcpUrl: string } | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    connectorInfo()
+      .then(setInfo)
+      .catch((e) => setError(describeError(e)));
+  }, []);
+
+  const create = async () => {
+    if (info && !confirm("Replace your connector link? The current link will stop working, so you'll need to update it in Claude and ChatGPT.")) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await createConnectorLink();
+      setFresh(r);
+      setInfo({ createdAt: Date.now() });
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async () => {
+    if (!confirm("Turn off your connector link? Claude and ChatGPT will lose access to your notes.")) return;
+    try {
+      await revokeConnectorLink();
+      setInfo(null);
+      setFresh(null);
+    } catch (e) {
+      setError(describeError(e));
+    }
+  };
+
+  const mcpBase = fresh ? fresh.mcpUrl.slice(0, fresh.mcpUrl.lastIndexOf("/")) : "";
+
+  return (
+    <section className="sheet-section">
+      <h3>Claude & ChatGPT</h3>
+      <p className="muted">
+        Let AI assistants search, read and write your notes through a private link. Anyone with the link can reach your
+        notes, so keep it to yourself.
+      </p>
+
+      {fresh ? (
+        <>
+          <p className="notice">Copy your link now. For your security it won't be shown again.</p>
+          <div className="connector">
+            <strong>Claude.ai and ChatGPT</strong>
+            <small>
+              Claude: Settings → Connectors → Add custom connector. ChatGPT: Settings → Apps & Connectors → Create (no
+              authentication).
+            </small>
+            <CopyField value={fresh.mcpUrl} />
+          </div>
+          <div className="connector">
+            <strong>Claude Code</strong>
+            <CopyField value={`claude mcp add --transport http quill ${mcpBase} --header "Authorization: Bearer ${fresh.key}"`} />
+          </div>
+        </>
+      ) : info ? (
+        <p className="account-line">
+          Connector link created {new Date(info.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" })}.
+        </p>
+      ) : null}
+
+      {error && <p className="error">{error}</p>}
+
+      {info !== undefined && (
+        <div className="row-buttons start">
+          <button className={info ? "text-btn" : "primary-btn small"} disabled={busy} onClick={create}>
+            {busy ? "Creating…" : info ? "Replace Link…" : "Create Connector Link"}
+          </button>
+          {info && (
+            <button className="text-btn danger" onClick={revoke}>
+              Turn Off
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CopyField({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
-  const token = settings.get().token;
-  const dots = "•".repeat(8);
-  const shown = masked && token ? value.split(encodeURIComponent(token)).join(dots).split(token).join(dots) : value;
   return (
     <div className="copy-field">
-      <code>{shown}</code>
+      <code>{value}</code>
       <button
         className="text-btn"
         onClick={() => {
-          onCopy(value);
+          void navigator.clipboard?.writeText(value);
           setCopied(true);
           setTimeout(() => setCopied(false), 1500);
         }}

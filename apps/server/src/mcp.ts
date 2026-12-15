@@ -9,7 +9,8 @@ import type { NotesDB } from "./db.ts";
  * the shape ChatGPT uses for deep research and company knowledge; the rest are
  * full read/write tools.
  */
-export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
+/** Builds the MCP server for one user; every tool only sees that user's notes. */
+export function createMcpServer(db: NotesDB, userId: string, publicUrl: string): McpServer {
   const server = new McpServer(
     { name: "quill-notes", version: "0.1.0" },
     {
@@ -22,7 +23,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
 
   const noteUrl = (id: string) => `${publicUrl}/#/note/${id}`;
   const folderName = (id: string | null) =>
-    id ? (db.listFolders().find((f) => f.id === id)?.name ?? "Notes") : "Notes";
+    id ? (db.listFolders(userId).find((f) => f.id === id)?.name ?? "Notes") : "Notes";
   const summary = (n: Note) => ({
     id: n.id,
     title: noteTitle(n.body),
@@ -36,7 +37,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
 
   const resolveFolder = (folder?: string): { id: string | null } | { error: string } => {
     if (!folder || folder.toLowerCase() === "notes") return { id: null };
-    const f = db.findFolder(folder);
+    const f = db.findFolder(userId, folder);
     return f ? { id: f.id } : { error: `No folder named "${folder}". Use list_folders or create_folder first.` };
   };
 
@@ -51,7 +52,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ query }) =>
-      json({ results: db.searchNotes(query, 20).map((n) => ({ id: n.id, title: noteTitle(n.body), url: noteUrl(n.id) })) }),
+      json({ results: db.searchNotes(userId, query, 20).map((n) => ({ id: n.id, title: noteTitle(n.body), url: noteUrl(n.id) })) }),
   );
 
   server.registerTool(
@@ -63,7 +64,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ id }) => {
-      const n = db.getNote(id);
+      const n = db.getNote(userId, id);
       if (!n) return fail(`Note ${id} not found`);
       return json({
         id: n.id,
@@ -85,7 +86,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async () => json([{ id: null, name: "Notes" }, ...db.listFolders().map((f) => ({ id: f.id, name: f.name }))]),
+    async () => json([{ id: null, name: "Notes" }, ...db.listFolders(userId).map((f) => ({ id: f.id, name: f.name }))]),
   );
 
   server.registerTool(
@@ -106,7 +107,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
         if ("error" in r) return fail(r.error);
         folderId = r.id;
       }
-      return json(db.listNotes({ folderId, limit: limit ?? 30 }).map(summary));
+      return json(db.listNotes(userId, { folderId, limit: limit ?? 30 }).map(summary));
     },
   );
 
@@ -118,7 +119,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
       inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() },
       annotations: { readOnlyHint: true },
     },
-    async ({ query, limit }) => json(db.searchNotes(query, limit ?? 20).map(summary)),
+    async ({ query, limit }) => json(db.searchNotes(userId, query, limit ?? 20).map(summary)),
   );
 
   server.registerTool(
@@ -130,7 +131,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ id }) => {
-      const n = db.getNote(id);
+      const n = db.getNote(userId, id);
       if (!n) return fail(`Note ${id} not found`);
       return json({ ...summary(n), trashed: n.trashedAt !== null, content: htmlToText(n.body), url: noteUrl(n.id) });
     },
@@ -162,7 +163,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
         trashedAt: null,
         deleted: false,
       };
-      db.putNote(note);
+      db.putNote(userId, note);
       return json({ created: summary(note), url: noteUrl(note.id) });
     },
   );
@@ -184,7 +185,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
       },
     },
     async ({ id, mode, content, title, folder, pinned }) => {
-      const n = db.getNote(id);
+      const n = db.getNote(userId, id);
       if (!n) return fail(`Note ${id} not found`);
       const next: Note = { ...n, updatedAt: Math.max(Date.now(), n.updatedAt + 1) };
       if (mode === "replace" && (content !== undefined || title !== undefined)) {
@@ -198,7 +199,7 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
         next.folderId = r.id;
       }
       if (pinned !== undefined) next.pinned = pinned;
-      db.putNote(next);
+      db.putNote(userId, next);
       return json({ updated: summary(next), content: htmlToText(next.body) });
     },
   );
@@ -212,10 +213,10 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
       annotations: { destructiveHint: true },
     },
     async ({ id }) => {
-      const n = db.getNote(id);
+      const n = db.getNote(userId, id);
       if (!n) return fail(`Note ${id} not found`);
       const now = Math.max(Date.now(), n.updatedAt + 1);
-      db.putNote({ ...n, trashedAt: now, updatedAt: now });
+      db.putNote(userId, { ...n, trashedAt: now, updatedAt: now });
       return json({ trashed: noteTitle(n.body) });
     },
   );
@@ -228,10 +229,10 @@ export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
       inputSchema: { name: z.string().min(1) },
     },
     async ({ name }) => {
-      const existing = db.findFolder(name);
+      const existing = db.findFolder(userId, name);
       if (existing) return json({ id: existing.id, name: existing.name, alreadyExisted: true });
       const f = { id: newId(), name: name.trim(), updatedAt: Date.now(), deleted: false };
-      db.putFolder(f);
+      db.putFolder(userId, f);
       return json({ id: f.id, name: f.name });
     },
   );

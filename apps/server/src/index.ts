@@ -1,5 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NotesDB } from "./db.ts";
@@ -11,32 +10,26 @@ const DATA_DIR = resolve(process.env.DATA_DIR ?? join(here, "../../../data"));
 // RENDER_EXTERNAL_URL is set automatically on Render.
 const PUBLIC_URL = (process.env.PUBLIC_URL ?? process.env.RENDER_EXTERNAL_URL ?? `http://localhost:${PORT}`).replace(/\/$/, "");
 const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(here, "../../web/dist"));
+// Set ALLOW_SIGNUPS=false to stop new accounts being created (the first account always can be).
+const ALLOW_SIGNUPS = (process.env.ALLOW_SIGNUPS ?? "true").toLowerCase() !== "false";
 
 mkdirSync(DATA_DIR, { recursive: true });
 
-// The access token: QUILL_TOKEN if set, otherwise generated once and kept in the data dir.
-function loadToken(): string {
-  if (process.env.QUILL_TOKEN) return process.env.QUILL_TOKEN;
-  const file = join(DATA_DIR, "token");
-  if (existsSync(file)) return readFileSync(file, "utf8").trim();
-  const token = randomBytes(24).toString("base64url");
-  writeFileSync(file, token + "\n", { mode: 0o600 });
-  return token;
-}
-
-const token = loadToken();
 const db = new NotesDB(join(DATA_DIR, "notes.db"));
-const app = createApp({ db, token, publicUrl: PUBLIC_URL, staticDir: STATIC_DIR });
-
-// Only print the token if it was generated here; a token set via QUILL_TOKEN stays out of the logs.
-const shown = process.env.QUILL_TOKEN ? "<QUILL_TOKEN>" : token;
+const app = createApp({
+  db,
+  publicUrl: PUBLIC_URL,
+  staticDir: STATIC_DIR,
+  allowSignups: ALLOW_SIGNUPS,
+  legacyToken: process.env.QUILL_TOKEN || undefined,
+});
 
 app.listen(PORT, () => {
+  const users = db.userCount();
   console.log(`
-  Quill Notes server running
-    App:        ${PUBLIC_URL}
-    Token:      ${process.env.QUILL_TOKEN ? "(from the QUILL_TOKEN setting)" : token}
-    MCP (header auth):  ${PUBLIC_URL}/mcp        (Authorization: Bearer <token>)
-    MCP (URL auth):     ${PUBLIC_URL}/mcp/${shown}
+  Quill Notes server running at ${PUBLIC_URL}
+    Accounts: ${users}${users === 0 ? " (open the app and create the first account; it takes ownership of existing notes)" : ""}
+    Sign-ups: ${ALLOW_SIGNUPS ? "open" : "closed"}
+    AI connector links are created per account in the app: Settings → Claude & ChatGPT.
 `);
 });

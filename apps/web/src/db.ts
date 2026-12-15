@@ -8,7 +8,7 @@ export type LocalFolder = Folder & { dirty: 0 | 1 };
 export const db = new Dexie("quill-notes") as Dexie & {
   notes: EntityTable<LocalNote, "id">;
   folders: EntityTable<LocalFolder, "id">;
-  meta: EntityTable<{ key: string; value: number }, "key">;
+  meta: EntityTable<{ key: string; value: number | string }, "key">;
 };
 
 db.version(1).stores({
@@ -18,7 +18,7 @@ db.version(1).stores({
 });
 
 export async function getCursor(): Promise<number> {
-  return (await db.meta.get("cursor"))?.value ?? 0;
+  return Number((await db.meta.get("cursor"))?.value ?? 0);
 }
 
 export async function setCursor(value: number) {

@@ -1,27 +1,53 @@
-import { test, before, after } from "node:test";
+import { test, before, after, describe } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { type Note, htmlToText, markdownToHtml, noteTitle } from "@quill/shared";
 import { NotesDB } from "../src/db.ts";
-import { createApp } from "../src/app.ts";
+import { createApp, type AppOptions } from "../src/app.ts";
 
 // Shaped like a Render-generated token: base64 with "/", "+" and "=".
-const TOKEN = "u/fnXCTk+zaKP61/cw==";
+const LEGACY = "u/fnXCTk+zaKP61/cw==";
+
+async function startServer(opts: Partial<AppOptions> = {}) {
+  const app = createApp({ db: new NotesDB(":memory:"), publicUrl: "http://notes.test",
+    legacyToken: LEGACY,
+    // Every test request comes from 127.0.0.1, so lift the per-IP limit; the per-username one stays real.
+    rateLimits: { perIp: 10_000, perUsername: 10 },
+    ...opts,
+  });
+  const server: Server = app.listen(0);
+  await new Promise((r) => server.once("listening", r));
+  return { server, base: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+
 let server: Server;
 let base: string;
-
-before(async () => {
-  const app = createApp({ db: new NotesDB(":memory:"), token: TOKEN, publicUrl: "http://notes.test" });
-  server = app.listen(0);
-  await new Promise((r) => server.once("listening", r));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
+before(async () => ({ server, base } = await startServer()));
 after(() => server.close());
 
-const auth = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
+const post = (path: string, body: unknown, token?: string) =>
+  fetch(`${base}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+  });
+const get = (path: string, token?: string) =>
+  fetch(`${base}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+const json = (r: Response) => r.json() as Promise<any>;
+
+async function signup(username: string, password = "correct horse battery") {
+  const r = await post("/api/auth/signup", { username, password });
+  assert.equal(r.status, 201, `signup ${username}`);
+  return (await json(r)).token as string;
+}
+
 const note = (over: Partial<Note>): Note => ({
   id: crypto.randomUUID(),
   folderId: null,
@@ -33,33 +59,160 @@ const note = (over: Partial<Note>): Note => ({
   deleted: false,
   ...over,
 });
-const push = (body: object) => fetch(`${base}/api/sync`, { method: "POST", headers: auth, body: JSON.stringify(body) }).then((r) => r.json() as Promise<any>);
-const pull = (since: number) => fetch(`${base}/api/sync?since=${since}`, { headers: auth }).then((r) => r.json() as Promise<any>);
+const push = (token: string, notes: Note[]) => post("/api/sync", { folders: [], notes }, token).then(json);
+const pull = (token: string, since = 0) => get(`/api/sync?since=${since}`, token).then(json);
 
-test("rejects requests without the token", async () => {
-  assert.equal((await fetch(`${base}/api/sync`)).status, 401);
-  assert.equal((await fetch(`${base}/api/sync`, { headers: { Authorization: "Bearer nope" } })).status, 401);
+// ---------------------------------------------------------------------------------------
+
+describe("accounts", () => {
+  test("sign up, sign in, sign out", async () => {
+    const t1 = await signup("alice");
+    const me = await json(await get("/api/me", t1));
+    assert.equal(me.user.username, "alice");
+
+    const login = await post("/api/auth/login", { username: "ALICE", password: "correct horse battery" });
+    assert.equal(login.status, 200, "usernames are case-insensitive");
+    const t2 = (await json(login)).token;
+
+    assert.equal((await post("/api/auth/logout", {}, t2)).status, 204);
+    assert.equal((await get("/api/me", t2)).status, 401, "signed-out session no longer works");
+    assert.equal((await get("/api/me", t1)).status, 200, "other sessions are unaffected");
+  });
+
+  test("rejects bad input and duplicate usernames", async () => {
+    assert.equal((await post("/api/auth/signup", { username: "a", password: "longenough" })).status, 400);
+    assert.equal((await post("/api/auth/signup", { username: "bob smith", password: "longenough" })).status, 400);
+    assert.equal((await post("/api/auth/signup", { username: "bobby", password: "short" })).status, 400);
+    await signup("dupe");
+    const again = await post("/api/auth/signup", { username: "DUPE", password: "longenough" });
+    assert.equal(again.status, 409);
+  });
+
+  test("wrong password gives one generic message; repeated failures are rate-limited", async () => {
+    await signup("carol");
+    const r = await post("/api/auth/login", { username: "carol", password: "wrong password" });
+    assert.equal(r.status, 401);
+    assert.equal((await json(r)).error, "Incorrect username or password.");
+    const unknown = await post("/api/auth/login", { username: "nobody-here", password: "whatever1" });
+    assert.equal((await json(unknown)).error, "Incorrect username or password.", "no hint whether the user exists");
+    let status = 0;
+    for (let i = 0; i < 12 && status !== 429; i++) {
+      status = (await post("/api/auth/login", { username: "carol", password: "wrong password" })).status;
+    }
+    assert.equal(status, 429);
+  });
+
+  test("per-IP limit covers sign-ups too", async () => {
+    const s = await startServer({ rateLimits: { perIp: 3, perUsername: 10 } });
+    const statuses = [];
+    for (let i = 0; i < 4; i++) {
+      const r = await fetch(`${s.base}/api/auth/signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: `spam${i}`, password: "longenough" }),
+      });
+      statuses.push(r.status);
+    }
+    assert.deepEqual(statuses, [201, 201, 201, 429]);
+    s.server.close();
+  });
+
+  test("changing password signs out other devices", async () => {
+    const phone = await signup("dave", "first password");
+    const laptop = (await json(await post("/api/auth/login", { username: "dave", password: "first password" }))).token;
+    const bad = await post("/api/auth/password", { currentPassword: "nope nope", newPassword: "second password" }, phone);
+    assert.equal(bad.status, 401);
+    const ok = await post("/api/auth/password", { currentPassword: "first password", newPassword: "second password" }, phone);
+    assert.equal(ok.status, 200);
+    assert.equal((await get("/api/me", phone)).status, 200, "the device that changed it stays signed in");
+    assert.equal((await get("/api/me", laptop)).status, 401);
+    assert.equal((await post("/api/auth/login", { username: "dave", password: "second password" })).status, 200);
+  });
+
+  test("sign-ups can be turned off, except for the first account", async () => {
+    const s = await startServer({ allowSignups: false });
+    const signupAt = (u: string) =>
+      fetch(`${s.base}/api/auth/signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: u, password: "longenough" }),
+      });
+    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: true });
+    assert.equal((await signupAt("owner")).status, 201);
+    assert.equal((await signupAt("stranger")).status, 403);
+    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: false });
+    s.server.close();
+  });
 });
 
-test("sync: push then pull from another device", async () => {
-  const start = (await pull(0)).cursor;
-  const n = note({ body: "<h1>Groceries</h1><p>milk</p>" });
-  const res = await push({ folders: [], notes: [n] });
-  assert.equal(res.rejected.notes.length, 0);
-  const changes = await pull(start);
-  assert.equal(changes.notes.length, 1);
-  assert.equal(changes.notes[0].body, n.body);
-  assert.equal((await pull(changes.cursor)).notes.length, 0, "nothing new after cursor");
+describe("sync", () => {
+  test("requires a session", async () => {
+    assert.equal((await get("/api/sync")).status, 401);
+    assert.equal((await get("/api/sync", "qs_made_up")).status, 401);
+    assert.equal((await get("/api/sync", LEGACY)).status, 401, "the old shared token no longer opens the app");
+  });
+
+  test("push then pull from another device", async () => {
+    const t = await signup("erin");
+    const n = note({ body: "<h1>Groceries</h1><p>milk</p>" });
+    assert.equal((await push(t, [n])).rejected.notes.length, 0);
+    const other = (await json(await post("/api/auth/login", { username: "erin", password: "correct horse battery" }))).token;
+    const changes = await pull(other);
+    assert.deepEqual(changes.notes.map((x: Note) => x.body), [n.body]);
+    assert.equal((await pull(other, changes.cursor)).notes.length, 0, "nothing new after cursor");
+  });
+
+  test("last writer wins; stale writes get the server copy back", async () => {
+    const t = await signup("frank");
+    const n = note({ updatedAt: 5000, body: "<p>newer</p>" });
+    await push(t, [n]);
+    const stale = await push(t, [{ ...n, updatedAt: 4000, body: "<p>older</p>" }]);
+    assert.equal(stale.rejected.notes[0].body, "<p>newer</p>");
+    assert.equal((await push(t, [{ ...n, updatedAt: 6000, body: "<p>newest</p>" }])).rejected.notes.length, 0);
+  });
+
+  test("users only ever see their own notes", async () => {
+    const a = await signup("grace");
+    const b = await signup("heidi");
+    const secret = note({ body: "<p>grace's diary</p>", updatedAt: 1000 });
+    await push(a, [secret]);
+    assert.equal((await pull(b)).notes.length, 0);
+    // Heidi tries to overwrite Grace's note by reusing its id.
+    await push(b, [{ ...secret, body: "<p>hijacked</p>", updatedAt: 9999 }]);
+    assert.equal((await pull(a)).notes[0].body, "<p>grace's diary</p>");
+    assert.equal((await pull(b)).notes.length, 0);
+  });
 });
 
-test("sync: last writer wins, stale writes are rejected with the server copy", async () => {
-  const n = note({ updatedAt: 5000, body: "<p>newer</p>" });
-  await push({ folders: [], notes: [n] });
-  const stale = await push({ folders: [], notes: [{ ...n, updatedAt: 4000, body: "<p>older</p>" }] });
-  assert.equal(stale.rejected.notes.length, 1);
-  assert.equal(stale.rejected.notes[0].body, "<p>newer</p>");
-  const fresh = await push({ folders: [], notes: [{ ...n, updatedAt: 6000, body: "<p>newest</p>" }] });
-  assert.equal(fresh.rejected.notes.length, 0);
+test("the first account takes ownership of notes from before accounts existed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "quill-"));
+  const file = join(dir, "notes.db");
+  // A database in the old single-user format, with one note.
+  const old = new DatabaseSync(file);
+  old.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+    INSERT INTO meta VALUES ('seq', 1);
+    CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL);
+    CREATE TABLE notes (id TEXT PRIMARY KEY, folder_id TEXT, body TEXT NOT NULL, title TEXT NOT NULL, plain TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, trashed_at INTEGER,
+      deleted INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL);
+    INSERT INTO notes VALUES ('old-note', NULL, '<h1>From before</h1>', 'From before', 'From before', 0, 1, 1, NULL, 0, 1);
+  `);
+  old.close();
+
+  const s = await startServer({ db: new NotesDB(file) });
+  const req = (path: string, body?: unknown, token?: string) =>
+    fetch(`${s.base}${path}`, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    }).then((r) => r.json() as Promise<any>);
+  const owner = (await req("/api/auth/signup", { username: "owner", password: "longenough" })).token;
+  const second = (await req("/api/auth/signup", { username: "second", password: "longenough" })).token;
+  assert.deepEqual((await req("/api/sync?since=0", undefined, owner)).notes.map((n: Note) => n.id), ["old-note"]);
+  assert.equal((await req("/api/sync?since=0", undefined, second)).notes.length, 0);
+  s.server.close();
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("markdown <-> text helpers", () => {
@@ -70,6 +223,8 @@ test("markdown <-> text helpers", () => {
   assert.equal(noteTitle(""), "New Note");
 });
 
+// ---------------------------------------------------------------------------------------
+
 async function mcpClient(url: string, headers?: Record<string, string>) {
   const client = new Client({ name: "test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
@@ -77,51 +232,86 @@ async function mcpClient(url: string, headers?: Record<string, string>) {
 }
 const parse = (r: any) => JSON.parse(r.content[0].text);
 
-test("MCP: full tool flow over header auth", async () => {
-  const client = await mcpClient(`${base}/mcp`, { Authorization: `Bearer ${TOKEN}` });
-  const tools = (await client.listTools()).tools.map((t) => t.name).sort();
-  assert.deepEqual(tools, [
-    "create_folder", "create_note", "delete_note", "fetch", "get_note",
-    "list_folders", "list_notes", "search", "search_notes", "update_note",
-  ]);
+describe("MCP", () => {
+  test("full tool flow with a personal connector key", async () => {
+    const session = await signup("ivan");
+    const created = await json(await post("/api/connector-key", {}, session));
+    assert.match(created.key, /^qk_[\w-]+$/, "URL-safe key");
+    assert.equal(created.mcpUrl, `http://notes.test/mcp/${created.key}`);
+    assert.ok((await json(await get("/api/me", session))).connectorKey.createdAt);
 
-  const folder = parse(await client.callTool({ name: "create_folder", arguments: { name: "Recipes" } }));
-  const created = parse(
-    await client.callTool({
-      name: "create_note",
-      arguments: { title: "Pancakes", content: "- [ ] flour\n- [ ] eggs", folder: "recipes" },
-    }),
-  );
-  assert.equal(created.created.title, "Pancakes");
-  assert.equal(created.created.folder, "Recipes");
+    const client = await mcpClient(`${base}/mcp`, { Authorization: `Bearer ${created.key}` });
+    const tools = (await client.listTools()).tools.map((t) => t.name).sort();
+    assert.deepEqual(tools, [
+      "create_folder", "create_note", "delete_note", "fetch", "get_note",
+      "list_folders", "list_notes", "search", "search_notes", "update_note",
+    ]);
 
-  await client.callTool({ name: "update_note", arguments: { id: created.created.id, content: "- [ ] buttermilk" } });
-  const read = parse(await client.callTool({ name: "get_note", arguments: { id: created.created.id } }));
-  assert.equal(read.content, "Pancakes\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
+    await client.callTool({ name: "create_folder", arguments: { name: "Recipes" } });
+    const made = parse(
+      await client.callTool({
+        name: "create_note",
+        arguments: { title: "Pancakes", content: "- [ ] flour\n- [ ] eggs", folder: "recipes" },
+      }),
+    );
+    assert.equal(made.created.folder, "Recipes");
+    await client.callTool({ name: "update_note", arguments: { id: made.created.id, content: "- [ ] buttermilk" } });
+    const read = parse(await client.callTool({ name: "get_note", arguments: { id: made.created.id } }));
+    assert.equal(read.content, "Pancakes\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
 
-  const found = parse(await client.callTool({ name: "search", arguments: { query: "buttermilk eggs" } }));
-  assert.equal(found.results[0].id, created.created.id);
-  assert.equal(found.results[0].url, `http://notes.test/#/note/${created.created.id}`);
+    const found = parse(await client.callTool({ name: "search", arguments: { query: "buttermilk eggs" } }));
+    assert.equal(found.results[0].url, `http://notes.test/#/note/${made.created.id}`);
 
-  const inFolder = parse(await client.callTool({ name: "list_notes", arguments: { folder: folder.id } }));
-  assert.equal(inFolder.length, 1);
+    await client.callTool({ name: "delete_note", arguments: { id: made.created.id } });
+    assert.equal(parse(await client.callTool({ name: "search_notes", arguments: { query: "buttermilk" } })).length, 0);
 
-  await client.callTool({ name: "delete_note", arguments: { id: created.created.id } });
-  const after = parse(await client.callTool({ name: "search_notes", arguments: { query: "buttermilk" } }));
-  assert.equal(after.length, 0, "trashed notes are hidden from search");
-
-  // The edits made through MCP sync down to devices like any other change.
-  const synced = (await pull(0)).notes.find((n: Note) => n.id === created.created.id);
-  assert.ok(synced.trashedAt);
-  await client.close();
-});
-
-test("MCP: token-in-URL auth (for Claude.ai and ChatGPT connectors)", async () => {
-  for (const url of [`${base}/mcp/${encodeURIComponent(TOKEN)}`, `${base}/mcp/${TOKEN}`]) {
-    const client = await mcpClient(url);
-    const folders = parse(await client.callTool({ name: "list_folders", arguments: {} }));
-    assert.equal(folders[0].name, "Notes");
+    // Changes made by the assistant sync to the user's devices.
+    assert.ok((await pull(session)).notes.find((n: Note) => n.id === made.created.id).trashedAt);
     await client.close();
-  }
-  await assert.rejects(mcpClient(`${base}/mcp/wrong-token`));
+  });
+
+  test("each key only reaches its own account, and replacing a key revokes the old one", async () => {
+    const a = await signup("judy");
+    const b = await signup("mallory");
+    await push(a, [note({ body: "<h1>Judy's plans</h1>" })]);
+    const keyB = (await json(await post("/api/connector-key", {}, b))).key;
+    const asB = await mcpClient(`${base}/mcp/${keyB}`);
+    assert.equal(parse(await asB.callTool({ name: "search", arguments: { query: "plans" } })).results.length, 0);
+    await asB.close();
+
+    const oldKey = (await json(await post("/api/connector-key", {}, a))).key;
+    const newKey = (await json(await post("/api/connector-key", {}, a))).key;
+    await assert.rejects(mcpClient(`${base}/mcp/${oldKey}`));
+    const asA = await mcpClient(`${base}/mcp/${newKey}`);
+    assert.equal(parse(await asA.callTool({ name: "search", arguments: { query: "plans" } })).results.length, 1);
+    await asA.close();
+
+    assert.equal((await fetch(`${base}/api/connector-key`, { method: "DELETE", headers: { Authorization: `Bearer ${a}` } })).status, 204);
+    await assert.rejects(mcpClient(`${base}/mcp/${newKey}`));
+  });
+
+  test("the old shared token still works, as the first account, even with / in it", async () => {
+    const s = await startServer();
+    const t = (
+      await (
+        await fetch(`${s.base}/api/auth/signup`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: "first", password: "longenough" }),
+        })
+      ).json() as any
+    ).token;
+    await fetch(`${s.base}/api/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${t}` },
+      body: JSON.stringify({ folders: [], notes: [note({ body: "<h1>Mine</h1>" })] }),
+    });
+    for (const url of [`${s.base}/mcp/${encodeURIComponent(LEGACY)}`, `${s.base}/mcp/${LEGACY}`]) {
+      const client = await mcpClient(url);
+      assert.equal(parse(await client.callTool({ name: "search", arguments: { query: "mine" } })).results.length, 1);
+      await client.close();
+    }
+    await assert.rejects(mcpClient(`${s.base}/mcp/wrong-token`));
+    s.server.close();
+  });
 });

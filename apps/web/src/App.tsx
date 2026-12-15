@@ -7,6 +7,7 @@ import { syncNow, syncStatus, type SyncState } from "./sync";
 import { settings } from "./settings";
 import { Editor } from "./Editor";
 import { SettingsSheet } from "./SettingsSheet";
+import { AuthScreen } from "./AuthScreen";
 import * as I from "./icons";
 
 /** "all" | "notes" (default folder) | "trash" | a folder id */
@@ -21,6 +22,11 @@ export function App() {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<View>("list");
   const [showSettings, setShowSettings] = useState(false);
+  const [showAuth, setShowAuth] = useState(false);
+  const account = useSyncExternalStore(settings.subscribe, settings.get);
+  const syncState = useSyncExternalStore(syncStatus.subscribe, syncStatus.get);
+  // First launch, or the session ended: ask to sign in (or continue without an account).
+  const mustChoose = !account.token && !account.localOnly;
 
   const allNotes = useLiveQuery(() => db.notes.filter((n) => !n.deleted).toArray(), [], [] as LocalNote[]);
   const folders = useLiveQuery(
@@ -117,6 +123,7 @@ export function App() {
           setView("list");
         }}
         onSettings={() => setShowSettings(true)}
+        onSignIn={() => setShowAuth(true)}
       />
 
       <section className="list-pane">
@@ -174,7 +181,18 @@ export function App() {
         </section>
       )}
 
-      {showSettings && <SettingsSheet onClose={() => setShowSettings(false)} />}
+      {showSettings && (
+        <SettingsSheet
+          onClose={() => setShowSettings(false)}
+          onSignIn={() => {
+            setShowSettings(false);
+            setShowAuth(true);
+          }}
+        />
+      )}
+      {(mustChoose || (showAuth && !account.token)) && (
+        <AuthScreen signedOut={syncState.kind === "signedOut" && !!account.userId} onClose={mustChoose ? undefined : () => setShowAuth(false)} />
+      )}
     </div>
   );
 }
@@ -187,6 +205,7 @@ function Sidebar(props: {
   counts: Record<string, number>;
   onScope: (s: Scope) => void;
   onSettings: () => void;
+  onSignIn: () => void;
 }) {
   const { scope, folders, counts, onScope } = props;
   const item = (key: Scope, label: string, icon: React.ReactNode) => (
@@ -221,7 +240,7 @@ function Sidebar(props: {
         {item("trash", "Recently Deleted", <I.Trash />)}
       </ul>
       <footer className="sidebar-footer">
-        <SyncPill />
+        <SyncPill onSignIn={props.onSignIn} />
         <button className="icon-btn" onClick={props.onSettings} aria-label="Settings" title="Settings">
           <I.Gear />
         </button>
@@ -260,6 +279,7 @@ function FolderMenu({ folder, onDeleted }: { folder?: LocalFolder; onDeleted: ()
 
 const SYNC_LABEL: Record<SyncState["kind"], string> = {
   local: "On this device",
+  signedOut: "Sign in to sync",
   paused: "Offline mode",
   offline: "Offline",
   syncing: "Syncing…",
@@ -267,11 +287,13 @@ const SYNC_LABEL: Record<SyncState["kind"], string> = {
   error: "Sync error",
 };
 
-function SyncPill() {
+function SyncPill({ onSignIn }: { onSignIn: () => void }) {
   const s = useSyncExternalStore(syncStatus.subscribe, syncStatus.get);
   const title =
     s.kind === "local"
-      ? "Not connected to a server. Notes are saved on this device."
+      ? "Not signed in. Notes are saved on this device only. Click to sign in."
+      : s.kind === "signedOut"
+        ? "Signed out. Click to sign in again."
       : s.kind === "offline"
         ? "Can't reach the server. Changes are saved here and will sync when you're back online."
         : s.kind === "paused"
@@ -282,7 +304,11 @@ function SyncPill() {
               ? `Last synced ${new Date(s.at).toLocaleTimeString()}`
               : "Syncing";
   return (
-    <button className={`sync-pill ${s.kind}`} title={title} onClick={() => void syncNow()}>
+    <button
+      className={`sync-pill ${s.kind}`}
+      title={title}
+      onClick={() => (s.kind === "local" || s.kind === "signedOut" ? onSignIn() : void syncNow())}
+    >
       <span className="dot" />
       {SYNC_LABEL[s.kind]}
     </button>

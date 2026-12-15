@@ -16,6 +16,10 @@ services:
         value: /data
       - key: PORT
         value: "8787"
-      # Render generates a random access token. Find it under the service's Environment tab.
+      # Legacy shared token from before accounts. Still accepted on /mcp as the first account so
+      # existing AI connectors keep working. Remove once they use personal connector links.
       - key: QUILL_TOKEN
         generateValue: true
+      # Set to "false" to stop new accounts being created.
+      - key: ALLOW_SIGNUPS
+        value: "true"

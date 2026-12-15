@@ -772,3 +772,142 @@ i.glyph {
   overflow-x: auto;
   white-space: nowrap;
 }
+
+/* ---------- Sign in ------------------------------------------------------ */
+.auth-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+  background: var(--bg);
+  overflow-y: auto;
+}
+.auth-card {
+  position: relative;
+  width: min(400px, 100%);
+  margin: auto;
+  padding: 32px 28px 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+}
+@media (max-width: 767px) {
+  .auth-card {
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    padding: 24px 8px;
+  }
+}
+.auth-cancel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.auth-icon {
+  align-self: center;
+  border-radius: 16px;
+  margin-bottom: 14px;
+}
+.auth-card h1 {
+  text-align: center;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+  margin: 0 0 6px;
+}
+.auth-sub {
+  text-align: center;
+  font-size: 14.5px;
+  line-height: 1.45;
+  margin: 0 0 20px;
+}
+.auth-card .primary-btn {
+  margin-top: 6px;
+}
+.auth-switch {
+  text-align: center;
+  font-size: 14.5px;
+  margin: 16px 0 0;
+}
+.auth-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.link-btn {
+  color: var(--accent);
+  font-weight: 500;
+  font-size: inherit;
+}
+.link-btn.muted {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 13.5px;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+.password-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  padding-right: 4px;
+}
+.password-row:focus-within {
+  outline: 2px solid var(--accent);
+  border-color: transparent;
+}
+.field .password-row input {
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+.field small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+.success {
+  color: var(--ok);
+}
+.notice {
+  background: var(--select);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 13.5px;
+}
+.account-line {
+  font-size: 15px;
+}
+.password-form {
+  margin: 8px 0 12px;
+}
+.row-buttons {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.row-buttons.start {
+  justify-content: flex-start;
+}
+.primary-btn.small {
+  width: auto;
+  padding: 8px 16px;
+}
+.sync-pill.signedOut .dot {
+  background: var(--danger);
+}

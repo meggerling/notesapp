@@ -1,9 +1,11 @@
 import type { Folder, Note, SyncPullResponse, SyncPushResponse } from "@quill/shared";
 import { db, getCursor, setCursor, type LocalFolder, type LocalNote } from "./db";
-import { apiUrl, settings } from "./settings";
+import { settings } from "./settings";
+import { AuthError, api } from "./api";
 
 export type SyncState =
-  | { kind: "local" } // no server configured
+  | { kind: "local" } // using the app without an account
+  | { kind: "signedOut" } // the session ended; sign in again to resume syncing
   | { kind: "paused" } // user chose Work Offline
   | { kind: "offline" } // server unreachable / no network
   | { kind: "syncing" }
@@ -24,22 +26,6 @@ export const syncStatus = {
     return () => void listeners.delete(l);
   },
 };
-
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(apiUrl(path), {
-    ...init,
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${settings.get().token}` },
-  });
-  if (res.status === 401) throw new AuthError();
-  if (!res.ok) throw new Error(`Server returned ${res.status}`);
-  return res.json() as Promise<T>;
-}
-
-class AuthError extends Error {
-  constructor() {
-    super("The access token was rejected");
-  }
-}
 
 /** Server copy wins unless the local copy has newer unsynced edits. */
 async function applyRemote(folders: Folder[], notes: Note[]) {
@@ -78,8 +64,8 @@ export function syncNow(): Promise<void> {
 }
 
 async function syncOnce() {
-  const { token, offline } = settings.get();
-  if (!token) return setState({ kind: "local" });
+  const { token, offline, localOnly } = settings.get();
+  if (!token) return setState({ kind: localOnly ? "local" : "signedOut" });
   if (offline) return setState({ kind: "paused" });
   if (!navigator.onLine) return setState({ kind: "offline" });
 
@@ -91,8 +77,7 @@ async function syncOnce() {
     if (dirtyNotes.length || dirtyFolders.length) {
       const strip = <T extends { dirty: 0 | 1 }>({ dirty: _, ...rest }: T) => rest;
       const res = await api<SyncPushResponse>("/api/sync", {
-        method: "POST",
-        body: JSON.stringify({ folders: dirtyFolders.map(strip), notes: dirtyNotes.map(strip) }),
+        body: { folders: dirtyFolders.map(strip), notes: dirtyNotes.map(strip) },
       });
       // Clear `dirty` only if the record wasn't edited again while we were pushing.
       await db.transaction("rw", db.notes, db.folders, async () => {
@@ -117,8 +102,12 @@ async function syncOnce() {
     await setCursor(pulled.cursor);
     setState({ kind: "synced", at: Date.now() });
   } catch (e) {
-    if (e instanceof AuthError) setState({ kind: "error", message: e.message });
-    else setState({ kind: "offline" }); // network failure: keep working locally, retry later
+    if (e instanceof AuthError) {
+      // Session expired or revoked. Keep local notes and unsynced edits; they upload
+      // when the same account signs in again.
+      if (settings.get().token === token) settings.set({ token: "" });
+      setState({ kind: "signedOut" });
+    } else setState({ kind: "offline" }); // network failure: keep working locally, retry later
   }
 }
 
@@ -130,8 +119,8 @@ export function scheduleSync(delay = 1500) {
 }
 
 /**
- * Switching servers: forget the cursor and mark every local record dirty so
- * notes written while offline-only get uploaded to the new account.
+ * First sign-in on this device for an account: forget the cursor and mark every
+ * local record dirty, so notes written without an account get uploaded to it.
  */
 export async function resetForNewServer() {
   await setCursor(0);
@@ -142,7 +131,9 @@ export async function resetForNewServer() {
 export function startSyncLoop() {
   void syncNow();
   window.addEventListener("online", () => void syncNow());
-  window.addEventListener("offline", () => setState(settings.get().token ? { kind: "offline" } : { kind: "local" }));
+  window.addEventListener("offline", () => {
+    if (settings.get().token) setState({ kind: "offline" });
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void syncNow();
   });

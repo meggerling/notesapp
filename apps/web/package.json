@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "cap:sync": "cap sync ios",
-    "cap:open": "cap open ios"
+    "cap:open": "cap open ios",
+    "build:ios": "vite build --mode ios"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
