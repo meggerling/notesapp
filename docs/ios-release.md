@@ -1,0 +1,91 @@
+# Getting Quill Notes onto your iPhone and the App Store
+
+The iOS app is a Capacitor 8 project in `apps/web/ios` (Swift Package Manager, no CocoaPods).
+Everything below happens on a Mac.
+
+## 1. One-time Mac setup
+
+1. Install **Xcode** from the Mac App Store and open it once so it installs its components.
+2. Install **Node 22.5+** (for example `brew install node`).
+3. Clone the repo and install:
+
+```bash
+git clone https://github.com/meggerling/notesapp.git
+```
+
+```bash
+cd notesapp && npm install
+```
+
+## 2. Run it on your iPhone
+
+1. Build the web app and copy it into the iOS project:
+
+```bash
+npm run ios
+```
+
+2. Open the project in Xcode:
+
+```bash
+cd apps/web && npx cap open ios
+```
+
+3. In Xcode, select the **App** project → **App** target → **Signing & Capabilities**:
+   - **Team**: choose your Apple ID (add it under Xcode → Settings → Accounts if it isn't there).
+     A free Apple ID is enough to run on your own phone; apps signed that way expire after 7 days.
+   - **Bundle Identifier**: must be unique. Replace `com.example.quillnotes` with your own
+     (for example `com.yourname.quillnotes`), and set the same value as `appId` in
+     `apps/web/capacitor.config.ts`.
+4. Plug in your iPhone (or use Wi-Fi pairing), pick it in the device menu at the top, and press **Run** (⌘R).
+5. On the phone, the first time only:
+   - **Settings → Privacy & Security → Developer Mode** → on (the phone restarts).
+   - **Settings → General → VPN & Device Management** → trust your developer certificate.
+
+Whenever you change the web code, run `npm run ios` again and press Run in Xcode.
+
+To sync notes, open the app's **Settings** (gear) and enter your server's **https** URL and token
+(see "Deploying to Render" in the README). Without a server, notes stay on the phone.
+
+## 3. Before submitting to the App Store
+
+**Accounts and identity**
+- [ ] Join the **Apple Developer Program** ($99/year): https://developer.apple.com/programs/
+- [ ] Choose the final **bundle ID**. It can't be changed after the app is published.
+- [ ] Create the app in **App Store Connect** (My Apps → +) with that bundle ID.
+
+**Project settings (Xcode → App target → General)**
+- [ ] **Display Name**, **Version** (`MARKETING_VERSION`, e.g. 1.0) and **Build** (`CURRENT_PROJECT_VERSION`).
+      Increase Build for every upload.
+- [ ] App icon: `ios/App/App/Assets.xcassets/AppIcon.appiconset` holds one 1024×1024 PNG with no
+      transparency, which is what Xcode needs. Replace it if you want a different icon.
+
+**Questions Apple will ask you (your answers, not defaults)**
+- [ ] **Export compliance / encryption.** The app only uses HTTPS through iOS, which is normally exempt.
+      If that's your answer, you can add `ITSAppUsesNonExemptEncryption` = `NO` to `Info.plist` so you're
+      not asked on every upload.
+- [ ] **App Privacy ("nutrition label")** in App Store Connect: what data the app collects.
+      Notes go only to the server the user chooses; there are no analytics or ads in the code.
+- [ ] **Privacy policy URL.** Required for every app. A simple hosted page is enough.
+- [ ] **Privacy manifest** (`PrivacyInfo.xcprivacy`). Capacitor ships its own. If you add native code or
+      plugins that use "required reason" APIs, add an app-level one in Xcode (File → New → File → App Privacy).
+
+**Store listing**
+- [ ] Screenshots: at least one set for 6.9" iPhone (1320×2868). Simulator: iPhone 16 Pro Max → ⌘S.
+      Add iPad screenshots too, since the app runs on iPad.
+- [ ] Description, keywords, support URL, category (Productivity), age rating.
+
+**App Review**
+- [ ] The app works without a server, so a reviewer can use it right away. If you want them to test
+      sync, put a test server URL and token in **App Review Information → Notes**.
+- [ ] Apps that are "just a website" get rejected (guideline 4.2). This one is fine because it works
+      fully offline with bundled assets, but the more native it feels, the safer.
+
+## 4. Upload
+
+1. In Xcode, choose **Any iOS Device (arm64)** as the destination.
+2. **Product → Archive**.
+3. In the Organizer that opens: **Distribute App → App Store Connect → Upload**.
+4. After processing (10–30 min), the build appears in App Store Connect under **TestFlight**.
+   Install it on your phone with the TestFlight app to test the real release build.
+5. When you're happy: on the app's version page, select the build, fill in the listing, and **Submit for Review**.
