@@ -103,6 +103,8 @@ npm run ios                      # build web app + copy into the iOS project
 cd apps/web && npx cap open ios  # opens Xcode → pick your team under Signing → Run
 ```
 
+Full walkthrough (running on your phone, App Store checklist, uploading): [docs/ios-release.md](docs/ios-release.md).
+
 Before shipping, change the bundle id `com.example.quillnotes` in `apps/web/capacitor.config.ts` and in Xcode.
 `npm run ios` builds with the server address in `apps/web/.env.ios`; change it if your server moves.
 The sign-in screen also lets you change the server. iOS only allows plain `http` for local-network
