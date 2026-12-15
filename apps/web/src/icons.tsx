@@ -93,3 +93,59 @@ export const Flag = (p: SVGProps<SVGSVGElement>) => (
     <path d="M5 4h11l-2 4 2 4H5" />
   </svg>
 );
+export const Undo = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </svg>
+);
+/** Everything: a stack of pages. */
+export const Pages = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <rect x="5" y="6.5" width="12" height="14" rx="2" />
+    <path d="M8.5 3.5H17a2 2 0 0 1 2 2V16" />
+  </svg>
+);
+/** Marks what an AI assistant wrote. */
+export const Spark = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9L12 18.5l-1.9-5.6L4.5 11l5.6-1.9Z" fill="currentColor" stroke="none" />
+  </svg>
+);
+export const Plus = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
+export const Check = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
+  </svg>
+);
+export const Chevron = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="m7 10 5 5 5-5" />
+  </svg>
+);
+export const Pencil = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1 1-4Z" />
+  </svg>
+);
+export const Sync = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3" />
+    <path d="M18 3v4h-4M6 21v-4h4" />
+  </svg>
+);
+/** The app's mark: a paper-white nib on ultramarine, as in the app icon. */
+export const NibMark = (p: SVGProps<SVGSVGElement>) => (
+  <svg width={24} height={24} viewBox="0 0 512 512" aria-hidden="true" {...p}>
+    <rect width="512" height="512" rx="112" fill="#2d47d6" />
+    <g transform="rotate(38 256 256)">
+      <path d="M196 128q0-12 12-12h96q12 0 12 12v86c0 66-32 126-60 210-28-84-60-144-60-210Z" fill="#f8f7f2" />
+      <path d="M256 404V268" stroke="#2d47d6" strokeWidth="14" strokeLinecap="round" />
+      <circle cx="256" cy="250" r="21" fill="#2d47d6" />
+    </g>
+  </svg>
+);

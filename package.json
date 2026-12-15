@@ -8,12 +8,18 @@
     "apps/*"
   ],
   "scripts": {
+    "testflight": "npm run testflight -w @quill/web",
     "dev": "npm run dev -w @quill/server & npm run dev -w @quill/web",
     "build": "npm run build -w @quill/web",
     "start": "npm run start -w @quill/server",
     "test": "npm test -w @quill/server",
     "typecheck": "tsc -p apps/server && tsc -p apps/web",
-    "ios": "npm run build:ios -w @quill/web && npm run cap:sync -w @quill/web"
+    "ios": "npm run build:ios -w @quill/web && npm run cap:sync -w @quill/web",
+    "ios:open": "npm run ios && npm run cap:open -w @quill/web",
+    "ios:live": "npm run dev -w @quill/server & npm run ios:live -w @quill/web --",
+    "desktop": "npm start -w @quill/desktop",
+    "desktop:live": "npm run dev -w @quill/server & npm run dev -w @quill/web & npm run dev -w @quill/desktop",
+    "desktop:dist": "npm run dist -w @quill/desktop"
   },
   "devDependencies": {
     "typescript": "^5.9.0"

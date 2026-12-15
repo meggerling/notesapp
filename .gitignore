@@ -7,3 +7,10 @@ apps/web/ios/App/App/public
 apps/web/ios/App/Pods
 apps/web/dev-dist
 quill-notes.zip
+apps/desktop/web
+apps/desktop/release
+.claude/worktrees
+# Private business plans, kept off the public repo
+docs/distribution-plan.md
+docs/integrations-plan.md
+docs/roadmap.md

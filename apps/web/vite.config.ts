@@ -2,19 +2,20 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     // Service worker: the web app loads and works with no connection at all.
-    VitePWA({
+    // The Mac app ships its files inside the app, so it needs none.
+    mode !== "desktop" && VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["icon.svg", "icon-512.png"],
       manifest: {
         name: "Quill Notes",
         short_name: "Quill",
         description: "Notes that work offline and sync everywhere.",
-        theme_color: "#f5f4f0",
-        background_color: "#f5f4f0",
+        theme_color: "#2d47d6",
+        background_color: "#f4f3ef",
         display: "standalone",
         icons: [
           { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
@@ -27,8 +28,12 @@ export default defineConfig({
       },
     }),
   ],
-  build: { chunkSizeWarningLimit: 1000 },
+  build: {
+    chunkSizeWarningLimit: 1000,
+    // The Mac app (apps/desktop) bundles its own copy of the web app.
+    ...(mode === "desktop" ? { outDir: "../desktop/web", emptyOutDir: true } : {}),
+  },
   server: {
     proxy: { "/api": "http://localhost:8787", "/mcp": "http://localhost:8787" },
   },
-});
+}));

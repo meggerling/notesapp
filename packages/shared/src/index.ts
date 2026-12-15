@@ -3,10 +3,31 @@
 export interface Folder {
   id: string;
   name: string;
+  /**
+   * The folder's ink (one of FOLDER_INKS). null or missing: picked from the id (see folderInk).
+   * Older clients leave it out; the server then keeps the stored value.
+   */
+  color?: FolderInk | null;
   /** Client-side wall clock (ms) of the last edit. Used for last-writer-wins. */
   updatedAt: number;
   deleted: boolean;
 }
+
+/** Folder colours. Each has a light and a dark variant in the apps' styles. */
+export const FOLDER_INKS = ["ultramarine", "oxblood", "teal", "plum", "moss", "sepia", "slate", "rose"] as const;
+export type FolderInk = (typeof FOLDER_INKS)[number];
+
+/** The folder's chosen ink, or one picked from its id so every folder has a stable colour. */
+export function folderInk(folder: Pick<Folder, "id" | "color">): FolderInk {
+  if (folder.color && (FOLDER_INKS as readonly string[]).includes(folder.color)) return folder.color;
+  let h = 0;
+  for (const c of folder.id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return FOLDER_INKS[h % FOLDER_INKS.length];
+}
+
+/** Who made a note's latest change, when it wasn't the user on one of their devices. */
+export type Assistant = "claude" | "chatgpt" | "assistant";
+export const ASSISTANT_NAMES: Record<Assistant, string> = { claude: "Claude", chatgpt: "ChatGPT", assistant: "An assistant" };
 
 export interface Note {
   id: string;
@@ -20,6 +41,11 @@ export interface Note {
   trashedAt: number | null;
   /** Tombstone: permanently deleted, kept only so the deletion syncs. */
   deleted: boolean;
+  /**
+   * Set when an AI assistant (through the MCP tools) wrote the latest text; cleared when the user
+   * edits the text on a device. Older clients leave it out.
+   */
+  editedBy?: Assistant | null;
 }
 
 export interface SyncPullResponse {
@@ -195,10 +221,42 @@ export function noteSnippet(body: string, max = 140): string {
   const lines = htmlToText(body).split("\n").filter((l) => l.trim() !== "");
   return lines
     .slice(1)
-    .map((l) => l.replace(/^- (\[[ x]\] )?/, ""))
+    .map((l) => l.replace(/^- (\[[ x]\](\s|$))?/, ""))
+    .filter((l) => l.trim() !== "")
     .join(" ")
     .replace(/\s+/g, " ")
     .slice(0, max);
+}
+
+export interface NoteStats {
+  /** Checklist items, and how many are checked. */
+  tasks: number;
+  done: number;
+  /** Flagged list items that aren't checked off, by colour. */
+  flags: Record<Priority, number>;
+  words: number;
+}
+
+/** What's inside a note, for list rows and the note footer. */
+export function noteStats(html: string): NoteStats {
+  const flags: Record<Priority, number> = { red: 0, yellow: 0, green: 0 };
+  let tasks = 0;
+  let done = 0;
+  for (const m of html.matchAll(/<li([^>]*)>/gi)) {
+    const attrs = m[1];
+    const checked = /data-checked="(true|false)"/i.exec(attrs);
+    if (checked) {
+      tasks++;
+      if (checked[1] === "true") done++;
+    }
+    const p = /data-priority="(red|yellow|green)"/i.exec(attrs);
+    if (p && checked?.[1] !== "true") flags[p[1] as Priority]++;
+  }
+  const words = htmlToText(html)
+    .replace(/^- (\[[ x]\] )?/gm, "")
+    .split(/\s+/)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  return { tasks, done, flags, words };
 }
 
 export function newId(): string {

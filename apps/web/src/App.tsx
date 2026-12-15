@@ -1,20 +1,39 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { htmlToText, noteSnippet, noteTitle } from "@quill/shared";
+import { FOLDER_INKS, folderInk, htmlToText, noteTitle } from "@quill/shared";
 import { db, type LocalFolder, type LocalNote } from "./db";
-import { createFolder, createNote, deleteFolder, discardIfEmpty, emptyTrash, renameFolder } from "./actions";
-import { syncNow, syncStatus, type SyncState } from "./sync";
+import {
+  bodyFromSearch,
+  createNote,
+  deleteFolder,
+  discardIfEmpty,
+  emptyTrash,
+  moveNote,
+  renameFolder,
+  setFolderColor,
+  setPinned,
+  type FlaggedItem,
+} from "./actions";
+import { syncNow, syncStatus } from "./sync";
 import { settings } from "./settings";
-import { Editor } from "./Editor";
+import { isUnread, markSeen, seenStore } from "./seen";
+import { Editor, type Reveal } from "./Editor";
 import { SettingsSheet } from "./SettingsSheet";
 import { AuthScreen } from "./AuthScreen";
+import { Sidebar, type Counts, type Scope } from "./Sidebar";
+import { NoteList, openFlags, statsOf } from "./NoteList";
+import { FlaggedView } from "./FlaggedView";
+import { CommandBar, type Command } from "./CommandBar";
+import { Menu, Overlays, confirmDialog, keyLabel, toast, useKeyboardInset } from "./ui";
 import * as I from "./icons";
 
-/** "all" | "notes" (default folder) | "trash" | a folder id */
-type Scope = string;
+/** "all" (Everything) | "notes" (Unfiled) | "flagged" | "assistants" | "trash" | a folder id */
+const SMART = new Set(["all", "notes", "flagged", "assistants", "trash"]);
+const isFolder = (s: Scope) => !SMART.has(s);
 type View = "folders" | "list" | "note";
 
 const isMobile = () => window.matchMedia("(max-width: 767px)").matches;
+const NEW_NOTE_KEYS = keyLabel("⌥⌘N", "Ctrl+Alt+N");
 
 export function App() {
   const [scope, setScope] = useState<Scope>("all");
@@ -23,8 +42,15 @@ export function App() {
   const [view, setView] = useState<View>("list");
   const [showSettings, setShowSettings] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
+  const [showCommands, setShowCommands] = useState(false);
+  const [folderMenu, setFolderMenu] = useState<DOMRect | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [reveal, setReveal] = useState<Reveal | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const account = useSyncExternalStore(settings.subscribe, settings.get);
   const syncState = useSyncExternalStore(syncStatus.subscribe, syncStatus.get);
+  const seen = useSyncExternalStore(seenStore.subscribe, seenStore.get);
+  useKeyboardInset();
   // First launch, or the session ended: ask to sign in (or continue without an account).
   const mustChoose = !account.token && !account.localOnly;
 
@@ -34,6 +60,7 @@ export function App() {
     [],
     [] as LocalFolder[],
   );
+  const folder = isFolder(scope) ? folders.find((f) => f.id === scope) : undefined;
 
   // Links from Claude/ChatGPT look like  https://server/#/note/<id>
   useEffect(() => {
@@ -55,11 +82,14 @@ export function App() {
     if (n.trashedAt !== null) return false;
     if (scope === "all") return true;
     if (scope === "notes") return n.folderId === null;
+    if (scope === "flagged") return openFlags(statsOf(n)) > 0;
+    if (scope === "assistants") return !!n.editedBy;
     return n.folderId === scope;
   };
 
+  const q = query.trim();
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
   const visible = useMemo(() => {
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     return allNotes
       .filter(inScope)
       .filter((n) => {
@@ -73,7 +103,7 @@ export function App() {
 
   const selected = allNotes.find((n) => n.id === selectedId) ?? null;
 
-  // On wide screens keep a note open, like Apple Notes.
+  // On wide screens keep a note open.
   useEffect(() => {
     if (isMobile()) return;
     // A just-created note may not be in the live query yet; don't jump away from it.
@@ -82,71 +112,233 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, selected]);
 
-  const select = (id: string | null) => {
-    if (selectedId && selectedId !== id) void discardIfEmpty(selectedId);
-    setSelectedId(id);
-    if (id) setView("note");
+  // An open note's assistant changes count as read.
+  useEffect(() => {
+    if (selected && (view === "note" || !isMobile())) markSeen(selected);
+  }, [selected, view]);
+
+  const select = useCallback(
+    (id: string | null) => {
+      if (selectedId && selectedId !== id) void discardIfEmpty(selectedId);
+      setSelectedId(id);
+      if (id) setView("note");
+    },
+    [selectedId],
+  );
+
+  const goTo = (s: Scope) => {
+    setScope(s);
+    setQuery("");
+    setRenaming(false);
+    setView("list");
   };
 
   const counts = useMemo(() => {
-    const c: Record<string, number> = { all: 0, notes: 0, trash: 0 };
+    const c: Counts = { all: 0, notes: 0, trash: 0, flagged: 0, assistants: 0, unread: 0, folders: {} };
     for (const n of allNotes) {
-      if (n.trashedAt !== null) c.trash++;
-      else {
-        c.all++;
-        const k = n.folderId ?? "notes";
-        c[k] = (c[k] ?? 0) + 1;
+      if (n.trashedAt !== null) {
+        c.trash++;
+        continue;
+      }
+      c.all++;
+      if (n.folderId) c.folders[n.folderId] = (c.folders[n.folderId] ?? 0) + 1;
+      else c.notes++;
+      c.flagged += openFlags(statsOf(n));
+      if (n.editedBy) {
+        c.assistants++;
+        if (isUnread(n, seen)) c.unread++;
       }
     }
     return c;
-  }, [allNotes]);
+  }, [allNotes, seen]);
+
+  /** Where new notes go: the open folder, or Unfiled. Views a new note wouldn't show in switch to Everything. */
+  const newNoteTarget = () => {
+    const folderId = folder ? folder.id : null;
+    if (!folder && scope !== "all" && scope !== "notes") setScope("all");
+    return folderId;
+  };
+  const folderLabel = (id: string | null) => (id ? (folders.find((f) => f.id === id)?.name ?? "Unfiled") : "Unfiled");
 
   const newNote = async () => {
-    const folderId = scope === "all" || scope === "notes" || scope === "trash" ? null : scope;
-    if (scope === "trash") setScope("all");
+    const folderId = newNoteTarget();
     setQuery("");
     select(await createNote(folderId));
   };
 
+  // Find or start: Return opens the first note whose title matches, otherwise starts a note with that title.
+  const titleMatch = q ? visible.find((n) => noteTitle(n.body).toLowerCase().includes(q.toLowerCase())) : undefined;
+  const canStart = !!q && scope !== "trash" && !titleMatch;
+  const startFromSearch = async (open: boolean) => {
+    const folderId = newNoteTarget();
+    const body = bodyFromSearch(q);
+    setQuery(""); // straight away, so nothing typed while the note is saved lands in the search field
+    const id = await createNote(folderId, body);
+    if (open) select(id);
+    else toast(`Added “${noteTitle(body)}” to ${folderLabel(folderId)}`);
+  };
+
+  const openFlagged = (item: FlaggedItem) => {
+    setReveal({ noteId: item.noteId, index: item.index, text: item.text, at: Date.now() });
+    select(item.noteId);
+  };
+
   const scopeName =
-    scope === "all" ? "All Notes" : scope === "notes" ? "Notes" : scope === "trash" ? "Recently Deleted" : (folders.find((f) => f.id === scope)?.name ?? "Notes");
+    scope === "all"
+      ? "Everything"
+      : scope === "notes"
+        ? "Unfiled"
+        : scope === "trash"
+          ? "Trash"
+          : scope === "flagged"
+            ? "Flagged"
+            : scope === "assistants"
+              ? "From assistants"
+              : (folder?.name ?? "Unfiled");
+  const countLabel =
+    scope === "flagged"
+      ? `${counts.flagged} flagged ${counts.flagged === 1 ? "item" : "items"}`
+      : scope === "assistants" && counts.unread
+        ? `${counts.unread} unread of ${visible.length}`
+        : `${visible.length} ${visible.length === 1 ? "note" : "notes"}`;
+
+  // ---- keyboard: ⌘K commands, ⌥⌘N new note ----
+  const newNoteRef = useRef(newNote);
+  newNoteRef.current = newNote;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = navigator.platform.includes("Mac") ? e.metaKey : e.ctrlKey;
+      if (!mod || e.shiftKey) return;
+      if (e.code === "KeyK" && !e.altKey) {
+        e.preventDefault();
+        setShowCommands((v) => !v);
+      } else if (e.code === "KeyN" && e.altKey) {
+        e.preventDefault();
+        void newNoteRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const commands = useMemo<Command[]>(() => {
+    const list: Command[] = [
+      { id: "new", label: folder ? `New note in ${folder.name}` : "New note", icon: <I.Compose width={16} height={16} />, hint: NEW_NOTE_KEYS, run: () => void newNoteRef.current() },
+    ];
+    if (selected && selected.trashedAt === null) {
+      const title = noteTitle(selected.body);
+      list.push({
+        id: "pin",
+        label: `${selected.pinned ? "Unpin" : "Pin"} “${title}”`,
+        icon: <I.Pin width={16} height={16} />,
+        run: () => void setPinned(selected.id, !selected.pinned),
+      });
+      for (const f of [null, ...folders]) {
+        if ((f?.id ?? null) === selected.folderId) continue;
+        list.push({
+          id: "move:" + (f?.id ?? "unfiled"),
+          label: `Move “${title}” to ${f?.name ?? "Unfiled"}`,
+          icon: <i className={"dot" + (f ? "" : " hollow")} data-ink={f ? folderInk(f) : undefined} />,
+          run: async () => {
+            const undo = await moveNote(selected.id, f?.id ?? null);
+            toast(`Moved to ${f?.name ?? "Unfiled"}`, undo);
+          },
+        });
+      }
+    }
+    const views: [Scope, string, React.ReactNode][] = [
+      ["all", "Everything", <I.Pages width={16} height={16} />],
+      ["flagged", "Flagged", <I.Flag width={16} height={16} />],
+      ["assistants", "From assistants", <I.Spark width={16} height={16} />],
+      ["notes", "Unfiled", <i className="dot hollow" />],
+      ...folders.map((f): [Scope, string, React.ReactNode] => [f.id, f.name, <i className="dot" data-ink={folderInk(f)} />]),
+      ["trash", "Trash", <I.Trash width={16} height={16} />],
+    ];
+    for (const [s, name, icon] of views) {
+      list.push({ id: "go:" + s, label: `Go to ${name}`, keywords: "open folder view", icon, run: () => goTo(s) });
+    }
+    if (account.token) {
+      list.push(
+        { id: "sync", label: "Sync now", icon: <I.Sync width={16} height={16} />, run: () => void syncNow() },
+        {
+          id: "offline",
+          label: account.offline ? "Turn off Work Offline" : "Work Offline",
+          keywords: "pause sync online",
+          icon: <I.Sync width={16} height={16} />,
+          run: () => settings.set({ offline: !account.offline }),
+        },
+      );
+    }
+    list.push({ id: "settings", label: "Settings", icon: <I.Gear width={16} height={16} />, run: () => setShowSettings(true) });
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folder, folders, selected, account.token, account.offline]);
+
+  const ink = folder ? folderInk(folder) : undefined;
+  const showAssistants = !!account.token || counts.assistants > 0;
 
   return (
-    <div className="app" data-view={view}>
+    <div className="app" data-view={view} data-ink={ink}>
       <Sidebar
         scope={scope}
         folders={folders}
         counts={counts}
-        onScope={(s) => {
-          setScope(s);
-          setQuery("");
-          setView("list");
-        }}
+        showAssistants={showAssistants}
+        onScope={goTo}
         onSettings={() => setShowSettings(true)}
         onSignIn={() => setShowAuth(true)}
       />
 
-      <section className="list-pane">
+      <section className="list-pane" aria-label={scopeName}>
         <header className="list-header">
           <button className="icon-btn mobile-only back" onClick={() => setView("folders")} aria-label="Folders">
             <I.Back /> <span>Folders</span>
           </button>
           <div className="list-title">
-            <h1>{scopeName}</h1>
-            <span className="muted">{visible.length} {visible.length === 1 ? "note" : "notes"}</span>
+            {renaming && folder ? (
+              <RenameField
+                name={folder.name}
+                onDone={(name) => {
+                  setRenaming(false);
+                  if (name && name !== folder.name) void renameFolder(folder.id, name);
+                }}
+              />
+            ) : (
+              <h1>{scopeName}</h1>
+            )}
+            <span className="muted">{countLabel}</span>
           </div>
           <div className="toolbar-group">
-            {scope !== "all" && scope !== "notes" && scope !== "trash" && (
-              <FolderMenu folder={folders.find((f) => f.id === scope)} onDeleted={() => setScope("all")} />
+            {folder && (
+              <button
+                className="icon-btn"
+                aria-label="Folder options"
+                title="Folder options"
+                aria-haspopup="menu"
+                onClick={(e) => setFolderMenu(e.currentTarget.getBoundingClientRect())}
+              >
+                <I.More />
+              </button>
             )}
             {scope === "trash" ? (
               counts.trash > 0 && (
-                <button className="text-btn danger" onClick={() => confirm("Permanently delete all notes in Recently Deleted?") && void emptyTrash()}>
+                <button
+                  className="text-btn danger"
+                  onClick={async () => {
+                    const ok = await confirmDialog({
+                      title: "Empty the Trash?",
+                      message: `${counts.trash} ${counts.trash === 1 ? "note" : "notes"} will be deleted permanently, on all your devices. This can't be undone.`,
+                      confirmLabel: "Empty Trash",
+                      destructive: true,
+                    });
+                    if (ok) void emptyTrash();
+                  }}
+                >
                   Empty
                 </button>
               )
             ) : (
-              <button className="icon-btn accent" onClick={newNote} aria-label="New note" title="New note">
+              <button className="icon-btn accent" onClick={newNote} aria-label="New note" title={`New note (${NEW_NOTE_KEYS})`}>
                 <I.Compose />
               </button>
             )}
@@ -154,9 +346,44 @@ export function App() {
         </header>
         <label className="search">
           <I.Search />
-          <input type="search" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input
+            ref={searchRef}
+            type="search"
+            enterKeyHint={canStart ? "go" : "search"}
+            placeholder={scope === "trash" ? "Search the Trash" : scope === "flagged" ? "Search flagged items" : "Search or start a note"}
+            aria-label={scope === "trash" ? "Search the Trash" : "Search or start a note"}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQuery("");
+              if (e.key !== "Enter" || !q || scope === "flagged") return;
+              e.preventDefault();
+              if (canStart) void startFromSearch(!(e.metaKey || e.ctrlKey));
+              else if (titleMatch) select(titleMatch.id);
+            }}
+          />
+          {!q && <kbd title="Commands">{keyLabel("⌘K", "Ctrl K")}</kbd>}
         </label>
-        <NoteList notes={visible} selectedId={selectedId} onSelect={select} showFolder={scope === "all"} folders={folders} />
+        {canStart && scope !== "flagged" && (
+          <button className="start-row" onClick={() => void startFromSearch(true)}>
+            <I.Plus width={16} height={16} />
+            <span className="start-label">
+              Start <b>“{noteTitle(bodyFromSearch(q))}”</b>
+              {/^\s*\[\s?\]/.test(q) ? " as a checklist" : ""} in{" "}
+              <i className={"dot" + (folder ? "" : " hollow")} data-ink={ink} /> {folder?.name ?? "Unfiled"}
+            </span>
+            <kbd>↵</kbd>
+          </button>
+        )}
+        {scope === "flagged" ? (
+          <FlaggedView notes={allNotes.filter((n) => n.trashedAt === null)} folders={folders} terms={terms} onOpen={openFlagged} />
+        ) : visible.length ? (
+          <NoteList notes={visible} selectedId={selectedId} onSelect={select} showFolder={!folder && scope !== "notes"} folders={folders} seen={seen} />
+        ) : (
+          <div className="note-list">
+            <p className="list-empty">{emptyText(scope, !!q)}</p>
+          </div>
+        )}
         {scope === "trash" && <p className="list-footnote">Notes are deleted permanently after 30 days.</p>}
       </section>
 
@@ -165,6 +392,8 @@ export function App() {
           key={selected.id}
           note={selected}
           folders={folders}
+          backLabel={scopeName}
+          reveal={reveal?.noteId === selected.id ? reveal : null}
           onBack={() => {
             void discardIfEmpty(selected.id);
             setView("list");
@@ -177,10 +406,37 @@ export function App() {
         />
       ) : (
         <section className="editor-pane empty">
-          <p className="muted">{visible.length ? "Select a note" : "No notes"}</p>
+          <p className="muted">
+            {visible.length ? "Pick a note" : "Nothing here yet"}
+            <span className="hide-touch">
+              {visible.length ? ", or press" : ". Press"} {NEW_NOTE_KEYS} to start one.
+            </span>
+          </p>
         </section>
       )}
 
+      {folderMenu && folder && (
+        <FolderMenu
+          folder={folder}
+          anchor={folderMenu}
+          onClose={() => setFolderMenu(null)}
+          onRename={() => setRenaming(true)}
+          onDeleted={() => goTo("all")}
+          onRestored={() => goTo(folder.id)}
+        />
+      )}
+      {showCommands && (
+        <CommandBar
+          commands={commands}
+          notes={allNotes}
+          onOpenNote={(id) => {
+            const n = allNotes.find((x) => x.id === id);
+            if (n && !inScope(n)) goTo("all");
+            select(id);
+          }}
+          onClose={() => setShowCommands(false)}
+        />
+      )}
       {showSettings && (
         <SettingsSheet
           onClose={() => setShowSettings(false)}
@@ -193,209 +449,114 @@ export function App() {
       {(mustChoose || (showAuth && !account.token)) && (
         <AuthScreen signedOut={syncState.kind === "signedOut" && !!account.userId} onClose={mustChoose ? undefined : () => setShowAuth(false)} />
       )}
+      <Overlays />
     </div>
   );
 }
 
+function emptyText(scope: Scope, searching: boolean): string {
+  if (searching) return scope === "trash" ? "Nothing in the Trash matches." : "No notes match. Press Return to start one.";
+  if (scope === "all") return "No notes yet. Type a title in the field above and press Return to start one.";
+  if (scope === "notes") return "Notes that aren't in a folder show up here.";
+  if (scope === "trash") return "The Trash is empty.";
+  if (scope === "assistants") return "Notes that Claude or ChatGPT write or change show up here. Connect them in Settings.";
+  return "This folder is empty. Type a title in the field above and press Return to start a note in it.";
+}
+
 // ---------------------------------------------------------------------------
 
-function Sidebar(props: {
-  scope: Scope;
-  folders: LocalFolder[];
-  counts: Record<string, number>;
-  onScope: (s: Scope) => void;
-  onSettings: () => void;
-  onSignIn: () => void;
-}) {
-  const { scope, folders, counts, onScope } = props;
-  const item = (key: Scope, label: string, icon: React.ReactNode) => (
-    <li key={key}>
-      <button className={"folder-item" + (scope === key ? " selected" : "")} onClick={() => onScope(key)}>
-        {icon}
-        <span className="folder-name">{label}</span>
-        <span className="count">{counts[key] ?? 0}</span>
-      </button>
-    </li>
-  );
+function RenameField({ name, onDone }: { name: string; onDone: (name: string) => void }) {
+  const [value, setValue] = useState(name);
+  const done = useRef(false);
+  const finish = (v: string) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(v.trim());
+  };
   return (
-    <nav className="sidebar">
-      <header className="sidebar-header">
-        <h1 className="brand">Quill</h1>
-        <button
-          className="icon-btn"
-          aria-label="New folder"
-          title="New folder"
-          onClick={async () => {
-            const name = prompt("New folder name");
-            if (name?.trim()) onScope(await createFolder(name));
-          }}
-        >
-          <I.FolderPlus />
-        </button>
-      </header>
-      <ul className="folder-list">
-        {item("all", "All Notes", <I.FolderIcon />)}
-        {item("notes", "Notes", <I.FolderIcon />)}
-        {folders.map((f) => item(f.id, f.name, <I.FolderIcon />))}
-        {item("trash", "Recently Deleted", <I.Trash />)}
-      </ul>
-      <footer className="sidebar-footer">
-        <SyncPill onSignIn={props.onSignIn} />
-        <button className="icon-btn" onClick={props.onSettings} aria-label="Settings" title="Settings">
-          <I.Gear />
-        </button>
-      </footer>
-    </nav>
-  );
-}
-
-function FolderMenu({ folder, onDeleted }: { folder?: LocalFolder; onDeleted: () => void }) {
-  if (!folder) return null;
-  return (
-    <select
-      className="icon-select"
-      aria-label="Folder actions"
-      value=""
-      onChange={(e) => {
-        if (e.target.value === "rename") {
-          const name = prompt("Rename folder", folder.name);
-          if (name?.trim()) void renameFolder(folder.id, name);
-        } else if (e.target.value === "delete") {
-          if (confirm(`Delete "${folder.name}"? Its notes will move to Recently Deleted.`)) {
-            void deleteFolder(folder.id);
-            onDeleted();
-          }
-        }
+    <input
+      className="title-input"
+      autoFocus
+      aria-label="Folder name"
+      value={value}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setValue(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") finish(value);
+        if (e.key === "Escape") finish(name);
       }}
-    >
-      <option value="" disabled>
-        •••
-      </option>
-      <option value="rename">Rename Folder…</option>
-      <option value="delete">Delete Folder…</option>
-    </select>
+      onBlur={() => finish(value)}
+    />
   );
 }
 
-const SYNC_LABEL: Record<SyncState["kind"], string> = {
-  local: "On this device",
-  signedOut: "Sign in to sync",
-  paused: "Offline mode",
-  offline: "Offline",
-  syncing: "Syncing…",
-  synced: "Synced",
-  error: "Sync error",
+const INK_NAMES: Record<string, string> = {
+  ultramarine: "Ultramarine",
+  oxblood: "Oxblood",
+  teal: "Teal",
+  plum: "Plum",
+  moss: "Moss",
+  sepia: "Sepia",
+  slate: "Slate",
+  rose: "Rose",
 };
 
-function SyncPill({ onSignIn }: { onSignIn: () => void }) {
-  const s = useSyncExternalStore(syncStatus.subscribe, syncStatus.get);
-  const pending = useLiveQuery(
-    async () => (await db.notes.where("dirty").equals(1).count()) + (await db.folders.where("dirty").equals(1).count()),
-    [],
-    0,
-  );
-  // Waiting changes matter when they can't go up right now; while signed in to sync.
-  const showPending = pending > 0 && (s.kind === "offline" || s.kind === "paused" || s.kind === "error" || s.kind === "signedOut");
-  const waiting = `${pending} change${pending === 1 ? "" : "s"} saved on this device, waiting to sync.`;
-  const status =
-    s.kind === "local"
-      ? "Not signed in. Notes are saved on this device only. Click to sign in."
-      : s.kind === "signedOut"
-        ? "Signed out. Click to sign in again."
-      : s.kind === "offline"
-        ? "No connection to the server. Keep working: changes are saved here and sync automatically when you're back online."
-        : s.kind === "paused"
-          ? "Work Offline is on. Changes are saved here."
-          : s.kind === "error"
-            ? `The server reported a problem (${s.message}). Changes are saved here; retrying automatically.`
-            : s.kind === "synced"
-              ? `Last synced ${new Date(s.at).toLocaleTimeString()}`
-              : "Syncing";
-  const title = showPending ? `${status} ${waiting}` : status;
-  return (
-    <button
-      className={`sync-pill ${s.kind}`}
-      title={title}
-      onClick={() => (s.kind === "local" || s.kind === "signedOut" ? onSignIn() : void syncNow())}
-    >
-      <span className="dot" />
-      {SYNC_LABEL[s.kind]}
-      {showPending && <span className="pending-count">· {pending} waiting</span>}
-    </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-const DAY = 86_400_000;
-function groupOf(n: LocalNote, now: number): string {
-  if (n.pinned) return "Pinned";
-  const startOfToday = new Date(new Date(now).toDateString()).getTime();
-  if (n.updatedAt >= startOfToday) return "Today";
-  if (n.updatedAt >= startOfToday - DAY) return "Yesterday";
-  if (n.updatedAt >= startOfToday - 7 * DAY) return "Previous 7 Days";
-  if (n.updatedAt >= startOfToday - 30 * DAY) return "Previous 30 Days";
-  const d = new Date(n.updatedAt);
-  return d.getFullYear() === new Date(now).getFullYear()
-    ? d.toLocaleDateString(undefined, { month: "long" })
-    : String(d.getFullYear());
-}
-
-function shortDate(t: number): string {
-  const d = new Date(t);
-  const today = new Date();
-  if (d.toDateString() === today.toDateString()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  if (today.getTime() - t < 7 * DAY) return d.toLocaleDateString(undefined, { weekday: "long" });
-  return d.toLocaleDateString(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
-}
-
-function NoteList(props: {
-  notes: LocalNote[];
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-  showFolder: boolean;
-  folders: LocalFolder[];
+function FolderMenu(props: {
+  folder: LocalFolder;
+  anchor: DOMRect;
+  onClose: () => void;
+  onRename: () => void;
+  onDeleted: () => void;
+  onRestored: () => void;
 }) {
-  const now = Date.now();
-  const groups: { name: string; notes: LocalNote[] }[] = [];
-  for (const n of props.notes) {
-    const g = groupOf(n, now);
-    const last = groups[groups.length - 1];
-    if (last?.name === g) last.notes.push(n);
-    else groups.push({ name: g, notes: [n] });
-  }
-  const hasServer = !!settings.get().token;
-  const folderName = (id: string | null) => (id ? (props.folders.find((f) => f.id === id)?.name ?? "Notes") : "Notes");
-
+  const { folder, onClose } = props;
+  const current = folderInk(folder);
   return (
-    <div className="note-list">
-      {groups.map((g) => (
-        <div key={g.name} className="note-group">
-          <h2 className="group-title">{g.name}</h2>
-          <ul>
-            {g.notes.map((n) => (
-              <li key={n.id}>
-                <button className={"note-item" + (n.id === props.selectedId ? " selected" : "")} onClick={() => props.onSelect(n.id)}>
-                  <span className="note-title">
-                    {n.pinned && <I.Pin className="pin-mark" width={14} height={14} />}
-                    {noteTitle(n.body)}
-                  </span>
-                  <span className="note-meta">
-                    <span className="note-time">{shortDate(n.updatedAt)}</span>
-                    <span className="note-snippet">{noteSnippet(n.body) || "No additional text"}</span>
-                  </span>
-                  {props.showFolder && (
-                    <span className="note-folder">
-                      <I.FolderIcon width={13} height={13} /> {folderName(n.folderId)}
-                    </span>
-                  )}
-                  {n.dirty === 1 && hasServer && <span className="unsynced" title="Not yet synced" />}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </div>
+    <Menu anchor={props.anchor} onClose={onClose} label={`${folder.name} options`} width={248}>
+      <button
+        role="menuitem"
+        className="menu-item"
+        onClick={() => {
+          onClose();
+          props.onRename();
+        }}
+      >
+        <I.Pencil width={16} height={16} /> Rename
+      </button>
+      <div className="menu-caption">Ink</div>
+      <div className="ink-row" role="group" aria-label="Folder ink">
+        {FOLDER_INKS.map((ink) => (
+          <button
+            key={ink}
+            role="menuitemradio"
+            aria-checked={ink === current}
+            aria-label={INK_NAMES[ink]}
+            title={INK_NAMES[ink]}
+            className="ink-swatch"
+            data-ink={ink}
+            onClick={() => void setFolderColor(folder.id, ink)}
+          />
+        ))}
+      </div>
+      <div className="menu-sep" />
+      <button
+        role="menuitem"
+        className="menu-item danger"
+        onClick={async () => {
+          onClose();
+          const { moved, undo } = await deleteFolder(folder.id);
+          props.onDeleted();
+          toast(
+            moved ? `Deleted “${folder.name}”. ${moved} ${moved === 1 ? "note" : "notes"} moved to the Trash.` : `Deleted “${folder.name}”`,
+            async () => {
+              await undo();
+              props.onRestored();
+            },
+          );
+        }}
+      >
+        <I.Trash width={16} height={16} /> Delete folder
+      </button>
+    </Menu>
   );
 }
