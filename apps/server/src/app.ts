@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { newId, type SyncPushRequest } from "@quill/shared";
 import type { NotesDB, User } from "./db.ts";
 import { createMcpServer } from "./mcp.ts";
+import { type AppleAuth, type AppleIdentity, AppleAuthError } from "./apple.ts";
 import {
   RateLimiter,
   dummyPasswordHash,
@@ -33,6 +34,8 @@ export interface AppOptions {
   legacyToken?: string;
   /** Session lifetime, extended on use. */
   sessionTtlMs?: number;
+  /** Sign in with Apple. Without it the endpoint answers 404 and the app hides the button. */
+  apple?: AppleAuth;
   /** Auth attempts allowed per 15 minutes: per client IP (all calls) and per username (failed logins). */
   rateLimits?: { perIp: number; perUsername: number };
 }
@@ -49,6 +52,7 @@ export function createApp({
   legacyToken,
   sessionTtlMs = SIX_MONTHS,
   rateLimits = { perIp: 30, perUsername: 10 },
+  apple,
 }: AppOptions) {
   const app = express();
   app.disable("x-powered-by");
@@ -102,7 +106,9 @@ export function createApp({
 
   app.get("/api/health", (_req, res) => void res.json({ ok: true }));
 
-  app.get("/api/auth/config", (_req, res) => void res.json({ allowSignups: allowSignups || db.userCount() === 0 }));
+  app.get("/api/auth/config", (_req, res) =>
+    void res.json({ allowSignups: allowSignups || db.userCount() === 0, apple: !!apple }),
+  );
 
   app.post("/api/auth/signup", async (req, res) => {
     const wait = ipLimit.hit(req.ip ?? "");
@@ -130,10 +136,79 @@ export function createApp({
     const wait = ipLimit.hit(req.ip ?? "") || userLimit.hit(userKey);
     if (wait) return limited(res, wait);
     const user = db.findUserByName(username);
-    const ok = await verifyPassword(password, user?.passwordHash ?? (await dummyPasswordHash()));
+    // Apple-only accounts have no password: check against the dummy so they take the same time and fail.
+    const ok = await verifyPassword(password, user?.passwordHash || (await dummyPasswordHash()));
     if (!user || !ok) return fail(res, 401, "Incorrect username or password.");
     userLimit.reset(userKey);
     res.json({ token: startSession(user.id), user: publicUser(user) });
+  });
+
+  // ---- Sign in with Apple ---------------------------------------------------------
+
+  /** Verifies the token the app got from Apple, or answers 401 (and returns undefined). */
+  const verifyApple = async (res: Response, body: any): Promise<AppleIdentity | undefined> => {
+    try {
+      return await apple!.verifyIdentityToken(body?.identityToken, body?.nonce);
+    } catch (err) {
+      if (!(err instanceof AppleAuthError)) console.error("Sign in with Apple:", err);
+      fail(res, 401, "Sign in with Apple didn't work. Please try again.");
+    }
+  };
+
+  /** Turns the one-time code into a refresh token, so deleting the account can revoke access later. */
+  const storeAppleRefreshToken = async (who: AppleIdentity, code: unknown) => {
+    if (!apple?.canRevoke || typeof code !== "string" || !code) return;
+    try {
+      db.setAppleRefreshToken(who.sub, await apple.exchangeCode(code, who.clientId));
+    } catch (err) {
+      console.error("Sign in with Apple: code exchange failed:", (err as Error).message);
+    }
+  };
+
+  /** Picks a free username from the name Apple shares (only on the first sign-in), e.g. "michael" or "michael-4821". */
+  const appleUsername = (givenName: unknown): string => {
+    const slug = (typeof givenName === "string" ? givenName : "")
+      .normalize("NFKD")
+      .replace(/[^A-Za-z0-9._-]/g, "")
+      .toLowerCase()
+      .slice(0, 20);
+    const base = slug.length >= 3 ? slug : "quill";
+    if (base !== "quill" && !db.findUserByName(base)) return base;
+    for (;;) {
+      const candidate = `${base}-${Math.floor(1000 + Math.random() * 9000)}`;
+      if (!db.findUserByName(candidate)) return candidate;
+    }
+  };
+
+  // The app sends { identityToken, authorizationCode, nonce (the raw value it hashed for Apple), givenName? }.
+  app.post("/api/auth/apple", async (req, res) => {
+    if (!apple) return fail(res, 404, "Sign in with Apple isn't set up on this server.");
+    const wait = ipLimit.hit(req.ip ?? "");
+    if (wait) return limited(res, wait);
+    const who = await verifyApple(res, req.body);
+    if (!who) return;
+
+    const link = db.appleLink({ sub: who.sub });
+    if (link) {
+      if (!link.refreshToken) await storeAppleRefreshToken(who, req.body.authorizationCode);
+      const user = db.getUser(link.userId)!;
+      return void res.json({ token: startSession(user.id), user: publicUser(user) });
+    }
+
+    if (!allowSignups && db.userCount() > 0) return fail(res, 403, "New accounts are turned off on this server.");
+    let user: User | undefined;
+    for (let attempt = 0; !user; attempt++) {
+      try {
+        user = db.createUser(newId(), appleUsername(req.body.givenName), "", who);
+      } catch (err) {
+        // Lost a race: either for the username (try another) or for this Apple ID (sign into it).
+        const raced = db.appleLink({ sub: who.sub });
+        if (raced) user = db.getUser(raced.userId)!;
+        else if (attempt >= 3) throw err;
+      }
+    }
+    await storeAppleRefreshToken(who, req.body.authorizationCode);
+    res.status(201).json({ token: startSession(user.id), user: publicUser(user) });
   });
 
   app.post("/api/auth/logout", requireSession, (_req, res) => {
@@ -143,7 +218,12 @@ export function createApp({
 
   app.get("/api/me", requireSession, (_req, res) => {
     const user = db.getUser(res.locals.userId)!;
-    res.json({ user: publicUser(user), connectorKey: db.connectorKeyInfo(user.id) ?? null });
+    res.json({
+      user: publicUser(user),
+      // How this account signs in, so the app can offer the right confirmations.
+      auth: { password: !!user.passwordHash, apple: !!db.appleLink({ userId: user.id }) },
+      connectorKey: db.connectorKeyInfo(user.id) ?? null,
+    });
   });
 
   app.post("/api/auth/password", requireSession, async (req, res) => {
@@ -151,7 +231,7 @@ export function createApp({
     if (wait) return limited(res, wait);
     const { currentPassword, newPassword } = req.body ?? {};
     const user = db.getUser(res.locals.userId)!;
-    if (typeof currentPassword !== "string" || !(await verifyPassword(currentPassword, user.passwordHash))) {
+    if (typeof currentPassword !== "string" || !user.passwordHash || !(await verifyPassword(currentPassword, user.passwordHash))) {
       return fail(res, 401, "Your current password is incorrect.");
     }
     const problem = validatePassword(newPassword);
@@ -162,19 +242,54 @@ export function createApp({
   });
 
   // Permanently deletes the account and everything in it (App Store guideline 5.1.1(v)).
-  // Asks for the password again so an unlocked phone or a stolen session can't do it.
+  // Asks the person to prove it's them again, so an unlocked phone or a stolen session can't do it:
+  // { password } for password accounts, or { apple: { identityToken, nonce, authorizationCode } }
+  // from a fresh Sign in with Apple for accounts made that way.
+  // Errors are 403, not 401: a failed confirmation must not look like an ended session to the app.
   app.delete("/api/me", requireSession, async (req, res) => {
     const wait = ipLimit.hit(req.ip ?? "");
     if (wait) return limited(res, wait);
-    const { password } = req.body ?? {};
+    const { password, apple: appleProof } = req.body ?? {};
     const user = db.getUser(res.locals.userId)!;
-    // 403, not 401: a wrong password here must not look like an ended session to the app.
-    if (typeof password !== "string" || !(await verifyPassword(password, user.passwordHash))) {
-      return fail(res, 403, "That password is incorrect.");
+    const link = db.appleLink({ userId: user.id });
+
+    let freshCode: string | undefined;
+    if (appleProof && link && apple) {
+      let who: AppleIdentity | undefined;
+      try {
+        who = await apple.verifyIdentityToken(appleProof.identityToken, appleProof.nonce);
+      } catch {
+        /* falls through to 403 */
+      }
+      if (who?.sub !== link.sub) return fail(res, 403, "That Apple ID isn't the one this account uses.");
+      if (typeof appleProof.authorizationCode === "string") freshCode = appleProof.authorizationCode;
+    } else if (typeof password !== "string" || !user.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
+      return fail(res, 403, user.passwordHash ? "That password is incorrect." : "Confirm with Apple to delete your account.");
     }
+
+    if (link) await revokeApple(link.clientId, link.refreshToken, freshCode);
     db.deleteUser(user.id);
     res.sendStatus(204);
   });
+
+  /**
+   * Tells Apple to forget the app for this Apple ID. Uses the stored refresh token, or redeems the
+   * code from the confirming sign-in if there is none. A failure is logged but doesn't stop the
+   * deletion: the person's data must go either way.
+   */
+  const revokeApple = async (clientId: string, refreshToken: string | null, freshCode?: string) => {
+    if (!apple?.canRevoke) {
+      console.warn("Sign in with Apple: no private key configured, so access couldn't be revoked at Apple.");
+      return;
+    }
+    try {
+      const token = refreshToken ?? (freshCode ? await apple.exchangeCode(freshCode, clientId) : undefined);
+      if (!token) throw new AppleAuthError("no refresh token or authorization code");
+      await apple.revoke(token, clientId);
+    } catch (err) {
+      console.error("Sign in with Apple: revoke failed:", (err as Error).message);
+    }
+  };
 
   // ---- AI connector links -------------------------------------------------------------
   // Assistants can't type a password, so each account gets a revocable key for its MCP link.

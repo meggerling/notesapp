@@ -6,11 +6,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createServer as createHttpServer } from "node:http";
+import { type KeyObject, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { type Note, type PushNote, htmlToText, markdownToHtml, noteTitle } from "@quill/shared";
 import { NotesDB } from "../src/db.ts";
 import { createApp, type AppOptions } from "../src/app.ts";
+import { APPLE_ISSUER, AppleAuth, hashNonce } from "../src/apple.ts";
 
 // Shaped like a Render-generated token: base64 with "/", "+" and "=".
 const LEGACY = "u/fnXCTk+zaKP61/cw==";
@@ -137,10 +140,10 @@ describe("accounts", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: u, password: "longenough" }),
       });
-    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: true });
+    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: true, apple: false });
     assert.equal((await signupAt("owner")).status, 201);
     assert.equal((await signupAt("stranger")).status, 403);
-    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: false });
+    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: false, apple: false });
     s.server.close();
   });
 });
@@ -413,5 +416,208 @@ describe("deleting an account", () => {
     // "second" is now the oldest account; the old token must not reach it.
     await assert.rejects(mcpClient(`${s.base}/mcp/${LEGACY}`));
     s.server.close();
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+
+describe("Sign in with Apple", () => {
+  const BUNDLE = "com.meggerling.notes";
+  // Stand-in for appleid.apple.com: its own RSA key signs identity tokens, and it records
+  // code exchanges and revocations (checking our ES256 client secret on each).
+  const appleKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const ourKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const exchanged: string[] = [];
+  const revoked: string[] = [];
+  let mock: Server;
+  let s: { server: Server; base: string };
+
+  const checkClientSecret = (form: URLSearchParams) => {
+    const [h, b, sig] = (form.get("client_secret") ?? "").split(".");
+    const ok = cryptoVerify("SHA256", Buffer.from(`${h}.${b}`), { key: ourKey.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(sig ?? "", "base64url"));
+    const claims = JSON.parse(Buffer.from(b, "base64url").toString());
+    const header = JSON.parse(Buffer.from(h, "base64url").toString());
+    return ok && header.kid === "KEY123" && claims.iss === "TEAM123" && claims.sub === form.get("client_id") && claims.aud === APPLE_ISSUER;
+  };
+
+  before(async () => {
+    mock = createHttpServer(async (req, res) => {
+      let raw = "";
+      for await (const c of req) raw += c;
+      const form = new URLSearchParams(raw);
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/auth/keys") {
+        return res.end(JSON.stringify({ keys: [{ ...appleKey.publicKey.export({ format: "jwk" }), kid: "AK1", alg: "RS256", use: "sig" }] }));
+      }
+      if (!checkClientSecret(form)) return (res.statusCode = 400), res.end(JSON.stringify({ error: "invalid_client" }));
+      if (req.url === "/auth/token") {
+        exchanged.push(form.get("code")!);
+        return res.end(JSON.stringify({ refresh_token: `rt-${form.get("code")}`, access_token: "at", id_token: "x" }));
+      }
+      if (req.url === "/auth/revoke") {
+        revoked.push(form.get("token")!);
+        return res.end();
+      }
+      res.statusCode = 404;
+      res.end();
+    }).listen(0);
+    await new Promise((r) => mock.once("listening", r));
+    const apple = new AppleAuth({
+      clientIds: [BUNDLE],
+      teamId: "TEAM123",
+      keyId: "KEY123",
+      privateKey: ourKey.privateKey.export({ format: "pem", type: "pkcs8" }) as string,
+      baseUrl: `http://127.0.0.1:${(mock.address() as AddressInfo).port}`,
+    });
+    s = await startServer({ apple });
+  });
+  after(() => {
+    s.server.closeAllConnections(), s.server.close();
+    mock.closeAllConnections(), mock.close();
+  });
+
+  const idToken = (claims: Record<string, unknown>, opts: { kid?: string; key?: KeyObject } = {}) => {
+    const now = Math.floor(Date.now() / 1000);
+    const head = Buffer.from(JSON.stringify({ alg: "RS256", kid: opts.kid ?? "AK1" })).toString("base64url");
+    const body = Buffer.from(
+      JSON.stringify({ iss: APPLE_ISSUER, aud: BUNDLE, iat: now, exp: now + 600, ...claims }),
+    ).toString("base64url");
+    const sig = cryptoSign("RSA-SHA256", Buffer.from(`${head}.${body}`), opts.key ?? appleKey.privateKey).toString("base64url");
+    return `${head}.${body}.${sig}`;
+  };
+  /** What the app sends: a token whose nonce is the hash of the raw nonce it keeps. */
+  const appleProof = (sub: string, over: Record<string, unknown> = {}, code = `code-${crypto.randomUUID()}`) => {
+    const nonce = crypto.randomUUID();
+    return { identityToken: idToken({ sub, nonce: hashNonce(nonce), ...over }), nonce, authorizationCode: code };
+  };
+  const call = (path: string, method: string, body: unknown, token?: string) =>
+    fetch(`${s.base}${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+
+  test("the server says it's available", async () => {
+    assert.equal((await json(await call("/api/auth/config", "GET", undefined))).apple, true);
+    assert.equal((await json(await get("/api/auth/config"))).apple, false, "off unless configured");
+    assert.equal((await post("/api/auth/apple", appleProof("x"))).status, 404);
+  });
+
+  test("a new Apple ID creates an account; signing in again reaches the same one", async () => {
+    const proof = appleProof("001234.apple.sub", { email: "abc@privaterelay.appleid.com" });
+    const first = await call("/api/auth/apple", "POST", { ...proof, givenName: "Zoë" });
+    assert.equal(first.status, 201);
+    const made = await json(first);
+    assert.equal(made.user.username, "zoe", "username from the shared first name");
+    assert.ok(exchanged.includes(proof.authorizationCode), "code redeemed for a refresh token");
+
+    const me = await json(await call("/api/me", "GET", undefined, made.token));
+    assert.deepEqual(me.auth, { password: false, apple: true });
+    await call("/api/sync", "POST", { folders: [], notes: [note({ body: "<h1>Apple note</h1>" })] }, made.token);
+
+    // Later sign-ins: Apple sends no name, maybe a different relay email. Same account by `sub`.
+    const again = await call("/api/auth/apple", "POST", appleProof("001234.apple.sub", { email: "other@example.com" }));
+    assert.equal(again.status, 200);
+    const back = await json(again);
+    assert.equal(back.user.id, made.user.id);
+    assert.equal((await json(await call("/api/sync?since=0", "GET", undefined, back.token))).notes.length, 1);
+
+    // A second person with the same first name gets a suffixed username.
+    const other = await json(await call("/api/auth/apple", "POST", { ...appleProof("009999.apple.sub"), givenName: "Zoe" }));
+    assert.match(other.user.username, /^zoe-\d{4}$/);
+    assert.notEqual(other.user.id, made.user.id);
+  });
+
+  test("an Apple account can't be signed into with a password", async () => {
+    const made = await json(await call("/api/auth/apple", "POST", { ...appleProof("no.password.sub"), givenName: "Pat" }));
+    for (const password of ["", "anything", "x".repeat(10)]) {
+      const r = await call("/api/auth/login", "POST", { username: made.user.username, password });
+      assert.ok(r.status === 400 || r.status === 401);
+    }
+    const change = await call("/api/auth/password", "POST", { currentPassword: "", newPassword: "longenough" }, made.token);
+    assert.equal(change.status, 401);
+  });
+
+  test("bad tokens are refused", async () => {
+    const otherKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+    const nonce = "raw-nonce";
+    const good = { sub: "bad.token.sub", nonce: hashNonce(nonce) };
+    const cases: [string, string, string][] = [
+      ["wrong audience", idToken({ ...good, aud: "com.someone.else" }), nonce],
+      ["expired", idToken({ ...good, exp: Math.floor(Date.now() / 1000) - 3600 }), nonce],
+      ["wrong issuer", idToken({ ...good, iss: "https://evil.example" }), nonce],
+      ["signed by someone else", idToken(good, { key: otherKey }), nonce],
+      ["unknown key id", idToken(good, { kid: "nope" }), nonce],
+      ["nonce doesn't match", idToken(good), "some-other-nonce"],
+      ["no nonce", idToken({ sub: "bad.token.sub" }), nonce],
+      ["garbage", "not.a.jwt", nonce],
+    ];
+    for (const [why, identityToken, n] of cases) {
+      const r = await call("/api/auth/apple", "POST", { identityToken, nonce: n, authorizationCode: "c" });
+      assert.equal(r.status, 401, why);
+    }
+    assert.equal((await call("/api/auth/apple", "POST", {})).status, 401, "missing everything");
+  });
+
+  test("respects ALLOW_SIGNUPS: existing Apple accounts can sign in, new ones can't be made", async () => {
+    const closed = await startServer({ apple: new AppleAuth({ clientIds: [BUNDLE], baseUrl: `http://127.0.0.1:${(mock.address() as AddressInfo).port}` }), allowSignups: false });
+    const at = (body: unknown) =>
+      fetch(`${closed.base}/api/auth/apple`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal((await at(appleProof("owner.sub"))).status, 201, "the first account can always be made");
+    assert.equal((await at(appleProof("stranger.sub"))).status, 403);
+    assert.equal((await at(appleProof("owner.sub"))).status, 200);
+    closed.server.closeAllConnections(), closed.server.close();
+  });
+
+  test("deleting an Apple account needs a fresh Apple sign-in, then revokes access at Apple", async () => {
+    const proof = appleProof("deleting.sub");
+    const made = await json(await call("/api/auth/apple", "POST", proof));
+    const del = (body: unknown) => call("/api/me", "DELETE", body, made.token);
+
+    const noProof = await del({});
+    assert.equal(noProof.status, 403);
+    assert.match((await json(noProof)).error, /Apple/);
+    assert.equal((await del({ password: "" })).status, 403);
+    assert.equal((await del({ apple: appleProof("someone.else.sub") })).status, 403, "a different Apple ID");
+    assert.equal((await del({ apple: appleProof("deleting.sub", { aud: "com.other" }) })).status, 403, "a bad token");
+    assert.equal((await call("/api/me", "GET", undefined, made.token)).status, 200, "nothing deleted yet");
+    assert.equal(revoked.length, 0);
+
+    assert.equal((await del({ apple: appleProof("deleting.sub") })).status, 204);
+    assert.deepEqual(revoked, [`rt-${proof.authorizationCode}`], "the stored refresh token is revoked");
+    assert.equal((await call("/api/me", "GET", undefined, made.token)).status, 401);
+
+    // Signing in with that Apple ID again starts a new, empty account.
+    const fresh = await json(await call("/api/auth/apple", "POST", appleProof("deleting.sub")));
+    assert.notEqual(fresh.user.id, made.user.id);
+    assert.equal((await json(await call("/api/sync?since=0", "GET", undefined, fresh.token))).notes.length, 0);
+  });
+
+  test("without a stored refresh token, deletion redeems the confirming sign-in's code to revoke", async () => {
+    // A server without the key can't redeem codes at sign-up...
+    const db = new NotesDB(":memory:");
+    const baseUrl = `http://127.0.0.1:${(mock.address() as AddressInfo).port}`;
+    const keyless = await startServer({ db, apple: new AppleAuth({ clientIds: [BUNDLE], baseUrl }) } as Partial<AppOptions>);
+    const made = (await (
+      await fetch(`${keyless.base}/api/auth/apple`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(appleProof("late.key.sub")) })
+    ).json()) as any;
+    keyless.server.closeAllConnections(), keyless.server.close();
+    assert.equal(db.appleLink({ sub: "late.key.sub" })?.refreshToken, null);
+
+    // ...then the key is added, and the account is deleted.
+    const keyed = await startServer({
+      db,
+      apple: new AppleAuth({ clientIds: [BUNDLE], baseUrl, teamId: "TEAM123", keyId: "KEY123", privateKey: ourKey.privateKey.export({ format: "pem", type: "pkcs8" }) as string }),
+    } as Partial<AppOptions>);
+    const confirm = appleProof("late.key.sub", {}, "confirm-code");
+    const r = await fetch(`${keyed.base}/api/me`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${made.token}` },
+      body: JSON.stringify({ apple: confirm }),
+    });
+    assert.equal(r.status, 204);
+    assert.ok(revoked.includes("rt-confirm-code"));
+    assert.equal(db.appleLink({ sub: "late.key.sub" }), undefined);
+    keyed.server.closeAllConnections(), keyed.server.close();
   });
 });

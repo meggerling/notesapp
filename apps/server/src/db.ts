@@ -18,6 +18,13 @@ export interface User {
   createdAt: number;
 }
 
+export interface AppleLink {
+  sub: string;
+  userId: string;
+  clientId: string;
+  refreshToken: string | null;
+}
+
 /**
  * Every write gets a monotonically increasing `seq`. Clients remember the
  * highest seq they've seen (their cursor) and pull everything newer.
@@ -71,6 +78,15 @@ export class NotesDB {
         created_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL
       );
+      -- Sign in with Apple: the Apple ID's stable subject, never its email. Accounts made this
+      -- way have an empty password_hash. The refresh token lets deletion revoke access at Apple.
+      CREATE TABLE IF NOT EXISTS apple_accounts (
+        sub TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+        client_id TEXT NOT NULL,
+        refresh_token TEXT,
+        created_at INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS connector_keys (
         key_hash TEXT PRIMARY KEY,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -118,14 +134,22 @@ export class NotesDB {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
   }
 
-  /** Creates a user. The very first account also takes ownership of notes from before accounts existed. */
-  createUser(id: string, username: string, passwordHash: string): User {
+  /**
+   * Creates a user. The very first account also takes ownership of notes from before accounts existed.
+   * With `apple`, the account is linked to that Apple ID in the same transaction (and has no password).
+   */
+  createUser(id: string, username: string, passwordHash: string, apple?: { sub: string; clientId: string }): User {
     return this.tx(() => {
       const first = this.userCount() === 0;
       const now = Date.now();
       this.db
         .prepare("INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)")
         .run(id, username, passwordHash, now);
+      if (apple) {
+        this.db
+          .prepare("INSERT INTO apple_accounts (sub, user_id, client_id, created_at) VALUES (?, ?, ?, ?)")
+          .run(apple.sub, id, apple.clientId, now);
+      }
       if (first) {
         // Bump seq so devices that already synced these rows see them again under the new owner.
         for (const table of ["notes", "folders"]) {
@@ -175,8 +199,21 @@ export class NotesDB {
       this.db.prepare("DELETE FROM folders WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM apple_accounts WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     });
+  }
+
+  /** The Apple ID linked to an account, looked up by Apple's `sub` or by user. */
+  appleLink(by: { sub: string } | { userId: string }): AppleLink | undefined {
+    const r = ("sub" in by
+      ? this.db.prepare("SELECT * FROM apple_accounts WHERE sub = ?").get(by.sub)
+      : this.db.prepare("SELECT * FROM apple_accounts WHERE user_id = ?").get(by.userId)) as any;
+    return r ? { sub: r.sub, userId: r.user_id, clientId: r.client_id, refreshToken: r.refresh_token ?? null } : undefined;
+  }
+
+  setAppleRefreshToken(sub: string, refreshToken: string) {
+    this.db.prepare("UPDATE apple_accounts SET refresh_token = ? WHERE sub = ?").run(refreshToken, sub);
   }
 
   setPassword(userId: string, passwordHash: string) {

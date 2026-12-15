@@ -1,8 +1,9 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NotesDB } from "./db.ts";
 import { createApp } from "./app.ts";
+import { AppleAuth } from "./apple.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const PORT = Number(process.env.PORT ?? 8787);
@@ -13,6 +14,24 @@ const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(here, "../../web/dist"
 // Set ALLOW_SIGNUPS=false to stop new accounts being created (the first account always can be).
 const ALLOW_SIGNUPS = (process.env.ALLOW_SIGNUPS ?? "true").toLowerCase() !== "false";
 
+// Sign in with Apple. APPLE_CLIENT_IDS: accepted token audiences (the iOS bundle ID; add a Services ID
+// for the web later). APPLE_SIGN_IN=false turns it off. The key settings are only for revoking access
+// when an account is deleted, which the App Store requires: APPLE_TEAM_ID, APPLE_KEY_ID, and the .p8
+// key as a file path (APPLE_PRIVATE_KEY_PATH) or its text (APPLE_PRIVATE_KEY). Never commit the key.
+const APPLE_CLIENT_IDS = (process.env.APPLE_CLIENT_IDS ?? "com.meggerling.notes").split(",").map((s) => s.trim()).filter(Boolean);
+const appleKey =
+  process.env.APPLE_PRIVATE_KEY?.replace(/\\n/g, "\n") ||
+  (process.env.APPLE_PRIVATE_KEY_PATH ? readFileSync(process.env.APPLE_PRIVATE_KEY_PATH, "utf8") : undefined);
+const apple =
+  (process.env.APPLE_SIGN_IN ?? "true").toLowerCase() !== "false" && APPLE_CLIENT_IDS.length
+    ? new AppleAuth({
+        clientIds: APPLE_CLIENT_IDS,
+        teamId: process.env.APPLE_TEAM_ID,
+        keyId: process.env.APPLE_KEY_ID,
+        privateKey: appleKey,
+      })
+    : undefined;
+
 mkdirSync(DATA_DIR, { recursive: true });
 
 const db = new NotesDB(join(DATA_DIR, "notes.db"));
@@ -22,6 +41,7 @@ const app = createApp({
   staticDir: STATIC_DIR,
   allowSignups: ALLOW_SIGNUPS,
   legacyToken: process.env.QUILL_TOKEN || undefined,
+  apple,
 });
 
 app.listen(PORT, () => {
@@ -30,6 +50,7 @@ app.listen(PORT, () => {
   Quill Notes server running at ${PUBLIC_URL}
     Accounts: ${users}${users === 0 ? " (open the app and create the first account; it takes ownership of existing notes)" : ""}
     Sign-ups: ${ALLOW_SIGNUPS ? "open" : "closed"}
+    Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
     AI connector links are created per account in the app: Settings → Claude & ChatGPT.
 `);
 });

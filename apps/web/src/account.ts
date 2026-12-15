@@ -2,6 +2,7 @@ import { db } from "./db";
 import { api, NetworkError } from "./api";
 import { settings } from "./settings";
 import { resetForNewServer, syncNow } from "./sync";
+import { type AppleProof, authorizeWithApple } from "./appleSignIn";
 
 interface AuthResponse {
   token: string;
@@ -24,7 +25,18 @@ async function clearLocalData() {
 export async function signIn(mode: "login" | "signup", serverUrl: string, username: string, password: string) {
   const base = serverUrl.trim().replace(/\/$/, "");
   const res = await api<AuthResponse>(`/api/auth/${mode}`, { base, token: "", body: { username: username.trim(), password } });
+  await finishSignIn(base, res, false);
+}
 
+/** Shows Apple's sheet, then signs into (or creates) the account linked to that Apple ID. */
+export async function signInWithApple(serverUrl: string) {
+  const base = serverUrl.trim().replace(/\/$/, "");
+  const proof = await authorizeWithApple();
+  const res = await api<AuthResponse>("/api/auth/apple", { base, token: "", body: proof });
+  await finishSignIn(base, res, true);
+}
+
+async function finishSignIn(base: string, res: AuthResponse, appleAccount: boolean) {
   const previous = await localAccount();
   if (previous && previous !== res.user.id) {
     // Notes on this device belong to a different account; never mix them.
@@ -40,13 +52,14 @@ export async function signIn(mode: "login" | "signup", serverUrl: string, userna
     token: res.token,
     username: res.user.username,
     userId: res.user.id,
+    appleAccount,
     localOnly: false,
     offline: false,
   });
   await syncNow();
 }
 
-export async function authConfig(serverUrl: string): Promise<{ allowSignups: boolean }> {
+export async function authConfig(serverUrl: string): Promise<{ allowSignups: boolean; apple?: boolean }> {
   return api(`/api/auth/config`, { base: serverUrl.trim().replace(/\/$/, ""), token: "" });
 }
 
@@ -68,8 +81,8 @@ export async function signOut() {
  * Permanently deletes the account on the server (notes, folders, connector link, every session),
  * then clears this device the same way signing out does.
  */
-export async function deleteAccount(password: string) {
-  await api("/api/me", { method: "DELETE", body: { password } });
+export async function deleteAccount(confirm: { password: string } | { apple: AppleProof }) {
+  await api("/api/me", { method: "DELETE", body: confirm });
   await clearLocalData();
   settings.set({ token: "", userId: "", username: "", localOnly: false, offline: false });
 }
@@ -83,7 +96,10 @@ export interface ConnectorInfo {
 }
 
 export async function connectorInfo(): Promise<ConnectorInfo | null> {
-  return (await api<{ connectorKey: ConnectorInfo | null }>("/api/me")).connectorKey;
+  const me = await api<{ connectorKey: ConnectorInfo | null; auth?: { password: boolean; apple: boolean } }>("/api/me");
+  // Keep track of whether this account signs in with Apple (and has no password), for Settings.
+  if (me.auth) settings.set({ appleAccount: me.auth.apple && !me.auth.password });
+  return me.connectorKey;
 }
 
 /** Creates (or replaces) this account's AI connector link. The key is only ever shown now. */
