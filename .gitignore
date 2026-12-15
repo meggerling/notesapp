@@ -1,0 +1,9 @@
+node_modules
+dist
+data
+*.db
+.DS_Store
+apps/web/ios/App/App/public
+apps/web/ios/App/Pods
+apps/web/dev-dist
+quill-notes.zip

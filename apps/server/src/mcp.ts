@@ -1,0 +1,240 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { type Note, composeBody, htmlToText, markdownToHtml, newId, noteSnippet, noteTitle } from "@quill/shared";
+import type { NotesDB } from "./db.ts";
+
+/**
+ * MCP tools for Claude (custom connectors / Claude Code / Claude Desktop) and
+ * ChatGPT (developer-mode connectors / Apps SDK). `search` and `fetch` follow
+ * the shape ChatGPT uses for deep research and company knowledge; the rest are
+ * full read/write tools.
+ */
+export function createMcpServer(db: NotesDB, publicUrl: string): McpServer {
+  const server = new McpServer(
+    { name: "quill-notes", version: "0.1.0" },
+    {
+      instructions:
+        "Quill Notes is the user's personal notes app (an Apple Notes-style app). " +
+        "Use search_notes or list_notes to find notes, get_note to read one, and create_note / update_note to write. " +
+        "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic).",
+    },
+  );
+
+  const noteUrl = (id: string) => `${publicUrl}/#/note/${id}`;
+  const folderName = (id: string | null) =>
+    id ? (db.listFolders().find((f) => f.id === id)?.name ?? "Notes") : "Notes";
+  const summary = (n: Note) => ({
+    id: n.id,
+    title: noteTitle(n.body),
+    snippet: noteSnippet(n.body),
+    folder: folderName(n.folderId),
+    pinned: n.pinned,
+    updatedAt: new Date(n.updatedAt).toISOString(),
+  });
+  const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
+  const fail = (msg: string) => ({ content: [{ type: "text" as const, text: msg }], isError: true });
+
+  const resolveFolder = (folder?: string): { id: string | null } | { error: string } => {
+    if (!folder || folder.toLowerCase() === "notes") return { id: null };
+    const f = db.findFolder(folder);
+    return f ? { id: f.id } : { error: `No folder named "${folder}". Use list_folders or create_folder first.` };
+  };
+
+  // ---- ChatGPT-compatible search/fetch --------------------------------------
+
+  server.registerTool(
+    "search",
+    {
+      title: "Search notes",
+      description: "Search the user's notes. Returns matching note ids and titles; use fetch to read one.",
+      inputSchema: { query: z.string().describe("Words to search for") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query }) =>
+      json({ results: db.searchNotes(query, 20).map((n) => ({ id: n.id, title: noteTitle(n.body), url: noteUrl(n.id) })) }),
+  );
+
+  server.registerTool(
+    "fetch",
+    {
+      title: "Fetch note",
+      description: "Read the full text of a note by id.",
+      inputSchema: { id: z.string() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ id }) => {
+      const n = db.getNote(id);
+      if (!n) return fail(`Note ${id} not found`);
+      return json({
+        id: n.id,
+        title: noteTitle(n.body),
+        text: htmlToText(n.body),
+        url: noteUrl(n.id),
+        metadata: { folder: folderName(n.folderId), updatedAt: new Date(n.updatedAt).toISOString() },
+      });
+    },
+  );
+
+  // ---- Full notes tools ------------------------------------------------------
+
+  server.registerTool(
+    "list_folders",
+    {
+      title: "List folders",
+      description: "List the user's note folders. 'Notes' is the default folder.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () => json([{ id: null, name: "Notes" }, ...db.listFolders().map((f) => ({ id: f.id, name: f.name }))]),
+  );
+
+  server.registerTool(
+    "list_notes",
+    {
+      title: "List notes",
+      description: "List recent notes, newest first, optionally within a folder.",
+      inputSchema: {
+        folder: z.string().optional().describe("Folder name or id. Omit for all folders."),
+        limit: z.number().int().min(1).max(200).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ folder, limit }) => {
+      let folderId: string | null | undefined;
+      if (folder) {
+        const r = resolveFolder(folder);
+        if ("error" in r) return fail(r.error);
+        folderId = r.id;
+      }
+      return json(db.listNotes({ folderId, limit: limit ?? 30 }).map(summary));
+    },
+  );
+
+  server.registerTool(
+    "search_notes",
+    {
+      title: "Search notes",
+      description: "Full-text search across all notes. All words must match.",
+      inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query, limit }) => json(db.searchNotes(query, limit ?? 20).map(summary)),
+  );
+
+  server.registerTool(
+    "get_note",
+    {
+      title: "Read note",
+      description: "Read a note's full content as plain text (checklists shown as '- [ ]' / '- [x]').",
+      inputSchema: { id: z.string() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ id }) => {
+      const n = db.getNote(id);
+      if (!n) return fail(`Note ${id} not found`);
+      return json({ ...summary(n), trashed: n.trashedAt !== null, content: htmlToText(n.body), url: noteUrl(n.id) });
+    },
+  );
+
+  server.registerTool(
+    "create_note",
+    {
+      title: "Create note",
+      description: "Create a new note. Content is Markdown; supports headings, lists and '- [ ] ' checklists.",
+      inputSchema: {
+        title: z.string().describe("Note title (shown as the first line)"),
+        content: z.string().default("").describe("Note body in Markdown"),
+        folder: z.string().optional().describe("Folder name or id; defaults to 'Notes'"),
+        pinned: z.boolean().optional(),
+      },
+    },
+    async ({ title, content, folder, pinned }) => {
+      const r = resolveFolder(folder);
+      if ("error" in r) return fail(r.error);
+      const now = Date.now();
+      const note: Note = {
+        id: newId(),
+        folderId: r.id,
+        body: composeBody(title, content),
+        pinned: pinned ?? false,
+        createdAt: now,
+        updatedAt: now,
+        trashedAt: null,
+        deleted: false,
+      };
+      db.putNote(note);
+      return json({ created: summary(note), url: noteUrl(note.id) });
+    },
+  );
+
+  server.registerTool(
+    "update_note",
+    {
+      title: "Update note",
+      description:
+        "Change a note. mode 'append' adds Markdown to the end (good for adding items to a list); " +
+        "'replace' rewrites the whole note with the given title and content. Can also move, pin or unpin it.",
+      inputSchema: {
+        id: z.string(),
+        mode: z.enum(["append", "replace"]).default("append"),
+        content: z.string().optional().describe("Markdown to append, or the new body when replacing"),
+        title: z.string().optional().describe("New title (replace mode). Defaults to the current title."),
+        folder: z.string().optional().describe("Move to this folder"),
+        pinned: z.boolean().optional(),
+      },
+    },
+    async ({ id, mode, content, title, folder, pinned }) => {
+      const n = db.getNote(id);
+      if (!n) return fail(`Note ${id} not found`);
+      const next: Note = { ...n, updatedAt: Math.max(Date.now(), n.updatedAt + 1) };
+      if (mode === "replace" && (content !== undefined || title !== undefined)) {
+        next.body = composeBody(title ?? noteTitle(n.body), content ?? "");
+      } else if (content) {
+        next.body = n.body + markdownToHtml(content);
+      }
+      if (folder !== undefined) {
+        const r = resolveFolder(folder);
+        if ("error" in r) return fail(r.error);
+        next.folderId = r.id;
+      }
+      if (pinned !== undefined) next.pinned = pinned;
+      db.putNote(next);
+      return json({ updated: summary(next), content: htmlToText(next.body) });
+    },
+  );
+
+  server.registerTool(
+    "delete_note",
+    {
+      title: "Delete note",
+      description: "Move a note to Recently Deleted (recoverable from the app for 30 days).",
+      inputSchema: { id: z.string() },
+      annotations: { destructiveHint: true },
+    },
+    async ({ id }) => {
+      const n = db.getNote(id);
+      if (!n) return fail(`Note ${id} not found`);
+      const now = Math.max(Date.now(), n.updatedAt + 1);
+      db.putNote({ ...n, trashedAt: now, updatedAt: now });
+      return json({ trashed: noteTitle(n.body) });
+    },
+  );
+
+  server.registerTool(
+    "create_folder",
+    {
+      title: "Create folder",
+      description: "Create a new folder for notes.",
+      inputSchema: { name: z.string().min(1) },
+    },
+    async ({ name }) => {
+      const existing = db.findFolder(name);
+      if (existing) return json({ id: existing.id, name: existing.name, alreadyExisted: true });
+      const f = { id: newId(), name: name.trim(), updatedAt: Date.now(), deleted: false };
+      db.putFolder(f);
+      return json({ id: f.id, name: f.name });
+    },
+  );
+
+  return server;
+}

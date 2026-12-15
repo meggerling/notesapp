@@ -1,0 +1,21 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo.
+services:
+  - type: web
+    name: quill-notes
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    # A persistent disk (needed so notes survive restarts and deploys) requires a paid plan.
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: quill-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: PORT
+        value: "8787"
+      # Render generates a random access token. Find it under the service's Environment tab.
+      - key: QUILL_TOKEN
+        generateValue: true

@@ -1,0 +1,7 @@
+node_modules
+**/node_modules
+data
+apps/web/dist
+apps/web/ios
+.git
+quill-notes.zip
