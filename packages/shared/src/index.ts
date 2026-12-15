@@ -20,6 +20,21 @@ export interface Note {
   trashedAt: number | null;
   /** Tombstone: permanently deleted, kept only so the deletion syncs. */
   deleted: boolean;
+  /**
+   * When to remind (ms since epoch), or null for no reminder. Each iPhone schedules its own local
+   * notification for it, so reminders fire offline. Older clients leave it out; the server then
+   * keeps the stored value instead of clearing it.
+   */
+  remindAt?: number | null;
+}
+
+/** Registers this device for push notifications (POST /api/devices). */
+export interface DeviceRegistration {
+  /** APNs device token, hex. */
+  token: string;
+  platform: "ios";
+  /** Show a visible "changed on another device" alert, not only a silent sync. */
+  alerts: boolean;
 }
 
 export interface SyncPullResponse {

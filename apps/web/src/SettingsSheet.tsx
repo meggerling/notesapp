@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { settings } from "./settings";
+import { isNative, settings } from "./settings";
+import { ensureNotificationPermission } from "./notifications";
 import {
   type ConnectorInfo,
   changePassword,
@@ -78,6 +79,33 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
             />
           </label>
         </section>
+
+        {signedIn && isNative && (
+          <section className="sheet-section">
+            <h3>Notifications</h3>
+            <label className="switch-row">
+              <span>
+                Notes Changed on Other Devices
+                <small>
+                  Show a notification when a note changes on another device or in Claude or ChatGPT. Notes stay in
+                  sync either way.
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                checked={s.changeAlerts}
+                onChange={async (e) => {
+                  const on = e.target.checked;
+                  if (on && !(await ensureNotificationPermission())) {
+                    alert("Notifications are turned off for Quill Notes. Turn them on in the iPhone's Settings app first.");
+                    return;
+                  }
+                  settings.set({ changeAlerts: on });
+                }}
+              />
+            </label>
+          </section>
+        )}
 
         {signedIn && <ConnectorSection />}
       </div>

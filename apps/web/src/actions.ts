@@ -37,6 +37,8 @@ export async function createNote(folderId: string | null): Promise<string> {
 
 export const saveNoteBody = (id: string, body: string) => patchNote(id, { body });
 export const setPinned = (id: string, pinned: boolean) => patchNote(id, { pinned });
+/** Reminder time in ms, or null to remove it. Each iPhone schedules it locally (see notifications.ts). */
+export const setReminder = (id: string, remindAt: number | null) => patchNote(id, { remindAt });
 export const moveNote = (id: string, folderId: string | null) => patchNote(id, { folderId });
 export const trashNote = (id: string) => patchNote(id, { trashedAt: Date.now(), pinned: false });
 export const restoreNote = (id: string) => patchNote(id, { trashedAt: null });

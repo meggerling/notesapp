@@ -2,9 +2,10 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { newId, type SyncPushRequest } from "@quill/shared";
+import { newId, type DeviceRegistration, type SyncPushRequest } from "@quill/shared";
 import type { NotesDB, User } from "./db.ts";
 import { createMcpServer } from "./mcp.ts";
+import { Notifier, type PushSender } from "./push.ts";
 import {
   RateLimiter,
   dummyPasswordHash,
@@ -35,6 +36,10 @@ export interface AppOptions {
   sessionTtlMs?: number;
   /** Auth attempts allowed per 15 minutes: per client IP (all calls) and per username (failed logins). */
   rateLimits?: { perIp: number; perUsername: number };
+  /** Sends push notifications (APNs). Without one, devices still register but nothing is sent. */
+  pushSender?: PushSender;
+  /** Batching of pushes after writes (see Notifier). */
+  pushTiming?: { debounceMs?: number; maxWaitMs?: number };
 }
 
 const SIX_MONTHS = 182 * 86_400_000;
@@ -49,8 +54,13 @@ export function createApp({
   legacyToken,
   sessionTtlMs = SIX_MONTHS,
   rateLimits = { perIp: 30, perUsername: 10 },
+  pushSender,
+  pushTiming,
 }: AppOptions) {
   const app = express();
+  // Every accepted write tells the user's other devices to sync.
+  const notifier = pushSender ? new Notifier(db, pushSender, pushTiming) : undefined;
+  if (notifier) db.onChange = (userId, origin, noteIds) => notifier.noteChange(userId, origin, noteIds);
   app.disable("x-powered-by");
   // Behind Render's (or any) reverse proxy: use the client IP it forwards, for rate limiting.
   app.set("trust proxy", 1);
@@ -202,7 +212,26 @@ export function createApp({
     if (!body || !Array.isArray(body.notes) || !Array.isArray(body.folders)) {
       return void res.status(400).json({ error: "expected { folders: [], notes: [] }" });
     }
-    res.json(db.push(res.locals.userId, body));
+    res.json(db.push(res.locals.userId, body, res.locals.tokenHash));
+  });
+
+  // ---- push notifications -------------------------------------------------------------
+  // A device registers its APNs token under its session; the token goes away with the session.
+
+  const validToken = (t: unknown): t is string => typeof t === "string" && /^[0-9a-f]{32,200}$/i.test(t);
+
+  app.post("/api/devices", requireSession, (req, res) => {
+    const { token, platform, alerts } = (req.body ?? {}) as Partial<DeviceRegistration>;
+    if (!validToken(token) || platform !== "ios") return fail(res, 400, "expected { token, platform: 'ios', alerts }");
+    db.putDevice(res.locals.userId, res.locals.tokenHash, token.toLowerCase(), platform, alerts === true);
+    res.sendStatus(204);
+  });
+
+  app.delete("/api/devices", requireSession, (req, res) => {
+    const { token } = req.body ?? {};
+    if (!validToken(token)) return fail(res, 400, "expected { token }");
+    db.deleteDevice(res.locals.userId, token.toLowerCase());
+    res.sendStatus(204);
   });
 
   // ---- MCP (Streamable HTTP, stateless) ----------------------------------------------

@@ -33,7 +33,22 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
     folder: folderName(n.folderId),
     pinned: n.pinned,
     updatedAt: new Date(n.updatedAt).toISOString(),
+    ...(n.remindAt ? { reminder: new Date(n.remindAt).toISOString() } : {}),
   });
+  const reminderArg = z
+    .string()
+    .optional()
+    .describe(
+      "Remind the user about this note at this time: an ISO 8601 date-time with the user's UTC offset " +
+        "(e.g. 2026-12-24T09:00:00-05:00). Use 'none' to remove a reminder. Their iPhone shows it as a notification.",
+    );
+  /** undefined: leave as is; null: clear; number: set. */
+  const parseReminder = (r?: string): number | null | undefined | { error: string } => {
+    if (r === undefined) return undefined;
+    if (/^(none|clear|null|)$/i.test(r.trim())) return null;
+    const t = Date.parse(r);
+    return Number.isFinite(t) ? t : { error: `Couldn't read the reminder time "${r}". Use ISO 8601, e.g. 2026-12-24T09:00:00-05:00.` };
+  };
   const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
   const fail = (msg: string) => ({ content: [{ type: "text" as const, text: msg }], isError: true });
 
@@ -150,11 +165,14 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
         content: z.string().default("").describe("Note body in Markdown"),
         folder: z.string().optional().describe("Folder name or id; defaults to 'Notes'"),
         pinned: z.boolean().optional(),
+        reminder: reminderArg,
       },
     },
-    async ({ title, content, folder, pinned }) => {
+    async ({ title, content, folder, pinned, reminder }) => {
       const r = resolveFolder(folder);
       if ("error" in r) return fail(r.error);
+      const remindAt = parseReminder(reminder);
+      if (remindAt && typeof remindAt === "object") return fail(remindAt.error);
       const now = Date.now();
       const note: Note = {
         id: newId(),
@@ -165,6 +183,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
         updatedAt: now,
         trashedAt: null,
         deleted: false,
+        remindAt: remindAt ?? null,
       };
       db.putNote(userId, note);
       return json({ created: summary(note), url: noteUrl(note.id) });
@@ -177,7 +196,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
       title: "Update note",
       description:
         "Change a note. mode 'append' adds Markdown to the end (good for adding items to a list); " +
-        "'replace' rewrites the whole note with the given title and content. Can also move, pin or unpin it.",
+        "'replace' rewrites the whole note with the given title and content. Can also move, pin or unpin it, or set or clear a reminder.",
       inputSchema: {
         id: z.string(),
         mode: z.enum(["append", "replace"]).default("append"),
@@ -185,11 +204,14 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
         title: z.string().optional().describe("New title (replace mode). Defaults to the current title."),
         folder: z.string().optional().describe("Move to this folder"),
         pinned: z.boolean().optional(),
+        reminder: reminderArg,
       },
     },
-    async ({ id, mode, content, title, folder, pinned }) => {
+    async ({ id, mode, content, title, folder, pinned, reminder }) => {
       const n = db.getNote(userId, id);
       if (!n) return fail(`Note ${id} not found`);
+      const remindAt = parseReminder(reminder);
+      if (remindAt && typeof remindAt === "object") return fail(remindAt.error);
       const next: Note = { ...n, updatedAt: Math.max(Date.now(), n.updatedAt + 1) };
       if (mode === "replace" && (content !== undefined || title !== undefined)) {
         next.body = composeBody(title ?? noteTitle(n.body), content ?? "");
@@ -202,6 +224,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
         next.folderId = r.id;
       }
       if (pinned !== undefined) next.pinned = pinned;
+      if (remindAt !== undefined) next.remindAt = remindAt;
       db.putNote(userId, next);
       return json({ updated: summary(next), content: htmlToText(next.body) });
     },

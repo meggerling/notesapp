@@ -5,10 +5,11 @@ import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import { Placeholder } from "@tiptap/extensions";
 import type { LocalFolder, LocalNote } from "./db";
-import { deleteForever, moveNote, restoreNote, saveNoteBody, setPinned, trashNote } from "./actions";
+import { deleteForever, moveNote, restoreNote, saveNoteBody, setPinned, setReminder, trashNote } from "./actions";
+import { ensureNotificationPermission } from "./notifications";
 import * as I from "./icons";
 import { ListTools, currentItemPriority, type Priority } from "./listTools";
-import { settings } from "./settings";
+import { isNative, settings } from "./settings";
 
 interface MenuState {
   pos: number;
@@ -25,6 +26,8 @@ interface Props {
 }
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeStyle: "short" });
+const presetFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export function Editor({ note, folders, onBack, onDeleted }: Props) {
   const trashed = note.trashedAt !== null;
@@ -33,6 +36,9 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
   const flush = useRef<() => void>(() => {});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const [reminderAnchor, setReminderAnchor] = useState<DOMRect | null>(null);
+  const closeReminder = useCallback(() => setReminderAnchor(null), []);
+  const remindAt = note.remindAt ?? null;
 
   const editor = useEditor({
     extensions: [
@@ -128,6 +134,14 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
                 ))}
               </select>
               <button
+                className={"icon-btn" + (remindAt && remindAt > Date.now() ? " active" : "")}
+                onClick={(e) => setReminderAnchor(e.currentTarget.getBoundingClientRect())}
+                aria-label="Reminder"
+                title="Reminder"
+              >
+                <I.Bell />
+              </button>
+              <button
                 className={"icon-btn" + (note.pinned ? " active" : "")}
                 onClick={() => void setPinned(note.id, !note.pinned)}
                 aria-label={note.pinned ? "Unpin" : "Pin"}
@@ -152,10 +166,19 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
       </header>
       <div className="editor-scroll">
         <p className="note-date">{dateFmt.format(note.updatedAt)}</p>
+        {remindAt && !trashed && (
+          <button
+            className={"reminder-chip" + (remindAt <= Date.now() ? " past" : "")}
+            onClick={(e) => setReminderAnchor(e.currentTarget.getBoundingClientRect())}
+          >
+            <I.Bell width={14} height={14} /> {remindAt > Date.now() ? "Remind me" : "Reminded"} {reminderFmt.format(remindAt)}
+          </button>
+        )}
         {trashed && <p className="trash-banner">This note is in Recently Deleted. Recover it to edit.</p>}
         <EditorContent editor={editor} className="note-editor" />
       </div>
       {editor && menu && <ItemMenu editor={editor} {...menu} onClose={closeMenu} />}
+      {reminderAnchor && <ReminderMenu noteId={note.id} remindAt={remindAt} anchor={reminderAnchor} onClose={closeReminder} />}
     </section>
   );
 }
@@ -303,6 +326,106 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         Drag the handle to reorder · {key("⇧⌘↑/↓", "Ctrl+Shift+↑/↓")} moves one place · type <code>!!!</code>,{" "}
         <code>!!</code> or <code>!</code> at the start of an item to flag it
       </p>
+    </div>
+  );
+}
+
+/** "YYYY-MM-DDTHH:mm" in local time, for <input type="datetime-local">. */
+function toLocalInput(ms: number): string {
+  const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
+  return d.toISOString().slice(0, 16);
+}
+
+function reminderPresets(now = new Date()): { label: string; at: number }[] {
+  const at = (days: number, hour: number) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() + days);
+    d.setHours(hour, 0, 0, 0);
+    return d.getTime();
+  };
+  const presets: { label: string; at: number }[] = [];
+  const later = new Date(now.getTime() + 3 * 3600_000);
+  later.setMinutes(0, 0, 0);
+  if (later.getDate() === now.getDate() && later.getHours() <= 21) presets.push({ label: "Later Today", at: later.getTime() });
+  presets.push({ label: "Tomorrow Morning", at: at(1, 9) });
+  const toMonday = ((8 - now.getDay()) % 7) || 7;
+  presets.push({ label: "Next Week", at: at(toMonday, 9) });
+  return presets;
+}
+
+/** Set, change or remove a note's reminder. */
+function ReminderMenu({
+  noteId,
+  remindAt,
+  anchor,
+  onClose,
+}: {
+  noteId: string;
+  remindAt: number | null;
+  anchor: DOMRect;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [custom, setCustom] = useState(() => toLocalInput(remindAt && remindAt > Date.now() ? remindAt : Date.now() + 3600_000));
+
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const t = setTimeout(() => document.addEventListener("pointerdown", down));
+    document.addEventListener("keydown", esc);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("pointerdown", down);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [onClose]);
+
+  const set = async (at: number | null) => {
+    onClose();
+    await setReminder(noteId, at);
+    if (at !== null && isNative && !(await ensureNotificationPermission())) {
+      alert("Notifications are turned off for Quill Notes. To get reminders, turn them on in the iPhone's Settings app.");
+    }
+  };
+  const customAt = new Date(custom).getTime();
+
+  const left = Math.max(8, Math.min(anchor.left - 120, window.innerWidth - 268));
+  const below = anchor.bottom + 300 < window.innerHeight;
+  const style = below ? { left, top: anchor.bottom + 4 } : { left, bottom: window.innerHeight - anchor.top + 4 };
+
+  return (
+    <div className="item-menu reminder-menu" ref={ref} style={style} role="menu" aria-label="Reminder">
+      {reminderPresets().map((p) => (
+        <button key={p.label} role="menuitem" onClick={() => void set(p.at)}>
+          {p.label} <kbd>{presetFmt.format(p.at)}</kbd>
+        </button>
+      ))}
+      <form
+        className="reminder-custom"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (customAt > Date.now()) void set(customAt);
+        }}
+      >
+        <input
+          type="datetime-local"
+          value={custom}
+          min={toLocalInput(Date.now())}
+          onChange={(e) => setCustom(e.target.value)}
+          aria-label="Reminder date and time"
+        />
+        <button type="submit" className="text-btn" disabled={!(customAt > Date.now())}>
+          Set
+        </button>
+      </form>
+      {remindAt !== null && (
+        <button role="menuitem" className="danger" onClick={() => void set(null)}>
+          Remove Reminder
+        </button>
+      )}
+      {!isNative && <p className="menu-hint">Reminders appear as notifications on your iPhone.</p>}
     </div>
   );
 }

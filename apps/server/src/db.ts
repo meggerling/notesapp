@@ -12,6 +12,21 @@ import {
   noteTitle,
 } from "@quill/shared";
 
+/** A device registered for push notifications, tied to the session that registered it. */
+export interface Device {
+  token: string;
+  userId: string;
+  sessionHash: string;
+  platform: string;
+  alerts: boolean;
+}
+
+/**
+ * Called after a write is accepted. `origin` is the session hash of the device that wrote it
+ * (null: Claude/ChatGPT or another server-side writer), so that device isn't told about its own edit.
+ */
+export type ChangeListener = (userId: string, origin: string | null, noteIds: string[]) => void;
+
 export interface User {
   id: string;
   username: string;
@@ -30,6 +45,8 @@ export interface User {
  */
 export class NotesDB {
   private db: DatabaseSync;
+  /** Set by the app to send push notifications to the user's other devices. */
+  onChange?: ChangeListener;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -76,6 +93,17 @@ export class NotesDB {
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         created_at INTEGER NOT NULL
       );
+      -- Push tokens live and die with the session that registered them: signing out, a revoked or
+      -- expired session and account deletion all remove them.
+      CREATE TABLE IF NOT EXISTS devices (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_hash TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+        platform TEXT NOT NULL,
+        alerts INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id);
     `);
     // Databases from before accounts existed: add the owner column. Rows with a
     // NULL owner are claimed by the first account (see createUser).
@@ -83,6 +111,8 @@ export class NotesDB {
       const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
       if (!cols.some((c) => c.name === "user_id")) this.db.exec(`ALTER TABLE ${table} ADD COLUMN user_id TEXT`);
     }
+    const noteCols = this.db.prepare("PRAGMA table_info(notes)").all() as { name: string }[];
+    if (!noteCols.some((c) => c.name === "remind_at")) this.db.exec("ALTER TABLE notes ADD COLUMN remind_at INTEGER");
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS notes_user_seq ON notes(user_id, seq);
       CREATE INDEX IF NOT EXISTS folders_user_seq ON folders(user_id, seq);
@@ -173,6 +203,7 @@ export class NotesDB {
       }
       this.db.prepare("DELETE FROM notes WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM folders WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM devices WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
@@ -236,6 +267,39 @@ export class NotesDB {
     return (this.db.prepare("SELECT user_id FROM connector_keys WHERE key_hash = ?").get(keyHash) as any)?.user_id;
   }
 
+  // ---- push devices -------------------------------------------------------------------
+
+  /** Registers (or moves) a push token to this session. A token belongs to one device, so one row. */
+  putDevice(userId: string, sessionHash: string, token: string, platform: string, alerts: boolean) {
+    this.db
+      .prepare(
+        `INSERT INTO devices (token, user_id, session_hash, platform, alerts, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id, session_hash=excluded.session_hash,
+           platform=excluded.platform, alerts=excluded.alerts, updated_at=excluded.updated_at`,
+      )
+      .run(token, userId, sessionHash, platform, alerts ? 1 : 0, Date.now());
+  }
+
+  /** Removes a token, only if it belongs to this user. */
+  deleteDevice(userId: string, token: string) {
+    this.db.prepare("DELETE FROM devices WHERE token = ? AND user_id = ?").run(token, userId);
+  }
+
+  /** APNs said the token is no longer valid (app removed, token rotated). */
+  forgetDeviceToken(token: string) {
+    this.db.prepare("DELETE FROM devices WHERE token = ?").run(token);
+  }
+
+  devices(userId: string): Device[] {
+    return (this.db.prepare("SELECT * FROM devices WHERE user_id = ?").all(userId) as any[]).map((r) => ({
+      token: r.token,
+      userId: r.user_id,
+      sessionHash: r.session_hash,
+      platform: r.platform,
+      alerts: !!r.alerts,
+    }));
+  }
+
   // ---- rows <-> objects ---------------------------------------------------
 
   private static folder(r: any): Folder {
@@ -252,6 +316,7 @@ export class NotesDB {
       updatedAt: r.updated_at,
       trashedAt: r.trashed_at ?? null,
       deleted: !!r.deleted,
+      remindAt: r.remind_at ?? null,
     };
   }
 
@@ -261,7 +326,7 @@ export class NotesDB {
    * Returns the stored folder if it was newer than `f` (i.e. `f` was rejected).
    * Writes to an id owned by someone else are dropped.
    */
-  putFolder(userId: string, f: Folder): Folder | null {
+  putFolder(userId: string, f: Folder, origin: string | null = null): Folder | null {
     const existing = this.db.prepare("SELECT * FROM folders WHERE id = ?").get(f.id) as any;
     if (existing && existing.user_id !== userId) return null;
     if (existing && existing.updated_at > f.updatedAt) return NotesDB.folder(existing);
@@ -272,6 +337,7 @@ export class NotesDB {
            deleted=excluded.deleted, seq=excluded.seq`,
       )
       .run(f.id, userId, f.name, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
+    this.onChange?.(userId, origin, []);
     return null;
   }
 
@@ -280,7 +346,7 @@ export class NotesDB {
    * device). With `baseUpdatedAt`, an edit is only taken if the note hasn't changed since that
    * version; this doesn't depend on device clocks, which drift on devices that were offline.
    */
-  putNote(userId: string, pushed: PushNote): Note | null {
+  putNote(userId: string, pushed: PushNote, origin: string | null = null): Note | null {
     const { baseUpdatedAt, ...rest } = pushed;
     let n: Note = rest;
     const existing = this.db.prepare("SELECT * FROM notes WHERE id = ?").get(n.id) as any;
@@ -295,13 +361,16 @@ export class NotesDB {
       }
     } else if (existing && existing.updated_at > n.updatedAt) return NotesDB.note(existing);
     const body = n.deleted ? "" : n.body;
+    // Clients from before reminders existed don't send the field: keep the stored reminder.
+    if (n.remindAt === undefined) n = { ...n, remindAt: existing?.remind_at ?? null };
+    const remindAt = n.deleted || typeof n.remindAt !== "number" || !Number.isFinite(n.remindAt) ? null : n.remindAt;
     this.db
       .prepare(
-        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, remind_at, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id, body=excluded.body, title=excluded.title,
            plain=excluded.plain, pinned=excluded.pinned, updated_at=excluded.updated_at,
-           trashed_at=excluded.trashed_at, deleted=excluded.deleted, seq=excluded.seq`,
+           trashed_at=excluded.trashed_at, deleted=excluded.deleted, remind_at=excluded.remind_at, seq=excluded.seq`,
       )
       .run(
         n.id,
@@ -315,9 +384,11 @@ export class NotesDB {
         n.updatedAt,
         n.trashedAt,
         n.deleted ? 1 : 0,
+        remindAt,
         this.nextSeq(),
       );
-    return adjusted ? { ...n, body } : null;
+    this.onChange?.(userId, origin, [n.id]);
+    return adjusted ? { ...n, body, remindAt } : null;
   }
 
   // ---- sync -----------------------------------------------------------------
@@ -336,15 +407,16 @@ export class NotesDB {
     };
   }
 
-  push(userId: string, req: SyncPushRequest): SyncPushResponse {
+  /** `origin`: the pushing device's session hash, so it isn't notified of its own edits. */
+  push(userId: string, req: SyncPushRequest, origin: string | null = null): SyncPushResponse {
     return this.tx(() => {
       const rejected: SyncPushResponse["rejected"] = { folders: [], notes: [] };
       for (const f of req.folders ?? []) {
-        const r = this.putFolder(userId, f);
+        const r = this.putFolder(userId, f, origin);
         if (r) rejected.folders.push(r);
       }
       for (const n of req.notes ?? []) {
-        const r = this.putNote(userId, n);
+        const r = this.putNote(userId, n, origin);
         if (r) rejected.notes.push(r);
       }
       return { rejected, cursor: this.cursor() };
