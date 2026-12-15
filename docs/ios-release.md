@@ -79,9 +79,8 @@ account** to keep notes on the phone only.
 - [ ] The app works without an account (**Use without an account**), so a reviewer can use it right
       away. To let them test sign-in and sync, create a test account and put its username and
       password in **App Review Information → Sign-In Information**.
-- [ ] **Account deletion is required.** Apps that let people create an account must also let them
-      delete it from inside the app (guideline 5.1.1(v)). Quill doesn't have this yet: add it before
-      submitting.
+- [x] **Account deletion is required** (guideline 5.1.1(v)): apps that let people create an account
+      must let them delete it from inside the app. Quill has it under **Settings → Delete Account…**.
 - [ ] Apps that are "just a website" get rejected (guideline 4.2). This one is fine because it works
       fully offline with bundled assets, but the more native it feels, the safer.
 

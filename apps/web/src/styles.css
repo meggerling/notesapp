@@ -911,3 +911,7 @@ i.glyph {
 .sync-pill.signedOut .dot {
   background: var(--danger);
 }
+.primary-btn.destructive {
+  background: var(--danger);
+  color: #fff;
+}

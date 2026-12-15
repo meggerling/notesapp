@@ -161,6 +161,21 @@ export function createApp({
     res.json({ ok: true });
   });
 
+  // Permanently deletes the account and everything in it (App Store guideline 5.1.1(v)).
+  // Asks for the password again so an unlocked phone or a stolen session can't do it.
+  app.delete("/api/me", requireSession, async (req, res) => {
+    const wait = ipLimit.hit(req.ip ?? "");
+    if (wait) return limited(res, wait);
+    const { password } = req.body ?? {};
+    const user = db.getUser(res.locals.userId)!;
+    // 403, not 401: a wrong password here must not look like an ended session to the app.
+    if (typeof password !== "string" || !(await verifyPassword(password, user.passwordHash))) {
+      return fail(res, 403, "That password is incorrect.");
+    }
+    db.deleteUser(user.id);
+    res.sendStatus(204);
+  });
+
   // ---- AI connector links -------------------------------------------------------------
   // Assistants can't type a password, so each account gets a revocable key for its MCP link.
 
@@ -199,7 +214,7 @@ export function createApp({
     const fromPath = req.params.token as string | string[] | undefined;
     const key = bearer(req) || (Array.isArray(fromPath) ? fromPath.join("/") : (fromPath ?? ""));
     let userId: string | undefined;
-    if (key && legacyToken && safeEqual(key, legacyToken)) userId = db.firstUser()?.id;
+    if (key && legacyToken && safeEqual(key, legacyToken)) userId = db.legacyTokenOwner();
     else if (key) userId = db.userForConnectorKey(sha256(key));
     if (!userId) return void res.status(401).json({ error: "unauthorized" });
     res.locals.userId = userId;

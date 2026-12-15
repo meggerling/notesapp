@@ -315,3 +315,70 @@ describe("MCP", () => {
     s.server.close();
   });
 });
+
+describe("deleting an account", () => {
+  const del = (token: string, body: unknown) =>
+    fetch(`${base}/api/me`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+
+  test("needs the password, then removes the account and everything in it", async () => {
+    const t = await signup("leaving");
+    const other = await signup("staying");
+    const kept = note({ body: "<h1>Staying's note</h1>" });
+    await push(other, [kept]);
+    const mine = note({ body: "<h1>Leaving's note</h1>" });
+    await push(t, [mine]);
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const t2 = (await json(await post("/api/auth/login", { username: "leaving", password: "correct horse battery" }))).token;
+
+    const wrong = await del(t, { password: "not my password" });
+    assert.equal(wrong.status, 403, "wrong password is refused, and isn't a 401 the app would read as signed out");
+    assert.equal((await del(t, {})).status, 403);
+    assert.equal((await get("/api/me", t)).status, 200, "nothing deleted yet");
+
+    assert.equal((await del(t, { password: "correct horse battery" })).status, 204);
+    assert.equal((await get("/api/me", t)).status, 401, "this session ended");
+    assert.equal((await get("/api/me", t2)).status, 401, "sessions on other devices ended");
+    await assert.rejects(mcpClient(`${base}/mcp/${key}`), "connector link stopped working");
+    const login = await post("/api/auth/login", { username: "leaving", password: "correct horse battery" });
+    assert.equal(login.status, 401, "can't sign in any more");
+
+    assert.deepEqual(
+      (await pull(other)).notes.map((n: Note) => n.id),
+      [kept.id],
+      "other accounts are untouched",
+    );
+
+    // The username is free again, and the new account starts empty.
+    const fresh = await signup("leaving");
+    assert.equal((await pull(fresh)).notes.length, 0);
+    // The deleted note's id is free too: nothing of the old account comes back.
+    await push(fresh, [note({ id: mine.id, body: "<p>new</p>", updatedAt: 5 })]);
+    assert.equal((await pull(fresh)).notes[0].body, "<p>new</p>");
+  });
+
+  test("deleting the first account retires the old shared token for good", async () => {
+    const s = await startServer();
+    const call = (path: string, method: string, body: unknown, token?: string) =>
+      fetch(`${s.base}${path}`, {
+        method,
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(body),
+      });
+    const signupHere = async (username: string) =>
+      ((await (await call("/api/auth/signup", "POST", { username, password: "longenough" })).json()) as any).token as string;
+
+    const first = await signupHere("owner");
+    const second = await signupHere("second");
+    await call("/api/sync", "POST", { folders: [], notes: [note({ body: "<h1>Second's secret</h1>" })] }, second);
+    (await mcpClient(`${s.base}/mcp/${LEGACY}`)).close(); // works while the owner exists
+
+    assert.equal((await call("/api/me", "DELETE", { password: "longenough" }, first)).status, 204);
+    // "second" is now the oldest account; the old token must not reach it.
+    await assert.rejects(mcpClient(`${s.base}/mcp/${LEGACY}`));
+    s.server.close();
+  });
+});
