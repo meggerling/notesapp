@@ -915,3 +915,174 @@ i.glyph {
   background: var(--danger);
   color: #fff;
 }
+
+/* ---------- List tools: flags, drag handle, item menu ------------------- */
+:root {
+  --flag-red: #ff3b30;
+  --flag-yellow: #f5b800;
+  --flag-green: #30b350;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --flag-red: #ff453a;
+    --flag-yellow: #ffd60a;
+    --flag-green: #32d74b;
+  }
+}
+/* Checklist items: a coloured ring on the checkbox. */
+.tiptap li[data-priority="red"] { --flag: var(--flag-red); }
+.tiptap li[data-priority="yellow"] { --flag: var(--flag-yellow); }
+.tiptap li[data-priority="green"] { --flag: var(--flag-green); }
+.tiptap ul[data-type="taskList"] li[data-priority] > label input[type="checkbox"]:not(:checked) {
+  border: 2px solid var(--flag);
+  background: color-mix(in srgb, var(--flag) 14%, transparent);
+}
+/* Bullet and numbered items: a coloured, slightly larger marker. */
+.tiptap li[data-priority]:not([data-type="taskItem"])::marker {
+  color: var(--flag);
+  font-weight: 700;
+}
+/* Flagged, unfinished items read a little stronger. */
+.tiptap li[data-priority]:not([data-checked="true"]) > p:first-child,
+.tiptap li[data-priority]:not([data-checked="true"]) > div > p:first-child {
+  font-weight: 600;
+}
+
+.has-list-handle {
+  position: relative;
+}
+.li-handle {
+  position: absolute;
+  z-index: 2;
+  width: 18px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  fill: currentColor;
+  display: grid;
+  place-content: center;
+  cursor: grab;
+  touch-action: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.li-handle.visible {
+  opacity: 0.75;
+  pointer-events: auto;
+}
+.li-handle:hover {
+  opacity: 1;
+  background: var(--hover);
+}
+.list-dragging,
+.list-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+.tiptap li.li-dragging {
+  opacity: 0.45;
+}
+.li-drop-line {
+  position: absolute;
+  z-index: 2;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+  display: none;
+}
+.li-drop-line.visible {
+  display: block;
+}
+
+.flag-btn.flag-red { color: var(--flag-red); }
+.flag-btn.flag-yellow { color: var(--flag-yellow); }
+.flag-btn.flag-green { color: var(--flag-green); }
+
+.item-menu {
+  position: fixed;
+  z-index: 20;
+  width: 220px;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+}
+.item-menu > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.item-menu > button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.item-menu > button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.item-menu > button.danger {
+  color: var(--danger);
+}
+.item-menu kbd {
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+}
+.flag-row {
+  display: flex;
+  gap: 6px;
+  padding: 4px 4px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.flag-swatch {
+  flex: 1;
+  height: 34px;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background: var(--hover);
+  display: grid;
+  place-content: center;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+.flag-swatch.flag-red { color: var(--flag-red); }
+.flag-swatch.flag-yellow { color: var(--flag-yellow); }
+.flag-swatch.flag-green { color: var(--flag-green); }
+.flag-swatch.on {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.flag-swatch:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.menu-hint {
+  margin: 6px 6px 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.menu-hint code {
+  font-size: 11px;
+  background: var(--hover);
+  border-radius: 3px;
+  padding: 0 3px;
+}

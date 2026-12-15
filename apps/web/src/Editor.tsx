@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor as TEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TaskList from "@tiptap/extension-task-list";
@@ -7,6 +7,15 @@ import { Placeholder } from "@tiptap/extensions";
 import type { LocalFolder, LocalNote } from "./db";
 import { deleteForever, moveNote, restoreNote, saveNoteBody, setPinned, trashNote } from "./actions";
 import * as I from "./icons";
+import { ListTools, currentItemPriority, type Priority } from "./listTools";
+import { settings } from "./settings";
+
+interface MenuState {
+  pos: number;
+  anchor: DOMRect;
+}
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+const key = (mac: string, other: string) => (isMac ? mac : other);
 
 interface Props {
   note: LocalNote;
@@ -22,12 +31,18 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
   const flush = useRef<() => void>(() => {});
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
 
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
       TaskList,
       TaskItem.configure({ nested: true }),
+      ListTools.configure({
+        sinkChecked: () => settings.get().sinkChecked,
+        onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
+      }),
       Placeholder.configure({
         placeholder: ({ node, pos }) => (pos === 0 && node.type.name === "heading" ? "Title" : "Start writing…"),
       }),
@@ -93,7 +108,7 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
           </div>
         ) : (
           <>
-            {editor && <FormatBar editor={editor} />}
+            {editor && <FormatBar editor={editor} onFlagMenu={setMenu} />}
             <div className="toolbar-group">
               <select
                 className="folder-select"
@@ -136,11 +151,12 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
         {trashed && <p className="trash-banner">This note is in Recently Deleted. Recover it to edit.</p>}
         <EditorContent editor={editor} className="note-editor" />
       </div>
+      {editor && menu && <ItemMenu editor={editor} {...menu} onClose={closeMenu} />}
     </section>
   );
 }
 
-function FormatBar({ editor }: { editor: TEditor }) {
+function FormatBar({ editor, onFlagMenu }: { editor: TEditor; onFlagMenu: (m: MenuState) => void }) {
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -151,6 +167,7 @@ function FormatBar({ editor }: { editor: TEditor }) {
       strike: e.isActive("strike"),
       bullets: e.isActive("bulletList"),
       tasks: e.isActive("taskList"),
+      priority: currentItemPriority(e.state),
     }),
   });
   const c = () => editor.chain().focus();
@@ -175,6 +192,113 @@ function FormatBar({ editor }: { editor: TEditor }) {
       {btn("Strikethrough", s.strike, () => c().toggleStrike().run(), <s className="glyph">S</s>, "hide-narrow")}
       {btn("Bulleted list", s.bullets, () => c().toggleBulletList().run(), <I.ListIcon />)}
       {btn("Checklist", s.tasks, () => c().toggleTaskList().run(), <I.Checklist />)}
+      {s.priority !== undefined && (
+        <button
+          className={"icon-btn flag-btn" + (s.priority ? ` flag-${s.priority}` : "")}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            const pos = editor.state.selection.$from;
+            for (let d = pos.depth; d > 0; d--) {
+              if (["listItem", "taskItem"].includes(pos.node(d).type.name)) {
+                onFlagMenu({ pos: pos.before(d), anchor: e.currentTarget.getBoundingClientRect() });
+                return;
+              }
+            }
+          }}
+          aria-label="Flag item"
+          title="Flag item"
+        >
+          <I.Flag />
+        </button>
+      )}
+    </div>
+  );
+}
+
+const FLAGS: { p: Priority; label: string; keys: string }[] = [
+  { p: "red", label: "Red", keys: key("⌥⌘1", "Ctrl+Alt+1") },
+  { p: "yellow", label: "Yellow", keys: key("⌥⌘2", "Ctrl+Alt+2") },
+  { p: "green", label: "Green", keys: key("⌥⌘3", "Ctrl+Alt+3") },
+];
+
+/** Options for one list item: flag colour, move to top/bottom, delete. */
+function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const node = editor.state.doc.nodeAt(pos);
+
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Defer so the click that opened the menu doesn't close it.
+    const t = setTimeout(() => document.addEventListener("pointerdown", down));
+    document.addEventListener("keydown", esc);
+    editor.on("update", onClose);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("pointerdown", down);
+      document.removeEventListener("keydown", esc);
+      editor.off("update", onClose);
+    };
+  }, [editor, onClose]);
+
+  if (!node) return null;
+  const priority = node.attrs.priority as Priority | null;
+  const run = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
+  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 228));
+  const below = anchor.bottom + 260 < window.innerHeight;
+  const style = below ? { left, top: anchor.bottom + 4 } : { left, bottom: window.innerHeight - anchor.top + 4 };
+
+  return (
+    <div className="item-menu" ref={ref} style={style} role="menu">
+      <div className="flag-row">
+        {FLAGS.map(({ p, label, keys }) => (
+          <button
+            key={p}
+            className={`flag-swatch flag-${p}` + (priority === p ? " on" : "")}
+            onClick={run(() => editor.chain().focus().setItemPriority(priority === p ? null : p, pos).run())}
+            aria-label={`${label} flag`}
+            aria-pressed={priority === p}
+            title={`${label} flag (${keys})`}
+          >
+            <I.Flag width={16} height={16} />
+          </button>
+        ))}
+        <button
+          className="flag-swatch flag-none"
+          disabled={!priority}
+          onClick={run(() => editor.chain().focus().setItemPriority(null, pos).run())}
+          aria-label="Clear flag"
+          title={`Clear flag (${key("⌥⌘0", "Ctrl+Alt+0")})`}
+        >
+          ✕
+        </button>
+      </div>
+      <button
+        role="menuitem"
+        disabled={!editor.can().moveListItem("top", pos)}
+        onClick={run(() => editor.chain().focus().moveListItem("top", pos).run())}
+      >
+        Move to Top <kbd>{key("⌥⇧⌘↑", "Ctrl+Shift+Alt+↑")}</kbd>
+      </button>
+      <button
+        role="menuitem"
+        disabled={!editor.can().moveListItem("bottom", pos)}
+        onClick={run(() => editor.chain().focus().moveListItem("bottom", pos).run())}
+      >
+        Move to Bottom <kbd>{key("⌥⇧⌘↓", "Ctrl+Shift+Alt+↓")}</kbd>
+      </button>
+      <button role="menuitem" className="danger" onClick={run(() => editor.chain().focus().deleteListItem(pos).run())}>
+        Delete Item
+      </button>
+      <p className="menu-hint">
+        Drag the handle to reorder · {key("⇧⌘↑/↓", "Ctrl+Shift+↑/↓")} moves one place · type <code>!!!</code>,{" "}
+        <code>!!</code> or <code>!</code> at the start of an item to flag it
+      </p>
     </div>
   );
 }

@@ -87,3 +87,9 @@ export const More = (p: SVGProps<SVGSVGElement>) => (
     <circle cx="19" cy="12" r="1.2" fill="currentColor" />
   </svg>
 );
+export const Flag = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M5 21V4" />
+    <path d="M5 4h11l-2 4 2 4H5" />
+  </svg>
+);

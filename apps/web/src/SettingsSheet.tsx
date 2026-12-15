@@ -64,6 +64,21 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
           )}
         </section>
 
+        <section className="sheet-section">
+          <h3>Lists</h3>
+          <label className="switch-row">
+            <span>
+              Move Checked Items to Bottom
+              <small>When you check off an item, it moves below the items still to do.</small>
+            </span>
+            <input
+              type="checkbox"
+              checked={s.sinkChecked}
+              onChange={(e) => settings.set({ sinkChecked: e.target.checked })}
+            />
+          </label>
+        </section>
+
         {signedIn && <ConnectorSection />}
       </div>
     </div>

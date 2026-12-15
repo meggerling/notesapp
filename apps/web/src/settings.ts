@@ -12,6 +12,8 @@ export interface Settings {
   offline: boolean;
   /** User chose to use the app without an account (notes stay on this device). */
   localOnly: boolean;
+  /** Checked checklist items move to the bottom of their list. */
+  sinkChecked: boolean;
 }
 
 const KEY = "quill.settings";
@@ -38,6 +40,7 @@ function read(): Settings {
     userId: s.userId ?? "",
     offline: !!s.offline,
     localOnly: !!s.localOnly,
+    sinkChecked: s.sinkChecked ?? true,
   };
 }
 
