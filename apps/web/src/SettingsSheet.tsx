@@ -1,8 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { settings } from "./settings";
+import { confirmDialog } from "./ui";
 import {
+  type AccountUser,
   type ConnectorInfo,
+  authConfig,
   changePassword,
+  currentUser,
+  resendEmailCode,
+  setEmail,
+  verifyEmail,
   connectorInfo,
   createConnectorLink,
   deleteAccount,
@@ -49,7 +56,12 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
                 </span>
                 <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} />
               </label>
-              {!s.appleAccount && <PasswordForm />}
+              {!s.appleAccount && (
+                <>
+                  <EmailSection />
+                  <PasswordForm />
+                </>
+              )}
               <SignOutButton onDone={onClose} />
               {s.appleAccount ? <DeleteAppleAccount onDone={onClose} /> : <DeleteAccount onDone={onClose} />}
             </>
@@ -96,10 +108,21 @@ function SignOutButton({ onDone }: { onDone: () => void }) {
       onClick={async () => {
         setBusy(true);
         const pending = await unsyncedCount();
-        const message = pending
-          ? `${pending} change${pending === 1 ? " hasn't" : "s haven't"} synced yet and will be lost if you sign out now. Sign out anyway?`
-          : "Sign out? Your notes will be removed from this device. They stay safe in your account.";
-        if (confirm(message)) {
+        const ok = await confirmDialog(
+          pending
+            ? {
+                title: "Sign out and lose unsynced changes?",
+                message: `${pending} change${pending === 1 ? " hasn't" : "s haven't"} synced yet and will be lost if you sign out now.`,
+                confirmLabel: "Sign Out Anyway",
+                destructive: true,
+              }
+            : {
+                title: "Sign out?",
+                message: "Your notes will be removed from this device. They stay safe in your account.",
+                confirmLabel: "Sign Out",
+              },
+        );
+        if (ok) {
           await signOut();
           onDone();
         }
@@ -129,7 +152,13 @@ function DeleteAccount({ onDone }: { onDone: () => void }) {
       className="password-form"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!confirm("Delete your account and all of its notes permanently? This can't be undone.")) return;
+        const ok = await confirmDialog({
+          title: "Delete your account?",
+          message: "Your account and all of its notes are deleted permanently. This can't be undone.",
+          confirmLabel: "Delete Account",
+          destructive: true,
+        });
+        if (!ok) return;
         setBusy(true);
         setError("");
         try {
@@ -195,7 +224,13 @@ function DeleteAppleAccount({ onDone }: { onDone: () => void }) {
           className="primary-btn small destructive"
           disabled={busy || !appleSignInAvailable}
           onClick={async () => {
-            if (!confirm("Delete your account and all of its notes permanently? This can't be undone.")) return;
+            const ok = await confirmDialog({
+              title: "Delete your account?",
+              message: "Your account and all of its notes are deleted permanently. This can't be undone.",
+              confirmLabel: "Continue with Apple",
+              destructive: true,
+            });
+            if (!ok) return;
             setBusy(true);
             setError("");
             try {
@@ -209,6 +244,141 @@ function DeleteAppleAccount({ onDone }: { onDone: () => void }) {
           }}
         >
           {busy ? "Deleting…" : "Confirm with Apple & Delete"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The account's email: add one, verify it with the emailed code, or change it. */
+function EmailSection() {
+  const [user, setUser] = useState<AccountUser | null>(null);
+  const [emailOn, setEmailOn] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [address, setAddress] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    currentUser().then(setUser).catch(() => {});
+    authConfig(settings.get().serverUrl)
+      .then((c) => setEmailOn(!!c.email))
+      .catch(() => {});
+  }, []);
+
+  if (!user || !emailOn) return null;
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await fn();
+    } catch (err) {
+      setStatus({ ok: false, text: describeError(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (editing || !user.email) {
+    if (!editing) {
+      return (
+        <div className="email-box">
+          <p className="notice">Add an email address so you can reset your password if you ever forget it.</p>
+          <button className="primary-btn small" onClick={() => setEditing(true)}>
+            Add Email…
+          </button>
+        </div>
+      );
+    }
+    return (
+      <form
+        className="password-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(async () => {
+            const u = await setEmail(address, password);
+            setUser(u);
+            setEditing(false);
+            setPassword("");
+            setCode("");
+            setStatus(u.emailVerified ? null : { ok: true, text: `We sent a 6-digit code to ${u.email}.` });
+          });
+        }}
+      >
+        <input type="text" name="username" autoComplete="username" value={settings.get().username} readOnly hidden />
+        <label className="field">
+          <span>{user.email ? "New email" : "Email"}</span>
+          <input type="email" autoComplete="email" required value={address} onChange={(e) => setAddress(e.target.value)} autoFocus />
+        </label>
+        <label className="field">
+          <span>Your password</span>
+          <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        </label>
+        {status && <p className={status.ok ? "success" : "error"}>{status.text}</p>}
+        <div className="row-buttons">
+          <button type="button" className="text-btn" onClick={() => (setEditing(false), setStatus(null))}>
+            Cancel
+          </button>
+          <button className="primary-btn small" disabled={busy}>
+            {busy ? "Saving…" : "Send Code"}
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <div className="email-box">
+      <p className="account-line">
+        Email <strong>{user.email}</strong>{" "}
+        <span className={user.emailVerified ? "muted" : "warning"}>· {user.emailVerified ? "Verified" : "Not verified"}</span>
+      </p>
+      {!user.emailVerified && (
+        <form
+          className="code-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              setUser(await verifyEmail(code));
+              setStatus({ ok: true, text: "Email verified. You can now use it to sign in and reset your password." });
+            });
+          }}
+        >
+          <input
+            aria-label="Verification code"
+            placeholder="6-digit code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+          />
+          <button className="primary-btn small" disabled={busy}>
+            Verify
+          </button>
+        </form>
+      )}
+      {status && <p className={status.ok ? "success" : "error"}>{status.text}</p>}
+      <div className="row-buttons start">
+        {!user.emailVerified && (
+          <button
+            className="text-btn"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await resendEmailCode();
+                setStatus({ ok: true, text: `We sent a new code to ${user.email}.` });
+              })
+            }
+          >
+            Resend Code
+          </button>
+        )}
+        <button className="text-btn" onClick={() => (setEditing(true), setAddress(""), setStatus(null))}>
+          Change Email…
         </button>
       </div>
     </div>
@@ -285,7 +455,16 @@ function ConnectorSection() {
   }, []);
 
   const create = async () => {
-    if (info && !confirm("Replace your connector link? The current link will stop working, so you'll need to update it in Claude and ChatGPT.")) return;
+    if (
+      info &&
+      !(await confirmDialog({
+        title: "Replace your connector link?",
+        message: "The current link stops working, so you'll need to update it in Claude and ChatGPT.",
+        confirmLabel: "Replace Link",
+        destructive: true,
+      }))
+    )
+      return;
     setBusy(true);
     setError("");
     try {
@@ -300,7 +479,13 @@ function ConnectorSection() {
   };
 
   const revoke = async () => {
-    if (!confirm("Turn off your connector link? Claude and ChatGPT will lose access to your notes.")) return;
+    const ok = await confirmDialog({
+      title: "Turn off your connector link?",
+      message: "Claude and ChatGPT lose access to your notes.",
+      confirmLabel: "Turn Off",
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await revokeConnectorLink();
       setInfo(null);

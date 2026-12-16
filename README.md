@@ -1,6 +1,6 @@
 # Quill Notes
 
-An Apple Notes–style notes app with:
+A notes app in ultramarine ink, with flagged lists, folder colours and notes your AI assistants can write in. It has:
 
 - **Web app** (installable PWA) and an **iOS app** that share one codebase
 - **Offline-first**: every note lives on the device and syncs when it can
@@ -44,6 +44,7 @@ For development with hot reload: `npm run dev` (web on http://localhost:5173, AP
   Deleting the first account also retires the old `QUILL_TOKEN` link, so it can never reach another account.
 - Set `ALLOW_SIGNUPS=false` to stop new accounts from being created (the first account always can be).
   This covers Sign in with Apple too: existing Apple accounts can still sign in.
+- Locked out with no email on the account? On the server, run `npm run reset-password -w @quill/server -- <username>`.
 - Google and Microsoft sign-in are planned.
 
 ### Sign in with Apple
@@ -143,6 +144,15 @@ The bundle id is `com.meggerling.notes` (set in `apps/web/capacitor.config.ts` a
 The sign-in screen also lets you change the server. iOS only allows plain `http` for local-network
 addresses (App Transport Security).
 
+## Mac app
+
+```bash
+npm run desktop        # build and open the Mac app
+npm run desktop:dist   # make a .dmg to install in Applications
+```
+
+Details: [docs/mac-app.md](docs/mac-app.md).
+
 ## Deploying to Render
 
 This repo includes a Render Blueprint (`render.yaml`).
@@ -173,6 +183,7 @@ Then open the site and create your account.
 | `DATA_DIR` | `./data` | SQLite database + generated token |
 | `ALLOW_SIGNUPS` | `true` | Set to `false` to stop new accounts (the first account always can be created) |
 | `QUILL_TOKEN` | unset | Legacy shared token, still accepted on `/mcp` as the first account |
+| `POSTMARK_TOKEN`, `MAIL_FROM` | unset | Turn on email: verification codes and "Forgot password?". Without them, a local server prints emails to its log and a hosted one (Render, or `NODE_ENV=production`) leaves email off |
 | `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants |
 
 ## Tests

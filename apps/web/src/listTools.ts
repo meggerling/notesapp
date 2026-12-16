@@ -17,7 +17,7 @@ export type MoveDir = "up" | "down" | "top" | "bottom";
 
 const ITEM_TYPES = new Set(["listItem", "taskItem"]);
 const LIST_TYPES = new Set(["bulletList", "orderedList", "taskList"]);
-const RANK: Record<string, number> = { red: 0, yellow: 1, green: 2 };
+export const RANK: Record<string, number> = { red: 0, yellow: 1, green: 2 };
 
 export interface ListToolsOptions {
   /** Whether checked items should sink below unchecked ones (read on every change). */

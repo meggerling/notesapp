@@ -1,38 +1,57 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EditorContent, getHTMLFromFragment, useEditor, useEditorState, type Editor as TEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import { Placeholder } from "@tiptap/extensions";
+import { ASSISTANT_NAMES, folderInk } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
-import { deleteForever, moveNote, restoreNote, saveNoteBody, setPinned, trashNote } from "./actions";
+import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPinned, trashNote } from "./actions";
 import * as I from "./icons";
 import { ListTools, currentItemPriority, type Priority } from "./listTools";
 import { settings } from "./settings";
+import { statsOf } from "./NoteList";
+import { Menu, confirmDialog, keyLabel as key, toast } from "./ui";
 
 interface MenuState {
   pos: number;
   anchor: DOMRect;
 }
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-const key = (mac: string, other: string) => (isMac ? mac : other);
+
+/** Open the note at one of its flagged items (from the Flagged view). */
+export interface Reveal {
+  noteId: string;
+  index: number;
+  text: string;
+  /** Distinguishes asking twice for the same item. */
+  at: number;
+}
 
 interface Props {
   note: LocalNote;
   folders: LocalFolder[];
+  /** Where the back button goes on phones, e.g. "Everything". */
+  backLabel: string;
+  reveal: Reveal | null;
   onBack: () => void;
   onDeleted: () => void;
 }
 
-const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeStyle: "short" });
-
-export function Editor({ note, folders, onBack, onDeleted }: Props) {
+export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: Props) {
   const trashed = note.trashedAt !== null;
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
   const flush = useRef<() => void>(() => {});
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [moveMenu, setMoveMenu] = useState<DOMRect | null>(null);
+  // The format capsule fades while typing, and comes back on pointer movement or a selection.
+  const [typing, setTyping] = useState(false);
+  // Checkmarks animate only once the note has loaded, not for items that were already checked.
+  const [live, setLive] = useState(false);
+  const [glow, setGlow] = useState<{ top: number; left: number; width: number; height: number; at: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const [focusAtEnd] = useState(() => justCreated.delete(note.id));
 
   const editor = useEditor({
     extensions: [
@@ -44,14 +63,20 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
       }),
       Placeholder.configure({
-        placeholder: ({ node, pos }) => (pos === 0 && node.type.name === "heading" ? "Title" : "Start writing…"),
+        // "Start writing…" only in a note that's no more than a title, not on every empty line.
+        placeholder: ({ editor, node, pos }) =>
+          pos === 0 && node.type.name === "heading" ? "Title" : editor.state.doc.childCount <= 2 ? "Start writing…" : "",
       }),
     ],
     content: note.body,
     editable: !trashed,
-    autofocus: note.body === "<h1></h1>" ? "start" : false,
-    onUpdate: ({ editor }) => {
+    autofocus: focusAtEnd ? "end" : false,
+    onUpdate: ({ editor, transaction }) => {
+      // Only real edits save. (setEditable also emits "update", and saving then would rewrite a note
+      // an assistant wrote in the editor's own HTML, taking the credit away from it just by opening it.)
+      if (!transaction.docChanged) return;
       clearTimeout(pending.current);
+      if (editor.isFocused) setTyping(true);
       // Keep the document itself (it never changes once made) and serialize it with its
       // own schema. The editor may already be torn down when we flush on leaving the
       // note, and editor.getHTML() throws then: the edit was lost and the app crashed.
@@ -66,6 +91,9 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
       flush.current = save;
       pending.current = setTimeout(save, 350);
     },
+    onSelectionUpdate: ({ editor }) => {
+      if (!editor.state.selection.empty) setTyping(false);
+    },
   });
 
   // Save immediately when leaving the note.
@@ -77,6 +105,11 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
     [],
   );
 
+  useEffect(() => {
+    const t = setTimeout(() => setLive(true), 400);
+    return () => clearTimeout(t);
+  }, []);
+
   // A newer version arrived via sync (another device, Claude, ChatGPT).
   useEffect(() => {
     if (!editor || note.body === lastSaved.current) return;
@@ -85,14 +118,45 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
     editor.commands.setContent(note.body, { emitUpdate: false });
   }, [editor, note.body]);
 
-  useEffect(() => editor?.setEditable(!trashed), [editor, trashed]);
+  useEffect(() => editor?.setEditable(!trashed, false), [editor, trashed]);
+
+  // Opened from the Flagged view: scroll to the item, put the cursor in it and light it up briefly.
+  useEffect(() => {
+    if (!editor || !reveal) return;
+    const t = setTimeout(() => {
+      const textOf = (li: Element) => (li.querySelector(":scope > div > p, :scope > p")?.textContent ?? "").replace(/\s+/g, " ").trim();
+      const lis = Array.from(editor.view.dom.querySelectorAll("li[data-priority]"));
+      const li =
+        (lis[reveal.index] && textOf(lis[reveal.index]) === reveal.text ? lis[reveal.index] : lis.find((l) => textOf(l) === reveal.text)) ??
+        lis[reveal.index];
+      const scroller = scrollRef.current;
+      if (!li || !scroller) return;
+      const p = li.querySelector(":scope > div > p, :scope > p");
+      if (p && editor.isEditable) {
+        try {
+          editor.chain().focus(editor.view.posAtDOM(p, p.childNodes.length), { scrollIntoView: false }).run();
+        } catch {
+          /* the item moved meanwhile: just scroll to it */
+        }
+      }
+      li.scrollIntoView({ block: "center" });
+      const r = li.getBoundingClientRect();
+      const s = scroller.getBoundingClientRect();
+      setGlow({ top: r.top - s.top + scroller.scrollTop, left: r.left - s.left - 8, width: r.width + 16, height: r.height, at: reveal.at });
+    }, 80);
+    return () => clearTimeout(t);
+  }, [editor, reveal]);
+
+  const folderOf = (id: string | null) => (id ? folders.find((f) => f.id === id) : undefined);
+  const current = folderOf(note.folderId);
 
   return (
-    <section className="editor-pane">
+    <section className="editor-pane" onPointerMove={(e) => e.pointerType === "mouse" && setTyping(false)}>
       <header className="toolbar">
-        <button className="icon-btn mobile-only back" onClick={onBack} aria-label="Back">
-          <I.Back /> <span>Notes</span>
+        <button className="icon-btn mobile-only back" onClick={onBack} aria-label={`Back to ${backLabel}`}>
+          <I.Back /> <span>{backLabel}</span>
         </button>
+        <span className="toolbar-spacer" />
         {trashed ? (
           <div className="toolbar-group">
             <button className="text-btn" onClick={() => void restoreNote(note.id)}>
@@ -100,8 +164,14 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
             </button>
             <button
               className="text-btn danger"
-              onClick={() => {
-                if (confirm("Delete this note permanently? This can't be undone.")) {
+              onClick={async () => {
+                const ok = await confirmDialog({
+                  title: "Delete this note forever?",
+                  message: "It will be removed from all your devices. This can't be undone.",
+                  confirmLabel: "Delete",
+                  destructive: true,
+                });
+                if (ok) {
                   void deleteForever(note.id);
                   onDeleted();
                 }
@@ -111,56 +181,144 @@ export function Editor({ note, folders, onBack, onDeleted }: Props) {
             </button>
           </div>
         ) : (
-          <>
-            {editor && <FormatBar editor={editor} onFlagMenu={setMenu} />}
-            <div className="toolbar-group">
-              <select
-                className="folder-select"
-                value={note.folderId ?? ""}
-                onChange={(e) => void moveNote(note.id, e.target.value || null)}
-                aria-label="Folder"
-              >
-                <option value="">Notes</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                className={"icon-btn" + (note.pinned ? " active" : "")}
-                onClick={() => void setPinned(note.id, !note.pinned)}
-                aria-label={note.pinned ? "Unpin" : "Pin"}
-                title={note.pinned ? "Unpin" : "Pin"}
-              >
-                <I.Pin />
-              </button>
-              <button
-                className="icon-btn"
-                onClick={() => {
-                  void trashNote(note.id);
-                  onDeleted();
-                }}
-                aria-label="Delete"
-                title="Delete"
-              >
-                <I.Trash />
-              </button>
-            </div>
-          </>
+          <div className="toolbar-group">
+            <button
+              className="move-btn"
+              aria-haspopup="menu"
+              aria-label={`Folder: ${current?.name ?? "Unfiled"}. Move to another folder`}
+              title="Move to folder"
+              onClick={(e) => setMoveMenu(e.currentTarget.getBoundingClientRect())}
+            >
+              <i className={"dot" + (current ? "" : " hollow")} data-ink={current ? folderInk(current) : undefined} />
+              <span>{current?.name ?? "Unfiled"}</span>
+              <I.Chevron width={14} height={14} />
+            </button>
+            <button
+              className={"icon-btn" + (note.pinned ? " active" : "")}
+              onClick={() => void setPinned(note.id, !note.pinned)}
+              aria-label={note.pinned ? "Unpin" : "Pin"}
+              aria-pressed={note.pinned}
+              title={note.pinned ? "Unpin" : "Pin"}
+            >
+              <I.Pin />
+            </button>
+            <button
+              className="icon-btn"
+              onClick={async () => {
+                const undo = await trashNote(note.id);
+                onDeleted();
+                toast("Moved to the Trash", undo);
+              }}
+              aria-label="Move to Trash"
+              title="Move to Trash"
+            >
+              <I.Trash />
+            </button>
+          </div>
         )}
       </header>
-      <div className="editor-scroll">
-        <p className="note-date">{dateFmt.format(note.updatedAt)}</p>
-        {trashed && <p className="trash-banner">This note is in Recently Deleted. Recover it to edit.</p>}
-        <EditorContent editor={editor} className="note-editor" />
+      <div className="editor-scroll" ref={scrollRef}>
+        {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}
+        <EditorContent editor={editor} className={"note-editor" + (live ? " live" : "")} />
+        <NoteFooter note={note} />
+        {glow && (
+          <div
+            key={glow.at}
+            className="reveal-glow"
+            style={{ top: glow.top, left: glow.left, width: glow.width, height: glow.height }}
+            onAnimationEnd={() => setGlow(null)}
+          />
+        )}
       </div>
+      {editor && !trashed && <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />}
       {editor && menu && <ItemMenu editor={editor} {...menu} onClose={closeMenu} />}
+      {moveMenu && (
+        <Menu anchor={moveMenu} onClose={() => setMoveMenu(null)} label="Move to folder" width={232}>
+          <div className="menu-caption">Move to</div>
+          {[null, ...folders].map((f) => {
+            const id = f?.id ?? null;
+            const here = id === note.folderId;
+            return (
+              <button
+                key={id ?? "unfiled"}
+                role="menuitem"
+                className="menu-item"
+                aria-current={here || undefined}
+                onClick={async () => {
+                  setMoveMenu(null);
+                  if (here) return;
+                  const undo = await moveNote(note.id, id);
+                  toast(`Moved to ${f?.name ?? "Unfiled"}`, undo);
+                }}
+              >
+                <i className={"dot" + (f ? "" : " hollow")} data-ink={f ? folderInk(f) : undefined} />
+                <span className="menu-label">{f?.name ?? "Unfiled"}</span>
+                {here && <I.Check className="menu-check" width={16} height={16} />}
+              </button>
+            );
+          })}
+        </Menu>
+      )}
     </section>
   );
 }
 
-function FormatBar({ editor, onFlagMenu }: { editor: TEditor; onFlagMenu: (m: MenuState) => void }) {
+// ---------- Footer -----------------------------------------------------------
+
+function useNow(every: number) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), every);
+    return () => clearInterval(t);
+  }, [every]);
+  return now;
+}
+
+function ago(t: number, now: number): string {
+  const min = Math.round((now - t) / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} h ago`;
+  return "on " + new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function edited(t: number): string {
+  const d = new Date(t);
+  const today = new Date();
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === today.toDateString()) return time;
+  const day = d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(d.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
+  });
+  return `${day}, ${time}`;
+}
+
+/** When it was edited, how long it is and whether it has synced; and which assistant changed it. */
+function NoteFooter({ note }: { note: LocalNote }) {
+  const now = useNow(60_000);
+  const { token } = useSyncExternalStore(settings.subscribe, settings.get);
+  const words = statsOf(note).words;
+  const sync = !token ? "On this device" : note.dirty ? "Waiting to sync" : "Synced";
+  return (
+    <footer className="note-footer">
+      {note.editedBy && (
+        <p className="by">
+          <I.Spark width={13} height={13} /> {ASSISTANT_NAMES[note.editedBy]} changed this note {ago(note.updatedAt, now)}
+        </p>
+      )}
+      <p>
+        Edited {edited(note.updatedAt)} · {words} {words === 1 ? "word" : "words"} · {sync}
+      </p>
+    </footer>
+  );
+}
+
+// ---------- Format capsule ---------------------------------------------------
+
+function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: boolean; onFlagMenu: (m: MenuState) => void }) {
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -175,30 +333,31 @@ function FormatBar({ editor, onFlagMenu }: { editor: TEditor; onFlagMenu: (m: Me
     }),
   });
   const c = () => editor.chain().focus();
-  const btn = (label: string, on: boolean, run: () => void, child: React.ReactNode, cls = "") => (
+  const btn = (label: string, on: boolean, run: () => void, child: React.ReactNode, cls = "", keys?: string) => (
     <button
-      className={`icon-btn ${cls}${on ? " active" : ""}`}
+      className={`cap-btn ${cls}${on ? " active" : ""}`}
       onMouseDown={(e) => e.preventDefault()}
       onClick={run}
       aria-label={label}
-      title={label}
+      title={keys ? `${label} (${keys})` : label}
       aria-pressed={on}
     >
       {child}
     </button>
   );
   return (
-    <div className="toolbar-group format">
-      {btn("Title", s.title, () => c().toggleHeading({ level: 1 }).run(), <b className="glyph">Aa</b>)}
-      {btn("Heading", s.heading, () => c().toggleHeading({ level: 2 }).run(), <b className="glyph sm">H</b>, "hide-narrow")}
-      {btn("Bold", s.bold, () => c().toggleBold().run(), <b className="glyph">B</b>)}
-      {btn("Italic", s.italic, () => c().toggleItalic().run(), <i className="glyph">I</i>, "hide-narrow")}
+    <div className={"capsule" + (faded ? " faded" : "")} role="toolbar" aria-label="Formatting">
+      {btn("Title", s.title, () => c().toggleHeading({ level: 1 }).run(), <span className="glyph serif">T</span>)}
+      {btn("Heading", s.heading, () => c().toggleHeading({ level: 2 }).run(), <span className="glyph serif sm">H</span>, "hide-narrow")}
+      {btn("Bold", s.bold, () => c().toggleBold().run(), <b className="glyph">B</b>, "", key("⌘B", "Ctrl+B"))}
+      {btn("Italic", s.italic, () => c().toggleItalic().run(), <i className="glyph">I</i>, "", key("⌘I", "Ctrl+I"))}
       {btn("Strikethrough", s.strike, () => c().toggleStrike().run(), <s className="glyph">S</s>, "hide-narrow")}
+      <span className="cap-sep" aria-hidden="true" />
       {btn("Bulleted list", s.bullets, () => c().toggleBulletList().run(), <I.ListIcon />)}
       {btn("Checklist", s.tasks, () => c().toggleTaskList().run(), <I.Checklist />)}
       {s.priority !== undefined && (
         <button
-          className={"icon-btn flag-btn" + (s.priority ? ` flag-${s.priority}` : "")}
+          className={"cap-btn flag-btn" + (s.priority ? ` flag-${s.priority}` : "")}
           onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => {
             const pos = editor.state.selection.$from;

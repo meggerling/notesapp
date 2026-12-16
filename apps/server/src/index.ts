@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { NotesDB } from "./db.ts";
 import { createApp } from "./app.ts";
 import { AppleAuth } from "./apple.ts";
+import { consoleMailer, postmarkMailer, type Mailer } from "./mail.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const PORT = Number(process.env.PORT ?? 8787);
@@ -31,6 +32,13 @@ const apple =
         privateKey: appleKey,
       })
     : undefined;
+// Email (verification and password-reset codes): POSTMARK_TOKEN and MAIL_FROM turn it on.
+// Running locally without them, emails are printed to this log instead; on a hosted server they're off.
+const hosted = process.env.NODE_ENV === "production" || !!process.env.RENDER;
+let mailer: Mailer | undefined;
+if (process.env.POSTMARK_TOKEN && process.env.MAIL_FROM) mailer = postmarkMailer(process.env.POSTMARK_TOKEN, process.env.MAIL_FROM);
+else if (!hosted) mailer = consoleMailer();
+const MAIL_STATUS = process.env.POSTMARK_TOKEN && process.env.MAIL_FROM ? `Postmark, from ${process.env.MAIL_FROM}` : mailer ? "printed to this log (dev)" : "off (set POSTMARK_TOKEN and MAIL_FROM)";
 
 mkdirSync(DATA_DIR, { recursive: true });
 
@@ -42,6 +50,7 @@ const app = createApp({
   allowSignups: ALLOW_SIGNUPS,
   legacyToken: process.env.QUILL_TOKEN || undefined,
   apple,
+  mailer,
 });
 
 app.listen(PORT, () => {
@@ -51,6 +60,7 @@ app.listen(PORT, () => {
     Accounts: ${users}${users === 0 ? " (open the app and create the first account; it takes ownership of existing notes)" : ""}
     Sign-ups: ${ALLOW_SIGNUPS ? "open" : "closed"}
     Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
+    Email: ${MAIL_STATUS}
     AI connector links are created per account in the app: Settings → Claude & ChatGPT.
 `);
 });

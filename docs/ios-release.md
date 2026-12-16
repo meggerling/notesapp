@@ -44,7 +44,23 @@ cd apps/web && npx cap open ios
    - **Settings → Privacy & Security → Developer Mode** → on (the phone restarts).
    - **Settings → General → VPN & Device Management** → trust your developer certificate.
 
-Whenever you change the web code, run `npm run ios` again and press Run in Xcode.
+The iPhone app ships a **copy** of the web app, made when you run `npm run ios`. Whenever you change
+the web code, run it again and press Run in Xcode (`npm run ios:open` does both steps and opens Xcode).
+
+### Live reload while developing
+
+To see every save on the phone right away, like in the browser:
+
+```bash
+npm run ios:live
+```
+
+That starts the local sync server and the Vite dev server, and points the iOS app at them. Press
+Run in Xcode once; after that, edits appear on the simulator instantly. For a real iPhone on the
+same Wi-Fi, use `npm run ios:live -- --device` (allow **Local Network** access when the phone asks).
+Press Ctrl+C to stop: the iOS project switches back to the bundled build automatically, so press Run
+in Xcode again before testing the real app. In live mode the app syncs with your local server, and
+it keeps its own on-device notes, separate from the installed build's.
 
 The app opens on the sign-in screen. Sign in or create an account to sync notes; it connects to the
 server in `apps/web/.env.ios` (change it on the sign-in screen if needed). Choose **Use without an
@@ -98,6 +114,13 @@ account** to keep notes on the phone only.
       fully offline with bundled assets, but the more native it feels, the safer.
 
 ## 4. Upload
+
+**From the terminal (recommended):** `npm run testflight` builds the web app, archives a release build
+with a new build number (date and time), and uploads it. It signs with the Apple ID signed in to Xcode
+(**Xcode → Settings → Accounts**); the first run creates the App Store distribution certificate and profile.
+The app record must already exist in App Store Connect (bundle ID `com.meggerling.notes`).
+
+**Or in Xcode:**
 
 1. In Xcode, choose **Any iOS Device (arm64)** as the destination.
 2. **Product → Archive**.
