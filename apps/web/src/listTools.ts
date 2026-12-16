@@ -410,14 +410,29 @@ interface DragSession {
   slot: number | null;
   plan: DragPlan | null;
   ghost: HTMLElement | null;
-  /** Pointer distance below the ghost's top. */
+  /** Pointer distance below the ghost's top, unzoomed. */
   grab: number;
+  frame: number;
+  /** The note when the drag began: the drop only lands if it's still the same. */
+  doc: PMNode;
+  /** The note changed under the drag; it's being cancelled. */
+  stale: boolean;
+  settleTimer: number;
+}
+
+/** Zoom applied to the note while dragging something tall: scale, and the note's top in content coordinates. */
+interface Zoom {
+  s: number;
+  top: number;
   frame: number;
 }
 
 const EDGE = 72; // px from the pane's top/bottom where dragging scrolls
 const MAX_SPEED = 22; // px per frame at the very edge
 const SETTLE_MS = 200;
+const ZOOM_MS = 220;
+/** Zoom out when what's dragged is taller than this share of the visible note. */
+const ZOOM_WHEN = 0.5;
 
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
@@ -470,26 +485,33 @@ class HandleView {
     view.dom.addEventListener("contextmenu", this.onContextMenu);
     this.handle.addEventListener("mousedown", (e) => e.preventDefault()); // keep editor focus
     this.handle.addEventListener("pointerdown", this.onDown);
-    this.handle.addEventListener("pointermove", this.onMove);
-    this.handle.addEventListener("pointerup", this.onUp);
-    this.handle.addEventListener("pointercancel", () => (this.drag?.active ? this.settle(false) : this.cleanup()));
     this.place();
   }
 
   update(_view: EditorView, prev: EditorState) {
-    if (!this.drag) this.place();
-    // The note changed under a drag (a synced edit): the measured layout is stale, so drop it.
-    else if (this.drag.active && !this.drag.settling && !prev.doc.eq(this.view.state.doc)) this.cleanup();
+    const d = this.drag;
+    if (!d) return this.place();
+    // The note changed under a drag (a synced edit): the measured layout is stale, so let the
+    // drag go. Not from inside this update: ProseMirror is mid-update, so dispatch afterwards.
+    if (!d.active || d.settling || d.stale || prev.doc === this.view.state.doc) return;
+    if (!prev.doc.eq(this.view.state.doc)) {
+      d.stale = true;
+      setTimeout(() => this.drag === d && this.settle(false));
+    } else {
+      // Replaced with identical content (a sync echo): positions still hold, but the
+      // decorations hiding the original were mapped away. Put them back.
+      setTimeout(() => {
+        if (this.drag !== d || d.settling || !d.plan) return;
+        d.doc = this.view.state.doc;
+        d.slot = null;
+        this.follow();
+      });
+    }
   }
 
   destroy() {
-    if (this.drag) {
-      cancelAnimationFrame(this.drag.frame);
-      this.drag.ghost?.remove();
-      this.drag = null;
-      document.body.classList.remove("list-dragging");
-      window.removeEventListener("keydown", this.onKey, true);
-    }
+    this.cleanup(false);
+    this.setZoom(1);
     this.area.removeEventListener("mousemove", this.onHover);
     this.area.removeEventListener("mouseleave", this.onLeave);
     this.view.dom.removeEventListener("contextmenu", this.onContextMenu);
@@ -626,9 +648,22 @@ class HandleView {
   }
 
   private onDown = (e: PointerEvent) => {
-    if (!this.current || e.button !== 0 || this.drag) return;
+    if (!this.current || e.button !== 0) return;
     e.preventDefault();
-    this.handle.setPointerCapture(e.pointerId);
+    // Still gliding into place from the last drop: land it now, so this press isn't lost.
+    if (this.drag?.settling) {
+      window.clearTimeout(this.drag.settleTimer);
+      this.finish(this.drag.slot !== this.drag.plan?.start ? this.drag.slot : null, false);
+    } else if (this.drag) {
+      this.cleanup();
+    }
+    if (!this.current) return;
+    this.stopZoom();
+    try {
+      this.handle.setPointerCapture(e.pointerId);
+    } catch {
+      // Not essential: the window listeners below see the pointer wherever it goes.
+    }
     this.drag = {
       pointerId: e.pointerId,
       startY: e.clientY,
@@ -640,7 +675,17 @@ class HandleView {
       ghost: null,
       grab: 0,
       frame: 0,
+      doc: this.view.state.doc,
+      stale: false,
+      settleTimer: 0,
     };
+    // On the window, not the handle: a release anywhere (even if pointer capture is lost,
+    // or outside the window) must end the drag.
+    window.addEventListener("pointermove", this.onMove, true);
+    window.addEventListener("pointerup", this.onUp, true);
+    window.addEventListener("pointercancel", this.onCancel, true);
+    window.addEventListener("blur", this.onCancel);
+    window.addEventListener("keydown", this.onKey, true);
   };
 
   /** Vertical position in the scroll pane's content, which doesn't change as it scrolls. */
@@ -741,8 +786,66 @@ class HandleView {
     return this.measure("block", els, start, end, first, els.length, blockPos);
   }
 
+  private zoom: Zoom = { s: 1, top: 0, frame: 0 };
+
+  /** Scroll-content y → the note's own (unzoomed) layout y, and back. */
+  private toLayout(y: number) {
+    const z = this.zoom;
+    return z.top + (y - z.top) / z.s;
+  }
+  private toVisual(y: number) {
+    const z = this.zoom;
+    return z.top + (y - z.top) * z.s;
+  }
+
+  /** Shrinks the note from its top center; a negative margin shrinks the scroll range to match. */
+  private setZoom(s: number) {
+    this.zoom.s = s;
+    const st = this.container.style;
+    if (s === 1) {
+      st.transform = st.transformOrigin = st.marginBottom = "";
+    } else {
+      st.transform = `scale(${s})`;
+      st.transformOrigin = "50% 0";
+      st.marginBottom = `${-(1 - s) * this.container.offsetHeight}px`;
+    }
+    this.drag?.ghost?.style.setProperty("--z", String(s));
+  }
+
+  private stopZoom() {
+    cancelAnimationFrame(this.zoom.frame);
+    this.zoom.frame = 0;
+  }
+
+  /**
+   * Animates the zoom to `target`, keeping the note's layout point `anchorY` at `clientY`
+   * on screen, so what's under the pointer (or the block just dropped) stays put.
+   */
+  private animateZoom(target: number, anchorY: number, clientY: number) {
+    this.stopZoom();
+    const from = this.zoom.s;
+    if (from === target) return;
+    const start = performance.now();
+    const duration = reducedMotion() ? 0 : ZOOM_MS;
+    const step = (now: number) => {
+      const t = duration ? Math.min(1, (now - start) / duration) : 1;
+      const eased = 1 - Math.pow(1 - t, 3);
+      this.setZoom(t === 1 ? target : from + (target - from) * eased);
+      const areaTop = this.area.getBoundingClientRect().top;
+      this.area.scrollTop = this.toVisual(anchorY) - (clientY - areaTop);
+      this.follow();
+      this.zoom.frame = t < 1 ? requestAnimationFrame(step) : 0;
+    };
+    this.zoom.frame = requestAnimationFrame(step);
+  }
+
   /** A lifted copy of what's being dragged, which follows the pointer. */
   private makeGhost(plan: DragPlan, clientY: number) {
+    // Outside the note (which may be zoomed), in a host carrying the note's classes so the
+    // copy is styled like the original.
+    const host = document.createElement("div");
+    host.className = this.container.className + " drag-ghost-host";
+    host.classList.remove("live"); // no check-off animations replaying in the copy
     const ghost = document.createElement("div");
     ghost.className = "drag-ghost";
     const inner = document.createElement("div");
@@ -761,29 +864,31 @@ class HandleView {
       holder.append(clone);
     }
     ghost.append(inner);
+    host.append(ghost);
 
     const firstRect = plan.els[plan.start].getBoundingClientRect();
     const box = (plan.kind === "item" ? plan.listEl! : this.view.dom).getBoundingClientRect();
+    const note = this.container.getBoundingClientRect();
     const PAD_X = 12;
-    const PAD_Y = 6;
-    ghost.style.left = `${box.left - PAD_X}px`;
+    const left = box.left - PAD_X;
+    ghost.style.left = `${left}px`;
     ghost.style.width = `${box.width + PAD_X * 2}px`;
-    ghost.style.padding = `${PAD_Y}px ${PAD_X}px`;
-    const height = plan.tops[plan.end] - plan.tops[plan.start];
-    if (height > window.innerHeight * 0.45) ghost.classList.add("tall");
-    const top = firstRect.top - PAD_Y;
+    ghost.style.padding = `${this.padY}px ${PAD_X}px`;
+    // Zoom shrinks the note toward its center line, so the copy shrinks about the same line.
+    ghost.style.transformOrigin = `${note.left + note.width / 2 - left}px 0`;
+    const top = firstRect.top - this.padY;
     ghost.style.top = `${top}px`;
-    this.container.append(ghost);
+    document.body.append(host);
     // Lift on the next frame, so the scale-up and shadow animate.
     requestAnimationFrame(() => ghost.classList.add("lifted"));
-    return { ghost, grab: clientY - top, padY: PAD_Y };
+    return { ghost, grab: clientY - top };
   }
 
   private padY = 6;
 
   private onMove = (e: PointerEvent) => {
     const d = this.drag;
-    if (!d || e.pointerId !== d.pointerId || d.settling) return;
+    if (!d || e.pointerId !== d.pointerId || d.settling || d.stale) return;
     d.lastY = e.clientY;
     if (!d.active) {
       if (Math.abs(e.clientY - d.startY) < 4) return;
@@ -791,10 +896,10 @@ class HandleView {
       if (!plan) return;
       d.active = true;
       d.plan = plan;
-      const { ghost, grab, padY } = this.makeGhost(plan, d.startY);
+      this.zoom.top = this.contentY(this.container.getBoundingClientRect().top);
+      const { ghost, grab } = this.makeGhost(plan, d.startY);
       d.ghost = ghost;
       d.grab = grab;
-      this.padY = padY;
       document.body.classList.add("list-dragging");
       this.handle.classList.add("dragging");
       this.view.dispatch(
@@ -802,7 +907,17 @@ class HandleView {
           drag: { from: plan.posAt(plan.start), to: plan.posAt(plan.end), shift: null },
         }),
       );
-      window.addEventListener("keydown", this.onKey, true);
+      // Something taller than half the visible note: zoom out to see where it can go.
+      const r = this.area.getBoundingClientRect();
+      const visible = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+      const height = plan.tops[plan.end] - plan.tops[plan.start];
+      if (height > visible * ZOOM_WHEN) {
+        const target = Math.max(0.5, Math.min(0.85, (visible * 0.5) / height));
+        ghost.style.maxHeight = `${(window.innerHeight * 0.6) / target}px`;
+        this.animateZoom(target, this.toLayout(this.contentY(e.clientY)), e.clientY);
+      } else if (height > window.innerHeight * 0.45) {
+        ghost.classList.add("tall");
+      }
       d.frame = requestAnimationFrame(this.tick);
     }
     this.follow();
@@ -811,10 +926,10 @@ class HandleView {
   /** Moves the lifted copy to the pointer and works out where it would land. */
   private follow() {
     const d = this.drag;
-    if (!d?.active || !d.plan || !d.ghost || d.settling) return;
-    d.ghost.style.top = `${d.lastY - d.grab}px`;
+    if (!d?.active || !d.plan || !d.ghost || d.settling || d.stale) return;
+    d.ghost.style.top = `${d.lastY - d.grab * this.zoom.s}px`;
     const p = d.plan;
-    const y = this.contentY(d.lastY);
+    const y = this.toLayout(this.contentY(d.lastY));
     let slot = p.els.length;
     for (let k = 0; k < p.els.length; k++) {
       if (y < p.mids[k]) {
@@ -846,7 +961,7 @@ class HandleView {
     let v = 0;
     if (d.lastY < top + EDGE) v = -Math.min(1, (top + EDGE - d.lastY) / EDGE);
     else if (d.lastY > bottom - EDGE) v = Math.min(1, (d.lastY - (bottom - EDGE)) / EDGE);
-    if (v) {
+    if (v && !this.zoom.frame) {
       const before = this.area.scrollTop;
       // Ease in, so it starts gently and speeds up toward the edge.
       this.area.scrollTop += Math.sign(v) * Math.max(1, v * v * MAX_SPEED);
@@ -856,17 +971,29 @@ class HandleView {
   };
 
   private onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || !this.drag?.active) return;
+    if (e.key !== "Escape" || !this.drag?.active || this.drag.settling) return;
     e.preventDefault();
     e.stopPropagation();
     this.settle(false);
+  };
+
+  private onCancel = (e: Event) => {
+    const d = this.drag;
+    if (!d || (e instanceof PointerEvent && e.pointerId !== d.pointerId)) return;
+    if (d.active) {
+      if (!d.settling) this.settle(false);
+    } else {
+      this.cleanup();
+    }
   };
 
   private onUp = (e: PointerEvent) => {
     const d = this.drag;
     if (!d || e.pointerId !== d.pointerId || d.settling) return;
     if (d.active) {
-      this.settle(d.slot !== null && d.slot !== d.plan?.start);
+      d.lastY = e.clientY;
+      this.follow();
+      this.settle(!d.stale && d.slot !== null && d.slot !== d.plan?.start);
     } else {
       const current = this.current;
       this.cleanup();
@@ -882,60 +1009,91 @@ class HandleView {
     cancelAnimationFrame(d.frame);
     const p = d.plan;
     const slot = commit ? d.slot! : p.start;
-    if (!commit && d.slot !== p.start) {
+    if (!commit && d.slot !== p.start && !d.stale) {
       // Siblings slide back as the copy returns.
       this.view.dispatch(
         this.view.state.tr.setMeta(handleKey, { drag: { from: p.posAt(p.start), to: p.posAt(p.end), shift: null } }),
       );
     }
     const landing = slot > p.end ? p.tops[p.start] + p.tops[slot] - p.tops[p.end] : slot < p.start ? p.tops[slot] : p.tops[p.start];
-    const clientTop = landing - this.area.scrollTop + this.area.getBoundingClientRect().top;
+    const areaTop = this.area.getBoundingClientRect().top;
+    const clientTop = this.toVisual(landing) - this.area.scrollTop + areaTop;
     d.ghost.classList.remove("lifted");
     d.ghost.classList.add("settling");
-    d.ghost.style.top = `${clientTop - this.padY}px`;
-    window.setTimeout(() => this.finish(commit ? slot : null), reducedMotion() ? 0 : SETTLE_MS);
+    d.ghost.style.top = `${clientTop - this.padY * this.zoom.s}px`;
+    d.settleTimer = window.setTimeout(() => this.finish(commit ? slot : null), reducedMotion() ? 0 : SETTLE_MS);
   }
 
-  private finish(slot: number | null) {
+  /** Makes the move (if the note is still as it was when the drag began) and ends the drag. */
+  private finish(slot: number | null, unzoom = true) {
     const d = this.drag;
     if (!d) return;
     const p = d.plan;
-    // Drop the slide animation first, so the gap doesn't animate shut once the move lands.
-    document.body.classList.remove("list-dragging");
-    const tr = this.view.state.tr.setMeta(handleKey, { drag: null });
-    if (p && slot !== null) {
-      if (p.kind === "item") {
-        const list = tr.doc.nodeAt(p.listPos!);
-        if (list) {
-          const order = children(list).map((_, i) => i);
-          const moving = order.splice(p.start, p.end - p.start);
-          order.splice(slot > p.end ? slot - moving.length : slot, 0, ...moving);
-          reorderList(tr, p.listPos!, order);
+    // Where the dropped block will sit, to keep it in place on screen while zooming back in.
+    let anchor: { y: number; clientY: number } | null = null;
+    try {
+      // Drop the slide animation first, so the gap doesn't animate shut once the move lands.
+      document.body.classList.remove("list-dragging");
+      const tr = this.view.state.tr.setMeta(handleKey, { drag: null });
+      if (p && slot !== null && !d.stale && this.view.state.doc.eq(d.doc)) {
+        if (p.kind === "item") {
+          const list = tr.doc.nodeAt(p.listPos!);
+          if (list) {
+            const order = children(list).map((_, i) => i);
+            const moving = order.splice(p.start, p.end - p.start);
+            order.splice(slot > p.end ? slot - moving.length : slot, 0, ...moving);
+            reorderList(tr, p.listPos!, order);
+          }
+        } else {
+          moveSpan(tr, p.start, p.end, slot);
         }
-      } else {
-        moveSpan(tr, p.start, p.end, slot);
+      }
+      if (p && this.zoom.s !== 1) {
+        const s = slot ?? p.start;
+        const y = s > p.end ? p.tops[p.start] + p.tops[s] - p.tops[p.end] : s < p.start ? p.tops[s] : p.tops[p.start];
+        anchor = { y, clientY: this.toVisual(y) - this.area.scrollTop + this.area.getBoundingClientRect().top };
+      }
+      this.view.dispatch(tr);
+    } catch (err) {
+      console.error("Drag drop failed", err);
+    } finally {
+      // Whatever happened, never leave the lifted copy (or hidden blocks) behind.
+      this.cleanup();
+      if (this.zoom.s !== 1) {
+        if (anchor && unzoom) this.animateZoom(1, anchor.y, anchor.clientY);
+        else this.setZoom(1);
       }
     }
-    this.view.dispatch(tr);
-    this.cleanup();
   }
 
   /** Ends any drag at once, without animating. */
-  private cleanup = () => {
+  private cleanup = (dispatch = true) => {
     const d = this.drag;
     this.drag = null;
     if (d) {
       cancelAnimationFrame(d.frame);
-      d.ghost?.remove();
+      window.clearTimeout(d.settleTimer);
+      d.ghost?.parentElement?.remove();
+      try {
+        this.handle.releasePointerCapture(d.pointerId);
+      } catch {
+        // Already released.
+      }
     }
+    // Any copy left by an earlier failure goes too.
+    document.querySelectorAll(".drag-ghost-host").forEach((el) => el.remove());
+    window.removeEventListener("pointermove", this.onMove, true);
+    window.removeEventListener("pointerup", this.onUp, true);
+    window.removeEventListener("pointercancel", this.onCancel, true);
+    window.removeEventListener("blur", this.onCancel);
     window.removeEventListener("keydown", this.onKey, true);
     this.line.classList.remove("visible");
     this.handle.classList.remove("dragging");
     document.body.classList.remove("list-dragging");
-    if (handleKey.getState(this.view.state) != null) {
+    if (dispatch && handleKey.getState(this.view.state) != null) {
       this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: null }));
     }
-    this.place();
+    if (dispatch) this.place();
   };
 }
 

@@ -1950,9 +1950,17 @@ i.glyph {
 .li-handle.dragging {
   opacity: 0 !important;
 }
-.drag-ghost {
+.drag-ghost-host {
   position: fixed;
+  inset: 0;
   z-index: 30;
+  max-width: none;
+  margin: 0;
+  pointer-events: none;
+}
+.drag-ghost {
+  --z: 1;
+  position: fixed;
   pointer-events: none;
   box-sizing: border-box;
   background: var(--surface);
@@ -1960,20 +1968,20 @@ i.glyph {
   overflow: hidden;
   max-height: 50vh;
   box-shadow: 0 0 0 1px transparent;
-  transform-origin: 40px 50%;
+  transform: scale(var(--z));
   transition:
     transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
     box-shadow 0.16s ease;
 }
 .drag-ghost.lifted {
-  transform: scale(1.02) rotate(-0.4deg);
+  transform: scale(calc(var(--z) * 1.02)) rotate(-0.4deg);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent),
     0 18px 44px rgba(15, 20, 50, 0.2),
     0 4px 12px rgba(15, 20, 50, 0.1);
 }
 .drag-ghost.settling {
-  transform: none;
+  transform: scale(var(--z));
   box-shadow: 0 0 0 1px transparent;
   transition:
     top 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
