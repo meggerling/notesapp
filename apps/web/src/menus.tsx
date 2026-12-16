@@ -1,0 +1,113 @@
+/**
+ * The app's menus, built from registry commands so each item has the same name, shortcut and
+ * behaviour as everywhere else: a note's ••• and right-click menu, a folder's, and the list's view
+ * options. (docs/ux-plan.md §6.2)
+ */
+import { FOLDER_INKS, folderInk } from "@quill/shared";
+import { CommandItem } from "./CommandButton";
+import { INK_NAMES, currentContext, isEnabled, command, run } from "./commands";
+import { MenuCheckboxItem, MenuChoice, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSubmenu } from "./ui";
+import { SORT_NAMES, type SortBy } from "./viewPrefs";
+import * as I from "./icons";
+
+const icon = (Icon: typeof I.Pin) => <Icon width={16} height={16} />;
+
+/** Move to ▸ with every folder, the current one ticked. */
+function MoveSubmenu() {
+  const ctx = currentContext();
+  const enabled = isEnabled(command("note.moveTo"), ctx);
+  const here = ctx.targets.length === 1 ? ctx.targets[0].folderId : undefined;
+  return (
+    <MenuSubmenu label="Move to" icon={icon(I.FolderIcon)} disabled={!enabled}>
+      {[null, ...ctx.folders].map((f) => {
+        const id = f?.id ?? null;
+        return (
+          <MenuItem
+            key={id ?? "unfiled"}
+            command="note.moveTo"
+            icon={<i className={"dot" + (f ? "" : " hollow")} data-ink={f ? folderInk(f) : undefined} />}
+            checked={id === here}
+            onClick={() => run("note.moveTo", id)}
+          >
+            {f?.name ?? "Unfiled"}
+          </MenuItem>
+        );
+      })}
+    </MenuSubmenu>
+  );
+}
+
+/** What you can do to a note (or the selected notes): the editor's ••• button and right-click on a note. */
+export function NoteMenuItems() {
+  const ctx = currentContext();
+  if (ctx.targets.length && ctx.targets.every((n) => n.trashedAt !== null)) {
+    return (
+      <>
+        <CommandItem id="note.restore" />
+        <CommandItem id="note.copyMarkdown" />
+        <MenuSeparator />
+        <CommandItem id="note.deleteForever" danger />
+      </>
+    );
+  }
+  return (
+    <>
+      <CommandItem id="note.pin" />
+      <MoveSubmenu />
+      <CommandItem id="note.duplicate" />
+      <MenuSeparator />
+      {ctx.signedIn && <CommandItem id="note.copyLink" />}
+      <CommandItem id="note.copyMarkdown" />
+      <MenuSeparator />
+      <CommandItem id="note.trash" danger />
+    </>
+  );
+}
+
+/** A folder's menu: the list header's ••• in a folder, and right-click on a folder in the sidebar. */
+export function FolderMenuItems() {
+  const ctx = currentContext();
+  const folder = ctx.folder;
+  if (!folder) return null;
+  return (
+    <>
+      <CommandItem id="note.new" />
+      <CommandItem id="folder.rename" label="Rename Folder" />
+      <MenuRadioGroup label="Ink" className="ink-row" value={folderInk(folder)} onChange={(ink) => run("folder.ink", ink)}>
+        {FOLDER_INKS.map((ink) => (
+          <MenuRadioItem key={ink} value={ink} label={INK_NAMES[ink]} className="ink-swatch" data-ink={ink} data-command="folder.ink" />
+        ))}
+      </MenuRadioGroup>
+      <MenuSeparator />
+      <CommandItem id="folder.delete" label="Delete Folder" danger />
+    </>
+  );
+}
+
+/** How the list is sorted and grouped (Apple Notes' View Options). */
+export function ViewMenuItems() {
+  const ctx = currentContext();
+  if (!isEnabled(command("view.sort"), ctx)) return null;
+  return (
+    <>
+      <MenuGroup label="Sort by">
+        <MenuRadioGroup value={ctx.view.sort} onChange={(sort: SortBy) => run("view.sort", sort)}>
+          {(Object.keys(SORT_NAMES) as SortBy[]).map((s) => (
+            <MenuChoice key={s} value={s} command="view.sort">
+              {SORT_NAMES[s]}
+            </MenuChoice>
+          ))}
+        </MenuRadioGroup>
+      </MenuGroup>
+      <MenuSeparator />
+      <MenuCheckboxItem
+        command="view.groupByDate"
+        checked={ctx.view.groupByDate && ctx.view.sort !== "title"}
+        disabled={!isEnabled(command("view.groupByDate"), ctx)}
+        onChange={() => run("view.groupByDate")}
+      >
+        Group by Date
+      </MenuCheckboxItem>
+    </>
+  );
+}

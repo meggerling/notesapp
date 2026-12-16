@@ -1,19 +1,47 @@
 /** Commands for notes, folders and the app (as opposed to editing text: commands/editor.ts). */
-import { FOLDER_INKS, folderInk, noteTitle, type FolderInk } from "@quill/shared";
-import { db } from "../db";
-import { deleteFolder, deleteForever, emptyTrash, moveNote, restoreNote, setFolderColor, setPinned, trashNote } from "../actions";
+import { FOLDER_INKS, folderInk, htmlToMarkdown, noteTitle, type FolderInk } from "@quill/shared";
+import { db, type LocalNote } from "../db";
+import {
+  createNote,
+  deleteFolder,
+  deleteForever,
+  emptyTrash,
+  forEach,
+  moveNote,
+  restoreNote,
+  setFolderColor,
+  setPinned,
+  trashNote,
+} from "../actions";
 import { syncNow } from "../sync";
 import { settings } from "../settings";
+import { isMac } from "../platform";
+import { isMobile } from "../panes";
 import { lastUndo, remember, runUndo } from "../undo";
+import { SORT_NAMES, type SortBy } from "../viewPrefs";
 import { confirmDialog, toast } from "../ui";
 import * as I from "../icons";
 import type { Command, CommandContext } from "./registry";
 import type { Scope } from "../Sidebar";
 
-const liveNote = (ctx: CommandContext) => !!ctx.note && ctx.note.trashedAt === null;
-const trashedNote = (ctx: CommandContext) => !!ctx.note && ctx.note.trashedAt !== null;
+const live = (ctx: CommandContext) => ctx.targets.length > 0 && ctx.targets.every((n) => n.trashedAt === null);
+const trashed = (ctx: CommandContext) => ctx.targets.length > 0 && ctx.targets.every((n) => n.trashedAt !== null);
+const one = (ctx: CommandContext) => ctx.targets.length === 1;
+const ids = (ctx: CommandContext) => ctx.targets.map((n) => n.id);
+/** "Note", or "3 Notes" when several are selected. */
+const noun = (ctx: CommandContext) => (ctx.targets.length > 1 ? `${ctx.targets.length} Notes` : "Note");
 const folderName = (ctx: CommandContext, id: string | null) => (id ? (ctx.folders.find((f) => f.id === id)?.name ?? "Unfiled") : "Unfiled");
 const dot = (ink?: FolderInk) => <i className={"dot" + (ink ? "" : " hollow")} data-ink={ink} />;
+const noteLink = (n: LocalNote) => `${settings.get().serverUrl.replace(/\/+$/, "")}/#/note/${n.id}`;
+
+async function copy(text: string, done: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done);
+  } catch {
+    toast("Couldn't copy to the clipboard");
+  }
+}
 
 export const INK_NAMES: Record<FolderInk, string> = {
   ultramarine: "Ultramarine",
@@ -31,8 +59,11 @@ export const appCommands: Command[] = [
   {
     id: "note.new",
     title: (ctx) => (ctx.folder ? `New Note in ${ctx.folder.name}` : "New Note"),
+    name: "New Note",
     group: "Note",
-    keys: ["Mod-Alt-n"],
+    // ⌘N where the app gets it (Mac app, iPad, installed web app); a browser tab keeps ⌘N, so ⌥⌘N there.
+    keys: ["Mod-n", "Mod-Alt-n"],
+    single: ["n"],
     whileTyping: true,
     icon: I.Compose,
     keywords: "create add start",
@@ -40,72 +71,138 @@ export const appCommands: Command[] = [
   },
   {
     id: "note.pin",
-    title: (ctx) => (ctx.note?.pinned ? "Unpin Note" : "Pin Note"),
+    title: (ctx) => `${ctx.targets.every((n) => n.pinned) ? "Unpin" : "Pin"} ${noun(ctx)}`,
+    name: "Pin or Unpin Note",
     group: "Note",
+    keys: ["Mod-Shift-p"],
+    single: ["p"],
+    singleIn: "list",
     icon: I.Pin,
-    when: liveNote,
-    checked: (ctx) => !!ctx.note?.pinned,
+    when: live,
+    checked: (ctx) => ctx.targets.length > 0 && ctx.targets.every((n) => n.pinned),
     run: async (ctx) => {
-      const note = ctx.note!;
-      const undo = await setPinned(note.id, !note.pinned);
+      const pin = !ctx.targets.every((n) => n.pinned);
+      const undo = await forEach(ids(ctx), (id) => setPinned(id, pin));
       // No toast (the pin shows), but ⌘Z still reverses it.
-      remember(note.pinned ? "Unpinned note" : "Pinned note", undo);
+      remember(pin ? "Pinned" : "Unpinned", undo);
     },
   },
   {
     id: "note.moveTo",
-    title: "Move Note to…",
+    title: (ctx) => `Move ${noun(ctx)} to…`,
+    name: "Move Note to…",
     group: "Note",
     keywords: "folder file",
-    when: liveNote,
+    single: ["m"],
+    singleIn: "list",
+    when: live,
     variants: (ctx) =>
       [null, ...ctx.folders]
-        .filter((f) => (f?.id ?? null) !== ctx.note?.folderId)
-        .map((f) => ({ arg: f?.id ?? null, title: `Move Note to ${f?.name ?? "Unfiled"}`, icon: dot(f ? folderInk(f) : undefined) })),
+        .filter((f) => !one(ctx) || (f?.id ?? null) !== ctx.targets[0].folderId)
+        .map((f) => ({ arg: f?.id ?? null, title: `Move ${noun(ctx)} to ${f?.name ?? "Unfiled"}`, icon: dot(f ? folderInk(f) : undefined) })),
     run: async (ctx, arg) => {
+      // No folder given (the M key, the menu): ask which.
+      if (arg === undefined) return ctx.app.commandBar({ command: "note.moveTo" });
       const to = arg as string | null;
-      if (to === ctx.note!.folderId) return;
-      const undo = await moveNote(ctx.note!.id, to);
-      toast(`Moved to ${folderName(ctx, to)}`, undo);
+      const moving = ctx.targets.filter((n) => n.folderId !== to);
+      if (!moving.length) return;
+      const undo = await forEach(
+        moving.map((n) => n.id),
+        (id) => moveNote(id, to),
+      );
+      // Notes moved out of the folder you're looking at leave the list: show the next one.
+      if ((ctx.folder && ctx.folder.id !== to) || (ctx.scope === "notes" && to !== null)) ctx.app.closeNote();
+      const name = folderName(ctx, to);
+      toast(moving.length > 1 ? `Moved ${moving.length} notes to ${name}` : `Moved to ${name}`, undo);
     },
   },
   {
-    id: "note.trash",
-    title: "Move Note to Trash",
+    id: "note.duplicate",
+    title: "Duplicate Note",
     group: "Note",
+    keys: ["Mod-d"],
+    icon: I.Copy,
+    keywords: "copy clone",
+    when: (ctx) => live(ctx) && one(ctx),
+    run: async (ctx) => {
+      const note = ctx.targets[0];
+      const id = await createNote(note.folderId, note.body);
+      ctx.app.open(id);
+      toast(`Duplicated “${noteTitle(note.body)}”`, () => deleteForever(id));
+    },
+  },
+  {
+    id: "note.copyLink",
+    title: "Copy Link",
+    group: "Note",
+    icon: I.Link,
+    keywords: "url share claude chatgpt",
+    // The link opens the note in Quill on the web: it needs an account on a server.
+    when: (ctx) => one(ctx) && ctx.signedIn && !!settings.get().serverUrl,
+    run: (ctx) => copy(noteLink(ctx.targets[0]), "Link copied"),
+  },
+  {
+    id: "note.copyMarkdown",
+    title: "Copy as Markdown",
+    group: "Note",
+    icon: I.Markdown,
+    keywords: "export text clipboard",
+    when: (ctx) => ctx.targets.length > 0,
+    run: (ctx) =>
+      copy(ctx.targets.map((n) => htmlToMarkdown(n.body)).join("\n\n---\n\n"), ctx.targets.length > 1 ? `Copied ${ctx.targets.length} notes as Markdown` : "Copied as Markdown"),
+  },
+  {
+    id: "note.trash",
+    title: (ctx) => `Move ${noun(ctx)} to Trash`,
+    name: "Move Note to Trash",
+    group: "Note",
+    keys: ["Mod-Backspace"],
+    single: ["Backspace", "Delete"],
+    singleIn: "list",
     icon: I.Trash,
     keywords: "delete remove",
-    when: liveNote,
+    when: live,
     run: async (ctx) => {
-      const undo = await trashNote(ctx.note!.id);
+      const undo = await forEach(ids(ctx), trashNote);
       ctx.app.closeNote();
-      toast("Moved to the Trash", undo);
+      toast(ctx.targets.length > 1 ? `Moved ${ctx.targets.length} notes to the Trash` : "Moved to the Trash", undo);
     },
   },
   {
     id: "note.restore",
-    title: "Recover Note",
+    title: (ctx) => `Recover ${noun(ctx)}`,
+    name: "Recover Note",
     group: "Note",
     icon: I.Restore,
     keywords: "restore undelete trash",
-    when: trashedNote,
-    run: (ctx) => restoreNote(ctx.note!.id),
+    when: trashed,
+    run: async (ctx) => {
+      const undo = await forEach(ids(ctx), restoreNote);
+      ctx.app.closeNote();
+      toast(ctx.targets.length > 1 ? `Recovered ${ctx.targets.length} notes` : `Recovered “${noteTitle(ctx.targets[0].body)}”`, undo);
+    },
   },
   {
     id: "note.deleteForever",
-    title: "Delete Note Forever…",
+    title: (ctx) => `Delete ${noun(ctx)} Forever…`,
+    name: "Delete Note Forever…",
     group: "Note",
+    keys: ["Mod-Backspace"],
+    single: ["Backspace", "Delete"],
+    singleIn: "list",
+    icon: I.Trash,
     keywords: "remove permanently trash",
-    when: trashedNote,
+    when: trashed,
     run: async (ctx) => {
+      const n = ctx.targets.length;
       const ok = await confirmDialog({
-        title: "Delete this note forever?",
-        message: "It will be removed from all your devices. This can't be undone.",
+        title: n > 1 ? `Delete ${n} notes forever?` : "Delete this note forever?",
+        message: `${n > 1 ? "They" : "It"} will be removed from all your devices. This can't be undone.`,
         confirmLabel: "Delete",
         destructive: true,
       });
       if (!ok) return;
-      void deleteForever(ctx.note!.id);
+      for (const id of ids(ctx)) void deleteForever(id);
       ctx.app.closeNote();
     },
   },
@@ -134,6 +231,12 @@ export const appCommands: Command[] = [
     title: "Go to…",
     group: "Go",
     keywords: "open folder view show",
+    // G then E, F or T (Linear's sequences). The second key is never a shortcut of its own.
+    single: [
+      ["g e", "all"],
+      ["g f", "flagged"],
+      ["g t", "trash"],
+    ],
     variants: (ctx) => {
       const views: [Scope, string, React.ReactNode][] = [
         ["all", "Everything", <I.Pages width={16} height={16} />],
@@ -147,12 +250,57 @@ export const appCommands: Command[] = [
     },
     run: (ctx, arg) => ctx.app.goTo(arg as Scope),
   },
+  {
+    id: "app.goToNote",
+    title: "Go to Note…",
+    group: "Go",
+    keys: ["Mod-p", "Mod-o"],
+    whileTyping: true,
+    icon: I.Pages,
+    keywords: "open find switch quick",
+    run: (ctx) => ctx.app.commandBar("notes"),
+  },
+  {
+    id: "app.search",
+    title: "Search All Notes",
+    group: "Go",
+    keys: ["Mod-Alt-f", "Mod-Shift-f"],
+    single: ["/"],
+    whileTyping: true,
+    icon: I.Search,
+    keywords: "find filter",
+    run: (ctx) => ctx.app.focusSearch(),
+  },
+  {
+    id: "nav.back",
+    title: "Back",
+    group: "Go",
+    keys: ["Mod-Alt-["],
+    whileTyping: true,
+    icon: I.Back,
+    keywords: "previous note history",
+    when: (ctx) => ctx.canGoBack,
+    run: (ctx) => ctx.app.back(),
+  },
+  {
+    id: "nav.forward",
+    title: "Forward",
+    group: "Go",
+    keys: ["Mod-Alt-]"],
+    whileTyping: true,
+    icon: I.Forward,
+    keywords: "next note history",
+    when: (ctx) => ctx.canGoForward,
+    run: (ctx) => ctx.app.forward(),
+  },
 
   // ---- Folders ----
   {
     id: "folder.new",
     title: "New Folder",
     group: "Folder",
+    keys: ["Mod-Shift-n", "Mod-Alt-Shift-n"],
+    whileTyping: true,
     icon: I.FolderPlus,
     keywords: "create add",
     run: (ctx) => ctx.app.newFolder(),
@@ -160,6 +308,7 @@ export const appCommands: Command[] = [
   {
     id: "folder.rename",
     title: (ctx) => `Rename “${ctx.folder?.name}”`,
+    name: "Rename Folder",
     group: "Folder",
     icon: I.Pencil,
     when: (ctx) => !!ctx.folder,
@@ -177,11 +326,12 @@ export const appCommands: Command[] = [
         title: `Ink “${ctx.folder!.name}” ${INK_NAMES[ink]}`,
         icon: dot(ink),
       })),
-    run: (ctx, arg) => setFolderColor(ctx.folder!.id, arg as FolderInk),
+    run: (ctx, arg) => (arg ? setFolderColor(ctx.folder!.id, arg as FolderInk) : ctx.app.commandBar({ command: "folder.ink" })),
   },
   {
     id: "folder.delete",
     title: (ctx) => `Delete “${ctx.folder?.name}”`,
+    name: "Delete Folder",
     group: "Folder",
     icon: I.Trash,
     keywords: "remove",
@@ -200,9 +350,45 @@ export const appCommands: Command[] = [
     },
   },
 
+  // ---- View ----
+  {
+    id: "view.sort",
+    title: "Sort Notes by…",
+    group: "View",
+    keywords: "order date title",
+    when: (ctx) => ctx.scope !== "flagged",
+    checked: (ctx) => ctx.view.sort !== "edited",
+    variants: (ctx) =>
+      (Object.keys(SORT_NAMES) as SortBy[]).filter((s) => s !== ctx.view.sort).map((s) => ({ arg: s, title: `Sort by ${SORT_NAMES[s]}` })),
+    run: (ctx, arg) => (arg ? ctx.app.setView({ sort: arg as SortBy }) : ctx.app.commandBar({ command: "view.sort" })),
+  },
+  {
+    id: "view.groupByDate",
+    title: (ctx) => (ctx.view.groupByDate ? "Don't Group by Date" : "Group by Date"),
+    name: "Group by Date",
+    group: "View",
+    keywords: "sections today yesterday",
+    when: (ctx) => ctx.scope !== "flagged" && ctx.view.sort !== "title",
+    checked: (ctx) => ctx.view.groupByDate,
+    run: (ctx) => ctx.app.setView({ groupByDate: !ctx.view.groupByDate }),
+  },
+  {
+    id: "view.sidebar",
+    title: (ctx) => (ctx.sidebarHidden ? "Show Sidebar" : "Hide Sidebar"),
+    name: "Show or Hide Sidebar",
+    group: "View",
+    keys: isMac ? ["Ctrl-Mod-s"] : ["Ctrl-Shift-s"],
+    whileTyping: true,
+    icon: I.Sidebar,
+    keywords: "folders panel",
+    when: () => !isMobile(),
+    run: (ctx) => ctx.app.toggleSidebar(),
+  },
+
   // ---- App ----
   {
     id: "edit.undo",
+    name: "Undo",
     title: () => {
       const last = lastUndo();
       return last ? `Undo “${last.label}”` : "Undo";
@@ -225,7 +411,19 @@ export const appCommands: Command[] = [
     keys: ["Mod-k"],
     whileTyping: true,
     palette: false,
-    run: (ctx) => ctx.app.toggleCommandBar(),
+    icon: I.Search,
+    run: (ctx) => ctx.app.commandBar("all"),
+  },
+  {
+    id: "app.shortcuts",
+    title: "Keyboard Shortcuts",
+    group: "App",
+    keys: ["Mod-/"],
+    single: ["[Shift]+?"],
+    whileTyping: true,
+    icon: I.Keyboard,
+    keywords: "keys help cheat sheet",
+    run: (ctx) => ctx.app.showShortcuts(),
   },
   {
     id: "sync.now",
@@ -238,6 +436,7 @@ export const appCommands: Command[] = [
   {
     id: "sync.offline",
     title: (ctx) => (ctx.offline ? "Turn Off Work Offline" : "Work Offline"),
+    name: "Work Offline",
     group: "App",
     icon: I.Sync,
     keywords: "pause sync online",
@@ -257,6 +456,8 @@ export const appCommands: Command[] = [
     id: "app.settings",
     title: "Settings…",
     group: "App",
+    keys: ["Mod-,"],
+    whileTyping: true,
     icon: I.Gear,
     keywords: "preferences options account",
     run: (ctx) => ctx.app.openSettings(),
@@ -264,4 +465,4 @@ export const appCommands: Command[] = [
 ];
 
 /** A note's title for menus and the ⌘K bar. */
-export const titleOfNote = (ctx: CommandContext) => (ctx.note ? noteTitle(ctx.note.body) : "");
+export const titleOfNote = (ctx: CommandContext) => (ctx.targets.length === 1 ? noteTitle(ctx.targets[0].body) : "");

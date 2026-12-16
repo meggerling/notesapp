@@ -141,6 +141,95 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
+/**
+ * Converts note HTML to Markdown, for Copy as Markdown: headings, paragraphs, bold/italic/strike/code,
+ * quotes, and bullet, numbered and checklist items (nested, with their flags).
+ */
+export function htmlToMarkdown(html: string): string {
+  const blocks: string[] = [];
+  /** Open lists, innermost last. */
+  const lists: { kind: "ul" | "ol" | "task"; n: number }[] = [];
+  // The line being built (a holder, so the helpers below can change it).
+  const cur: { line: string | null } = { line: null };
+  let quote = false;
+  let inItem = 0;
+  const flush = () => {
+    if (cur.line !== null) blocks.push(cur.line.replace(/\s+$/, ""));
+    cur.line = null;
+  };
+  const start = (prefix: string) => {
+    flush();
+    cur.line = (quote ? "> " : "") + prefix;
+  };
+  const MARKS: Record<string, string> = { strong: "**", b: "**", em: "*", i: "*", s: "~~", del: "~~", strike: "~~", code: "`" };
+  const re = /<(\/?)([a-z][a-z0-9]*)([^>]*)>|([^<]+)/gi;
+  for (let m; (m = re.exec(html)); ) {
+    const [, close, rawTag, attrs, text] = m;
+    if (text !== undefined) {
+      const t = text.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (e) => ENTITIES[e] ?? e);
+      if (cur.line === null) {
+        if (!t.trim()) continue;
+        start("");
+      }
+      cur.line += t;
+      continue;
+    }
+    const tag = rawTag.toLowerCase();
+    if (MARKS[tag]) {
+      if (cur.line === null) start("");
+      cur.line += MARKS[tag];
+    } else if (/^h[1-6]$/.test(tag)) {
+      if (close) flush();
+      else start("#".repeat(Number(tag[1])) + " ");
+    } else if (tag === "p") {
+      // The text of a list item comes in a <p>: it stays on the item's line.
+      if (close) {
+        if (!inItem) flush();
+      } else if (!inItem || cur.line === null) start("");
+    } else if (tag === "br") {
+      if (cur.line !== null) cur.line += "  ";
+      flush();
+      start("");
+    } else if (tag === "blockquote") {
+      flush();
+      quote = !close;
+    } else if (tag === "ul" || tag === "ol") {
+      if (close) lists.pop();
+      else {
+        flush();
+        const startAt = /start="(\d+)"/.exec(attrs);
+        lists.push({ kind: tag === "ol" ? "ol" : /data-type="taskList"/i.test(attrs) ? "task" : "ul", n: startAt ? Number(startAt[1]) : 1 });
+      }
+    } else if (tag === "li") {
+      if (close) {
+        inItem--;
+        flush();
+        continue;
+      }
+      inItem++;
+      const list = lists[lists.length - 1] ?? { kind: "ul", n: 1 };
+      const checked = /data-checked="(true|false)"/i.exec(attrs);
+      const priority = /data-priority="(red|yellow|green)"/i.exec(attrs);
+      let marker = list.kind === "ol" ? `${list.n++}. ` : "- ";
+      if (list.kind === "task" || checked) marker += checked?.[1] === "true" ? "[x] " : "[ ] ";
+      if (priority) marker += PRIORITY_EMOJI[priority[1] as Priority] + " ";
+      start("  ".repeat(Math.max(0, lists.length - 1)) + marker);
+    }
+  }
+  flush();
+  // A blank line between blocks, but not between the items of a list.
+  const isItem = (b: string) => /^(> )?\s*(- |\d+\. )/.test(b);
+  return blocks
+    .reduce<string[]>((out, b, i) => {
+      if (i > 0 && !(isItem(b) && isItem(blocks[i - 1]))) out.push("");
+      out.push(b);
+      return out;
+    }, [])
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function inlineMd(s: string): string {
   return escapeHtml(s)
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")

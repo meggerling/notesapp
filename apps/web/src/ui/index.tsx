@@ -10,7 +10,18 @@ import { TipProvider } from "./tooltip";
 
 export { toast } from "./toast";
 export { confirmDialog } from "./dialog";
-export { Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "./menu";
+export {
+  ContextMenu,
+  Menu,
+  MenuCheckboxItem,
+  MenuChoice,
+  MenuGroup,
+  MenuItem,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuSubmenu,
+} from "./menu";
 export { Tip } from "./tooltip";
 export { isMac, keyLabel } from "../platform";
 

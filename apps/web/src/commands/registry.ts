@@ -11,22 +11,37 @@ import { createKeybindingsHandler } from "tinykeys";
 import type { LocalFolder, LocalNote } from "../db";
 import type { Scope } from "../Sidebar";
 import { inBrowserTab, isMac } from "../platform";
+import { settings } from "../settings";
+import type { ViewPrefs } from "../viewPrefs";
+import { paneOf, type Pane } from "../panes";
 
-export type Group = "Note" | "Edit" | "Format" | "List" | "Go" | "Folder" | "App";
+export type Group = "Note" | "Edit" | "Format" | "List" | "Go" | "Folder" | "View" | "App";
+
+/** What the ⌘K bar shows: everything, notes only (⌘P), or the choices of one command (M: Move to…). */
+export type BarMode = "all" | "notes" | { command: string };
 
 /** What App lets commands do to its state. */
 export interface AppActions {
   newNote(): Promise<void>;
+  /** Opens a note (and shows it, wherever it is). */
+  open(id: string): void;
   goTo(scope: Scope): void;
   openSettings(): void;
   openSignIn(): void;
-  toggleCommandBar(): void;
+  /** Opens the ⌘K bar, or closes it if it's already open in that mode. */
+  commandBar(mode?: BarMode): void;
+  showShortcuts(): void;
+  focusSearch(): void;
+  toggleSidebar(): void;
+  back(): void;
+  forward(): void;
   /** Starts naming a new folder in the sidebar. */
   newFolder(): void;
-  /** Starts renaming the open folder in place. */
-  renameFolder(): void;
-  /** The open note was trashed or deleted: show something else. */
+  /** Starts renaming a folder (the open one by default) in place. */
+  renameFolder(id?: string): void;
+  /** The selected notes left this view (trashed, moved, deleted): show the next one. */
   closeNote(): void;
+  setView(patch: Partial<ViewPrefs>): void;
 }
 
 export interface CommandContext {
@@ -34,6 +49,8 @@ export interface CommandContext {
   editor: Editor | null;
   /** The open note. */
   note: LocalNote | null;
+  /** What note commands act on: the selected notes when there are several, otherwise the open note. */
+  targets: LocalNote[];
   /** The open folder, when a folder (not Everything, Flagged…) is showing. */
   folder: LocalFolder | null;
   folders: LocalFolder[];
@@ -42,6 +59,11 @@ export interface CommandContext {
   showAssistants: boolean;
   signedIn: boolean;
   offline: boolean;
+  /** How the note list is sorted and grouped in this view. */
+  view: ViewPrefs;
+  sidebarHidden: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
   app: AppActions;
 }
 
@@ -56,6 +78,8 @@ export interface Variant {
 export interface Command {
   id: string;
   title: string | ((ctx: CommandContext) => string);
+  /** Its name where it's listed out of context (the shortcut list, the Mac menu bar), if the title changes. */
+  name?: string;
   group: Group;
   /** Every binding; the first one this platform can use is the one shown. */
   keys?: string[];
@@ -68,6 +92,13 @@ export interface Command {
   keepKeys?: boolean;
   /** An app shortcut that also works while typing in a text field or note. */
   whileTyping?: boolean;
+  /**
+   * Keys without ⌘ or Ctrl, in tinykeys' notation ("n", "[Shift]+?" for Shift if the layout needs it, "g e" for G then E), optionally with
+   * the argument to run with. They work only when you aren't typing, and can be turned off in Settings.
+   */
+  single?: (string | [keys: string, arg: unknown])[];
+  /** Its single keys work only with focus in this pane (or nowhere): Delete in the note list trashes a note. */
+  singleIn?: Pane;
   icon?: ComponentType<SVGProps<SVGSVGElement>>;
   /** Extra words the ⌘K bar matches. */
   keywords?: string;
@@ -124,25 +155,36 @@ export function currentContext(): CommandContext {
 }
 
 export const titleOf = (c: Command, ctx: CommandContext) => (typeof c.title === "function" ? c.title(ctx) : c.title);
+/** Its name out of context: "Move Note to Trash" rather than "Move 3 Notes to Trash". */
+export const nameOf = (c: Command) => c.name ?? (typeof c.title === "string" ? c.title : c.id);
 export const isEnabled = (c: Command, ctx: CommandContext) => !c.when || c.when(ctx);
 
 /** Runs a command if it applies right now. Returns whether it ran. */
+/** The last command run, and when (see runFromMenu). */
+let lastRun = { id: "", at: 0 };
+
 export function run(id: string, arg?: unknown, ctx = currentContext()): boolean {
   const c = command(id);
   if (!isEnabled(c, ctx)) return false;
   const result = c.run(ctx, arg);
   if (result instanceof Promise) result.catch((e) => console.error(`Command ${id} failed`, e));
-  return result !== false;
+  if (result === false) return false;
+  lastRun = { id, at: performance.now() };
+  return true;
 }
 
 // ---------- Keys --------------------------------------------------------------------
 
-/** Keys a browser tab never passes to the page. In a tab, a command shows its next binding instead. */
-const TAKEN_BY_BROWSER = new Set(["Mod-t", "Mod-Shift-t", "Mod-n", "Mod-Shift-n", "Mod-w", "Mod-Shift-w", "Mod-q", "Mod-l"]);
+/**
+ * Keys a browser tab keeps for itself (or that people expect it to: ⌘D bookmarks). In a tab, a
+ * command uses its next binding instead, and isn't bound to these at all.
+ */
+const TAKEN_BY_BROWSER = new Set(["Mod-t", "Mod-Shift-t", "Mod-n", "Mod-Shift-n", "Mod-w", "Mod-Shift-w", "Mod-q", "Mod-l", "Mod-d", "Mod-,"]);
+const usable = (k: string) => !inBrowserTab || !TAKEN_BY_BROWSER.has(k);
 
 /** The binding to show for this command on this platform, e.g. "Mod-Shift-t". */
 export function primaryKey(c: Command): string | undefined {
-  return c.keys?.find((k) => !inBrowserTab || !TAKEN_BY_BROWSER.has(k)) ?? c.keys?.[0];
+  return c.keys?.find(usable);
 }
 
 const GLYPHS: Record<string, [mac: string, other: string]> = {
@@ -172,13 +214,63 @@ export function keysOf(id: string): string | undefined {
   return k && formatKey(k);
 }
 
+/** "[Shift]+?" → "?", "g e" → "G E", "Backspace" → "⌫". */
+export function formatSingle(binding: string): string {
+  return binding
+    .split(" ")
+    .map((press) => {
+      const key = press.split("+").pop()!;
+      return GLYPHS[key]?.[isMac ? 0 : 1] ?? (key.length === 1 ? key.toUpperCase() : key);
+    })
+    .join(" ");
+}
+
+/** A command's single keys and the argument each runs with, e.g. [["g e", "all"]]. */
+export const singleKeys = (c: Command): [string, unknown][] =>
+  (c.single ?? []).map((k) => (typeof k === "string" ? [k, undefined] : k));
+
+/** Keys named by what they are, not by the character they type, so ⌥ and Shift don't change them. */
+const CODES: Record<string, string> = {
+  "[": "BracketLeft",
+  "]": "BracketRight",
+  "/": "Slash",
+  "\\": "Backslash",
+  "'": "Quote",
+  ";": "Semicolon",
+  ",": "Comma",
+  ".": "Period",
+  "-": "Minus",
+  "=": "Equal",
+  "`": "Backquote",
+};
+
 /** "Mod-Alt-n" → tinykeys' "$mod+Alt+KeyN" (letters and digits by key position, so ⌥ doesn't change them). */
 function toTinykeys(binding: string): string {
   const parts = binding.split(/-(?!$)/);
   const key = parts.pop()!;
   const mods = parts.map((m) => (m === "Mod" ? "$mod" : m === "Ctrl" ? "Control" : m === "Cmd" ? "Meta" : m));
-  const code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : /^\d$/.test(key) ? `Digit${key}` : key;
+  const code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : /^\d$/.test(key) ? `Digit${key}` : (CODES[key] ?? key);
   return [...mods, code].join("+");
+}
+
+const FIELD = "[contenteditable],input,select,textarea";
+const inField = (el: EventTarget | Element | null) => el instanceof Element && el.matches(FIELD);
+/** Focus is in an open menu, dialog or the ⌘K bar, which have their own keys. */
+const inOverlay = (el: EventTarget | Element | null) => el instanceof Element && !!el.closest('[role="menu"],[role="dialog"],[role="alertdialog"],[role="listbox"].cmd-list');
+
+type Handler = (e: KeyboardEvent) => void;
+/** Runs the first command bound to a key that applies right now. */
+function handler(list: [Command, unknown][], single = false): Handler {
+  return (e) => {
+    if (e.defaultPrevented) return;
+    for (const [c, arg] of list) {
+      if (single && c.singleIn && e.target !== document.body && paneOf(e.target) !== c.singleIn) continue;
+      if (run(c.id, arg)) {
+        e.preventDefault();
+        return;
+      }
+    }
+  };
 }
 
 /**
@@ -186,26 +278,63 @@ function toTinykeys(binding: string): string {
  * handled are left alone. Returns a function that removes the bindings.
  */
 export function bindAppKeys(): () => void {
-  const typing: Record<string, (e: KeyboardEvent) => void> = {};
-  const other: Record<string, (e: KeyboardEvent) => void> = {};
+  const typing = new Map<string, [Command, unknown][]>();
+  const other = new Map<string, [Command, unknown][]>();
+  const single = new Map<string, [Command, unknown][]>();
+  const add = (map: Map<string, [Command, unknown][]>, key: string, c: Command, arg?: unknown) => {
+    map.set(key, [...(map.get(key) ?? []), [c, arg]]);
+  };
   for (const c of commands()) {
-    if (c.editor || !c.keys) continue;
-    for (const k of c.keys) {
-      (c.whileTyping ? typing : other)[toTinykeys(k)] = (e) => {
-        if (e.defaultPrevented) return;
-        if (run(c.id)) e.preventDefault();
-      };
-    }
+    if (c.editor) continue;
+    for (const k of (c.keys ?? []).filter(usable)) add(c.whileTyping ? typing : other, toTinykeys(k), c);
+    for (const [k, arg] of singleKeys(c)) add(single, k, c, arg);
   }
-  const inField = (e: KeyboardEvent) => e.target instanceof Element && e.target.matches("[contenteditable],input,select,textarea");
-  const onTyping = createKeybindingsHandler(typing, { ignore: (e) => e.repeat || e.isComposing });
-  const onOther = createKeybindingsHandler(other, { ignore: (e) => e.repeat || e.isComposing || inField(e) });
+  const bind = (map: Map<string, [Command, unknown][]>, isSingle = false) =>
+    Object.fromEntries([...map].map(([k, list]) => [k, handler(list, isSingle)]));
+  const onTyping = createKeybindingsHandler(bind(typing), { ignore: (e) => e.repeat || e.isComposing });
+  const onOther = createKeybindingsHandler(bind(other), { ignore: (e) => e.repeat || e.isComposing || inField(e.target) });
+  const onSingle = createKeybindingsHandler(bind(single, true), {
+    ignore: (e) => e.repeat || e.isComposing || !settings.get().singleKeys || inField(e.target) || inOverlay(e.target),
+  });
   const listener = (e: Event) => {
     onTyping(e);
     onOther(e);
+    onSingle(e);
   };
   window.addEventListener("keydown", listener);
   return () => window.removeEventListener("keydown", listener);
+}
+
+/**
+ * Runs a command chosen in the Mac app's menu bar. A menu shortcut should only reach us if the page
+ * didn't handle the key itself, so apply the same rules a key in the page would: editing commands
+ * need the cursor in the note, the others mustn't fire while you're typing in a field. And in case
+ * the menu ever gets a key the page also handled, a command the page has just run isn't run again.
+ */
+export function runFromMenu(id: string, arg: unknown, byKey: boolean): boolean {
+  const c = registry.get(id);
+  if (!c) return false;
+  if (byKey) {
+    const el = document.activeElement;
+    if (c.editor ? !el?.closest(".ProseMirror") : !c.whileTyping && inField(el)) return false;
+    if (lastRun.id === id && performance.now() - lastRun.at < 300) return false;
+  }
+  return run(id, arg);
+}
+
+/** Keys bound to more than one command where that can't be right (dev check; see the e2e test). */
+export function keyConflicts(): string[] {
+  const seen = new Map<string, Command[]>();
+  for (const c of commands()) {
+    const layer = c.editor ? "editor" : "app";
+    for (const k of c.keys ?? []) seen.set(`${layer} ${k}`, [...(seen.get(`${layer} ${k}`) ?? []), c]);
+    for (const [k] of singleKeys(c)) seen.set(`single ${k}`, [...(seen.get(`single ${k}`) ?? []), c]);
+  }
+  // A key can be shared by commands that each say when they apply (e.g. ⌘⌫: Move to Trash, or Delete
+  // Forever in the Trash); otherwise the first one would always win.
+  return [...seen]
+    .filter(([, cs]) => cs.length > 1 && cs.some((c) => !c.when))
+    .map(([k, cs]) => `${k}: ${cs.map((c) => c.id).join(", ")}`);
 }
 
 /** The editor's keymap, for TipTap's addKeyboardShortcuts: every binding of every editor command. */

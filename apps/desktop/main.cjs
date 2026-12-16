@@ -2,8 +2,9 @@
 //
 // The bundled web app (./web, built by `npm run build:desktop -w @quill/web`) is served from a
 // private app://quill origin, so notes saved offline (IndexedDB) and settings (localStorage)
-// survive restarts. Set QUILL_DEV_URL to load the Vite dev server instead, for live reload.
-const { app, BrowserWindow, Menu, protocol, net, shell, screen } = require("electron");
+// survive restarts. Set QUILL_DEV_URL to load the Vite dev server instead, for live reload, and
+// QUILL_USER_DATA to keep notes and settings in another folder (for tests).
+const { app, BrowserWindow, Menu, ipcMain, protocol, net, shell, screen } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
@@ -17,7 +18,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 // Keep the dev build's notes apart from the installed app's, like the iOS live mode does.
-if (DEV_URL) app.setPath("userData", path.join(app.getPath("appData"), "Quill Notes (Dev)"));
+if (process.env.QUILL_USER_DATA) app.setPath("userData", process.env.QUILL_USER_DATA);
+else if (DEV_URL) app.setPath("userData", path.join(app.getPath("appData"), "Quill Notes (Dev)"));
 
 // ---- window size and position, remembered between launches ----
 const stateFile = () => path.join(app.getPath("userData"), "window-state.json");
@@ -49,7 +51,7 @@ function createWindow() {
     title: "Quill Notes",
     backgroundColor: "#f5f4f0",
     show: false,
-    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, preload: path.join(__dirname, "preload.cjs") },
   });
   if (bounds.maximized) win.maximize();
   win.once("ready-to-show", () => win.show());
@@ -78,25 +80,95 @@ function createWindow() {
   return win;
 }
 
-function buildMenu() {
+// ---- The menu bar --------------------------------------------------------------------------
+// The web app describes its menus (from its command registry: the same names and shortcuts as its ⌘K
+// bar) and sends them here; choosing an item sends the command back to that window. Each window
+// keeps its own menus (what's enabled depends on what it shows), and the focused window's are shown.
+
+const menuModels = new Map(); // webContents id → model
+
+const str = (v, max = 120) => (typeof v === "string" ? v.slice(0, max) : "");
+const ACCELERATOR = /^[\w+\[\]\/',.;=`\\-]+$/;
+
+/** Turns the web app's menu entries into Electron's, accepting only what's expected. */
+function toItems(entries, depth = 0) {
+  if (!Array.isArray(entries) || depth > 2) return [];
+  return entries.slice(0, 80).map((e) => {
+    if (!e || typeof e !== "object") return { type: "separator" };
+    if (e.separator) return { type: "separator" };
+    if (Array.isArray(e.submenu)) return { label: str(e.label), enabled: e.enabled !== false, submenu: toItems(e.submenu, depth + 1) };
+    const id = str(e.id, 60);
+    const arg = e.arg === null || ["string", "number", "boolean"].includes(typeof e.arg) ? e.arg : undefined;
+    const accelerator = typeof e.accelerator === "string" && ACCELERATOR.test(e.accelerator) ? e.accelerator : undefined;
+    return {
+      label: str(e.label),
+      enabled: e.enabled !== false,
+      ...(accelerator ? { accelerator } : {}),
+      ...(typeof e.checked === "boolean" ? { type: "checkbox", checked: e.checked } : {}),
+      click: (_item, win, event) => {
+        const target = win ?? BrowserWindow.getFocusedWindow();
+        target?.webContents.send("quill:command", { id, arg, byKey: !!event?.triggeredByAccelerator });
+      },
+    };
+  });
+}
+
+function buildMenu(model) {
+  const menus = Array.isArray(model?.menus) ? model.menus.slice(0, 10) : [];
+  const ours = (label) => toItems(menus.find((m) => m.label === label)?.items);
   const template = [
-    { role: "appMenu" },
+    {
+      label: app.name,
+      submenu: [
+        { role: "about" },
+        { type: "separator" },
+        ...toItems(model?.app),
+        { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide" },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit" },
+      ],
+    },
     {
       label: "File",
       submenu: [
-        {
-          label: "New Window",
-          accelerator: "CmdOrCtrl+Shift+N",
-          click: () => createWindow(),
-        },
+        ...ours("File"),
         { type: "separator" },
+        // ⇧⌘N is New Folder (as in Apple Notes), so a new window has no shortcut.
+        { label: "New Window", click: () => createWindow() },
         { role: "close" },
       ],
     },
-    { role: "editMenu" },
+    {
+      // Undo and Redo come from the app, so they also undo Move to Trash and the like.
+      label: "Edit",
+      submenu: [
+        ...ours("Edit"),
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "pasteAndMatchStyle" },
+        { role: "delete" },
+        { role: "selectAll" },
+        { type: "separator" },
+        {
+          label: "Substitutions",
+          submenu: [{ role: "showSubstitutions" }, { type: "separator" }, { role: "toggleSmartQuotes" }, { role: "toggleSmartDashes" }, { role: "toggleTextReplacement" }],
+        },
+        { label: "Speech", submenu: [{ role: "startSpeaking" }, { role: "stopSpeaking" }] },
+      ],
+    },
+    ...["Format", "Note"].map((label) => ({ label, submenu: ours(label) })),
     {
       label: "View",
       submenu: [
+        ...ours("View"),
+        { type: "separator" },
         { role: "reload" },
         ...(DEV_URL || !app.isPackaged ? [{ role: "toggleDevTools" }] : []),
         { type: "separator" },
@@ -107,10 +179,28 @@ function buildMenu() {
         { role: "togglefullscreen" },
       ],
     },
+    { label: "Go", submenu: ours("Go") },
     { role: "windowMenu" },
+    { role: "help", submenu: ours("Help") },
   ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  try {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  } catch (err) {
+    console.error("Couldn't build the menu bar", err);
+  }
 }
+
+ipcMain.on("quill:menu", (event, model) => {
+  menuModels.set(event.sender.id, model);
+  const focused = BrowserWindow.getFocusedWindow();
+  if (!focused || focused.webContents.id === event.sender.id) buildMenu(model);
+});
+
+app.on("browser-window-focus", (_event, win) => buildMenu(menuModels.get(win.webContents.id)));
+app.on("web-contents-created", (_event, contents) => {
+  const id = contents.id;
+  contents.on("destroyed", () => menuModels.delete(id));
+});
 
 app.whenReady().then(() => {
   // Serve the bundled web app. Unknown paths fall back to index.html (single-page app).

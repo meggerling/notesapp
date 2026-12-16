@@ -19,7 +19,7 @@
     "appId": "com.meggerling.notes.desktop",
     "productName": "Quill Notes",
     "directories": { "output": "release" },
-    "files": ["main.cjs", "web/**/*"],
+    "files": ["main.cjs", "preload.cjs", "web/**/*"],
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "../web/public/icon-512.png",

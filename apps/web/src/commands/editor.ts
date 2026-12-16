@@ -13,6 +13,7 @@ import * as I from "../icons";
 import { findItem, currentItemPriority, type MoveDir, type Priority } from "../listTools";
 import { checklistItems, currentItemType, toggleChecked } from "../editorKeys";
 import { isMac } from "../platform";
+import { focusPane, isMobile } from "../panes";
 import type { Command, CommandContext } from "./registry";
 
 const ed = (ctx: CommandContext) => ctx.editor as Editor;
@@ -185,6 +186,20 @@ export const editorCommands: Command[] = [
     palette: false,
     when: (ctx) => !!ctx.editor?.can().redo(),
     run: (ctx) => void chain(ctx).redo().run(),
+  },
+  {
+    id: "editor.leave",
+    title: "Back to the Note List",
+    group: "Go",
+    keys: ["Escape"],
+    editor: true,
+    palette: false,
+    // Wide screens only (on a phone the list isn't beside the note), and not while a list item's menu
+    // is open: Escape closes that first.
+    when: () => !isMobile() && !document.querySelector(".item-menu"),
+    run: () => {
+      if (!focusPane("list")) return false;
+    },
   },
 ];
 

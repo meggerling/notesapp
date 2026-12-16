@@ -1,0 +1,166 @@
+/**
+ * The Mac app's menu bar, generated from the command registry (docs/ux-plan.md §7.1): the same names
+ * and shortcuts as the ⌘K bar and the shortcut list, enabled as they are right now. The Electron
+ * shell (desktop/preload.cjs) builds the native menus from this and sends back what's chosen.
+ */
+import { command, currentContext, isEnabled, nameOf, primaryKey, run, runFromMenu, titleOf, type Command, type CommandContext } from "./commands";
+
+export type MenuEntry =
+  | { id: string; arg?: unknown; label: string; accelerator?: string; enabled: boolean; checked?: boolean }
+  | { separator: true }
+  | { label: string; submenu: MenuEntry[]; enabled: boolean };
+export interface MenuModel {
+  /** Extra items for the app menu (Quill Notes ▸), after About. */
+  app: MenuEntry[];
+  menus: { label: string; items: MenuEntry[] }[];
+}
+
+interface DesktopBridge {
+  setMenu(model: MenuModel): void;
+  onCommand(cb: (msg: { id: string; arg?: unknown; byKey: boolean }) => void): () => void;
+}
+declare global {
+  interface Window {
+    quillDesktop?: DesktopBridge;
+  }
+}
+
+/** Which commands go in which menu, in order. "-" is a separator; "List Item" groups the item commands. */
+const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: string[] })[] }[] = [
+  { label: "File", items: ["note.new", "folder.new", "-", "app.goToNote", "app.search", "app.commands"] },
+  {
+    label: "Format",
+    items: [
+      "format.title",
+      "format.heading",
+      "format.subheading",
+      "format.body",
+      "-",
+      "format.bold",
+      "format.italic",
+      "format.strike",
+      "format.quote",
+      "-",
+      "list.bullets",
+      "list.numbered",
+      "list.checklist",
+      "list.check",
+      "-",
+      "list.indent",
+      "list.outdent",
+      {
+        submenu: "List Item",
+        items: ["list.flag.red", "list.flag.yellow", "list.flag.green", "list.flag.clear", "-", "list.move.up", "list.move.down", "list.move.top", "list.move.bottom", "-", "list.delete"],
+      },
+    ],
+  },
+  {
+    label: "Note",
+    items: ["note.pin", "note.moveTo", "note.duplicate", "-", "note.copyLink", "note.copyMarkdown", "-", "note.trash", "note.restore", "note.deleteForever", "-", "trash.empty"],
+  },
+  { label: "View", items: ["view.sidebar", "-", "view.sort", "view.groupByDate"] },
+  { label: "Go", items: ["nav.back", "nav.forward", "-", "go.scope"] },
+  { label: "Help", items: ["app.shortcuts"] },
+];
+
+/** "Mod-Shift-t" → Electron's "CmdOrCtrl+Shift+T". */
+function accelerator(binding: string): string {
+  const parts = binding.split(/-(?!$)/);
+  const key = parts.pop()!;
+  const KEYS: Record<string, string> = { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", Enter: "Return", Escape: "Esc" };
+  const mods = parts.map((m) => (m === "Mod" ? "CmdOrCtrl" : m === "Meta" ? "Cmd" : m));
+  return [...mods, KEYS[key] ?? (key.length === 1 ? key.toUpperCase() : key)].join("+");
+}
+
+function entry(c: Command, ctx: CommandContext): MenuEntry {
+  // Editing commands depend on where the cursor is, which changes without the app re-rendering:
+  // they're enabled while a note is open for editing, and do nothing where they don't apply.
+  const enabled = c.editor ? !!ctx.editor : isEnabled(c, ctx);
+  if (c.variants) {
+    // All the choices, the current one ticked, rather than the ⌘K bar's "everything but this one".
+    const current =
+      c.id === "go.scope"
+        ? ctx.scope
+        : c.id === "view.sort"
+          ? ctx.view.sort
+          : c.id === "note.moveTo" && ctx.targets.length === 1
+            ? ctx.targets[0].folderId
+            : undefined;
+    // (Each command leaves out the current choice; with nothing current, they list them all.)
+    const all = c.variants({ ...ctx, scope: "", targets: [], view: { ...ctx.view, sort: "" as never } });
+    const label = nameOf(c).replace(/^Go to…$/, "Go to").replace(/…$/, "");
+    return {
+      label,
+      enabled,
+      submenu: all.map((v) => ({
+        id: c.id,
+        arg: v.arg,
+        label: v.title.replace(/^(Go to|Move Note to|Move \d+ Notes to|Sort by) /, ""),
+        enabled,
+        ...(current !== undefined ? { checked: v.arg === current } : {}),
+      })),
+    };
+  }
+  const key = primaryKey(c);
+  return {
+    id: c.id,
+    // A ticked item keeps its name ("Group by Date ✓", not "Don't Group by Date ✓").
+    label: c.editor || c.checked ? nameOf(c) : titleOf(c, ctx),
+    accelerator: key && accelerator(key),
+    enabled,
+    ...(c.checked && !c.editor ? { checked: c.checked(ctx) } : {}),
+  };
+}
+
+function build(ctx: CommandContext): MenuModel {
+  const items = (ids: (string | "-" | { submenu: string; items: string[] })[]): MenuEntry[] =>
+    ids.map((id) =>
+      id === "-"
+        ? { separator: true }
+        : typeof id === "object"
+          ? { label: id.submenu, enabled: !!ctx.editor, submenu: items(id.items) }
+          : entry(command(id), ctx),
+    );
+  return {
+    app: [entry(command("app.settings"), ctx)],
+    menus: [
+      {
+        label: "Edit",
+        items: [
+          { id: "undo", label: "Undo", accelerator: "CmdOrCtrl+Z", enabled: true },
+          { id: "redo", label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", enabled: true },
+        ],
+      },
+      ...LAYOUT.map((m) => ({ label: m.label, items: items(m.items) })),
+    ],
+  };
+}
+
+/**
+ * Edit ▸ Undo and Redo: typing in the note, what's typed in a field, or else the last thing done
+ * (Move to Trash, Move to…), which the built-in Undo item knows nothing about.
+ */
+function undoOrRedo(redo: boolean) {
+  const el = document.activeElement;
+  if (el?.closest(".ProseMirror")) return run(redo ? "text.redo" : "text.undo");
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return document.execCommand(redo ? "redo" : "undo");
+  return redo ? run("text.redo") : run("edit.undo") || run("text.undo");
+}
+
+let last = "";
+let listening = false;
+
+/** Sends the menu bar to the Mac app if it changed (called after each render of the app). */
+export function syncDesktopMenu() {
+  const bridge = window.quillDesktop;
+  if (!bridge) return;
+  if (!listening) {
+    listening = true;
+    bridge.onCommand(({ id, arg, byKey }) => (id === "undo" || id === "redo" ? undoOrRedo(id === "redo") : runFromMenu(id, arg, byKey)));
+  }
+  const model = build(currentContext());
+  const json = JSON.stringify(model);
+  if (json === last) return;
+  last = json;
+  bridge.setMenu(model);
+}

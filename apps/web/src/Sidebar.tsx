@@ -5,7 +5,9 @@ import { db, type LocalFolder } from "./db";
 import { createFolder } from "./actions";
 import { syncNow, syncStatus, type SyncState } from "./sync";
 import * as I from "./icons";
-import { Tip } from "./ui";
+import { ContextMenu, Tip } from "./ui";
+import { focusPane, isMobile, nextRow } from "./panes";
+import { keysOf } from "./commands";
 
 export type Scope = string;
 
@@ -27,17 +29,28 @@ export function Sidebar(props: {
   onScope: (s: Scope) => void;
   onSettings: () => void;
   onSignIn: () => void;
+  /** Return on a folder: rename it (Finder). */
+  onRename: () => void;
   /** Naming a new folder (the New Folder command starts it). */
   naming: boolean;
   onNaming: (naming: boolean) => void;
+  /** Right-click on a folder: open it and show its menu. */
+  onFolderMenu: (id: string) => void;
+  folderMenu: ReactNode;
 }) {
   const { scope, folders, counts, onScope, naming, onNaming: setNaming } = props;
+  const treeRef = useRef<HTMLUListElement>(null);
 
-  const item = (key: Scope, label: string, glyph: ReactNode, count: ReactNode) => (
-    <li key={key}>
+  const item = (key: Scope, label: string, glyph: ReactNode, count: ReactNode, isFolder = false) => (
+    <li key={key} role="none">
       <button
         className={"folder-item" + (scope === key ? " selected" : "")}
-        aria-current={scope === key ? "page" : undefined}
+        role="treeitem"
+        aria-selected={scope === key}
+        tabIndex={scope === key ? 0 : -1}
+        data-scope={key}
+        data-folder={isFolder || undefined}
+        data-command="go.scope"
         onClick={() => onScope(key)}
       >
         <span className="glyph-slot">{glyph}</span>
@@ -48,6 +61,64 @@ export function Sidebar(props: {
   );
   const count = (n: number) => <span className="count">{n}</span>;
 
+  // Arrow keys move through the views and show each one (Apple Notes); → or Return goes to its notes.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || !(e.target as Element).matches('[role="treeitem"]')) return;
+    const rows = Array.from(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []);
+    const key = e.key === "j" || e.key === "k" ? "" : e.key;
+    const next = nextRow(rows, document.activeElement, key);
+    if (next) {
+      e.preventDefault();
+      next.focus();
+      // On a phone the list replaces the sidebar, so moving doesn't open each one.
+      if (!isMobile()) onScope(next.dataset.scope!);
+    } else if (e.key === "ArrowRight" || (e.key === "Enter" && isMobile() === false)) {
+      e.preventDefault();
+      if (e.key === "Enter" && (e.target as HTMLElement).dataset.folder) {
+        props.onRename();
+        return;
+      }
+      focusPane("list");
+    }
+  };
+
+  const tree = (
+    <ul className="folder-list" role="tree" aria-label="Folders" ref={treeRef} onKeyDown={onKeyDown}>
+      {item("all", "Everything", <I.Pages width={18} height={18} />, count(counts.all))}
+      {item("flagged", "Flagged", <I.Flag width={18} height={18} />, count(counts.flagged))}
+      {props.showAssistants &&
+        item(
+          "assistants",
+          "From assistants",
+          <I.Spark width={18} height={18} />,
+          counts.unread ? (
+            <span className="count unread" title={`${counts.unread} unread`}>
+              {counts.unread}
+            </span>
+          ) : (
+            count(counts.assistants)
+          ),
+        )}
+      <li className="folder-caption" aria-hidden="true">
+        Folders
+      </li>
+      {item("notes", "Unfiled", <i className="dot hollow" />, count(counts.notes))}
+      {folders.map((f) => item(f.id, f.name, <i className="dot" data-ink={folderInk(f)} />, count(counts.folders[f.id] ?? 0), true))}
+      {naming && (
+        <li role="none">
+          <NewFolderField
+            onDone={async (name) => {
+              setNaming(false);
+              if (name) onScope(await createFolder(name));
+            }}
+          />
+        </li>
+      )}
+      <li className="folder-gap" aria-hidden="true" />
+      {item("trash", "Trash", <I.Trash width={18} height={18} />, count(counts.trash))}
+    </ul>
+  );
+
   return (
     <nav className="sidebar" aria-label="Folders">
       <header className="sidebar-header">
@@ -55,50 +126,28 @@ export function Sidebar(props: {
           <I.NibMark className="brand-mark" width={26} height={26} />
           Quill
         </h1>
-        <Tip label="New Folder">
-          <button className="icon-btn" aria-label="New folder" onClick={() => setNaming(true)}>
+        <Tip label="New Folder" keys={keysOf("folder.new")}>
+          <button className="icon-btn" aria-label="New folder" data-command="folder.new" onClick={() => setNaming(true)}>
             <I.FolderPlus />
           </button>
         </Tip>
       </header>
-      <ul className="folder-list">
-        {item("all", "Everything", <I.Pages width={18} height={18} />, count(counts.all))}
-        {item("flagged", "Flagged", <I.Flag width={18} height={18} />, count(counts.flagged))}
-        {props.showAssistants &&
-          item(
-            "assistants",
-            "From assistants",
-            <I.Spark width={18} height={18} />,
-            counts.unread ? (
-              <span className="count unread" title={`${counts.unread} unread`}>
-                {counts.unread}
-              </span>
-            ) : (
-              count(counts.assistants)
-            ),
-          )}
-        <li className="folder-caption" aria-hidden="true">
-          Folders
-        </li>
-        {item("notes", "Unfiled", <i className="dot hollow" />, count(counts.notes))}
-        {folders.map((f) => item(f.id, f.name, <i className="dot" data-ink={folderInk(f)} />, count(counts.folders[f.id] ?? 0)))}
-        {naming && (
-          <li>
-            <NewFolderField
-              onDone={async (name) => {
-                setNaming(false);
-                if (name) onScope(await createFolder(name));
-              }}
-            />
-          </li>
-        )}
-        <li className="folder-gap" aria-hidden="true" />
-        {item("trash", "Trash", <I.Trash width={18} height={18} />, count(counts.trash))}
-      </ul>
+      <ContextMenu
+        trigger={tree}
+        label="Folder"
+        width={248}
+        onOpen={(target) => {
+          const row = target.closest<HTMLElement>("[data-folder]");
+          if (!row) return false;
+          props.onFolderMenu(row.dataset.scope!);
+          return true;
+        }}
+        menu={props.folderMenu}
+      />
       <footer className="sidebar-footer">
         <SyncDrop onSignIn={props.onSignIn} />
-        <Tip label="Settings">
-          <button className="icon-btn" onClick={props.onSettings} aria-label="Settings">
+        <Tip label="Settings" keys={keysOf("app.settings")}>
+          <button className="icon-btn" onClick={props.onSettings} aria-label="Settings" data-command="app.settings">
             <I.Gear />
           </button>
         </Tip>
@@ -177,6 +226,7 @@ function SyncDrop({ onSignIn }: { onSignIn: () => void }) {
     <button
       className={`sync-pill ${s.kind}`}
       title={showPending ? `${status} ${waiting}` : status}
+      data-command={s.kind === "local" || s.kind === "signedOut" ? "app.signIn" : "sync.now"}
       onClick={() => (s.kind === "local" || s.kind === "signedOut" ? onSignIn() : void syncNow())}
     >
       <Drop fill={fill} />

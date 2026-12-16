@@ -642,7 +642,46 @@ The original list:
 - **Done when:** every existing action is a registry command; menus, dialogs and toasts are Base UI underneath;
   all tokens pass the contrast test in Paper and Midnight.
 
-### Phase 2 — Keyboard and navigation (≈ 1.5 weeks)
+### Phase 2 — Keyboard and navigation (≈ 1.5 weeks) — done Dec 16, 2026
+
+What shipped, and where it differs from the list below:
+
+- **Keys:** 55 commands. In a browser tab, keys the browser keeps (⌘N, ⇧⌘N, ⌘D, ⌘, and others) aren't bound
+  and the next binding shows instead (⌥⌘N for New Note). Single keys (N, P, M, ⌫, /, ?, G then E/F/T) are on by
+  default with a Settings switch (Settings ▸ Keyboard). P, M and ⌫ act only in the note list, so ⌫ in the
+  sidebar can't trash a note. With single keys off, typing in the list jumps to a title instead.
+- **Panes:** the sidebar is a tree and the list a listbox, each with one tab stop. ↑↓ (and J/K) move and open,
+  ← → move between panes, Return goes into the note and Escape comes back. ⌃⌘S hides the sidebar on wide
+  screens. ⌥⌘[ and ⌥⌘] go back and forward through the notes opened.
+- **Multi-select** (wide screens): ⇧-arrows, ⇧-click, ⌘-click, X, ⌘A. The editor pane becomes a summary with
+  Move to, Pin, Copy as Markdown and Move to Trash (Recover and Delete in the Trash). Each action has one Undo.
+  Escape deselects and leaves open the note the keyboard is on.
+- **Menus:** right-click (long-press on touch) on notes and folders; a ••• menu on the note and on the list
+  (folder actions, Sort by Date Edited / Date Created / Title, Group by Date, saved per folder). New note commands:
+  Duplicate, Copy Link (signed in), Copy as Markdown (`htmlToMarkdown` in `packages/shared`).
+- **⌘K:** recent commands first, then "This list" commands and recent notes; `>` for commands only. ⌘P (or ⌘O)
+  is Go to Note: recent notes first, and a name that matches nothing makes a note (⌘↵ always does). M and
+  "Sort by…" open the bar on that command's choices.
+- **Shortcut sheet** (? or ⌘/), generated from the registry, with a filter.
+- **Mac app:** the web app sends its menus (`src/desktopMenu.ts`) to the shell over IPC (`apps/desktop/
+  preload.cjs`); File, Edit, Format, Note, View, Go and Help hold the registry's commands with their shortcuts,
+  enabled and ticked to match the window. Edit ▸ Undo also undoes app actions (Move to Trash), not only typing.
+  New Window lost ⇧⌘N to New Folder.
+- **Tests:** `npm run e2e` (in `apps/web`; uses the installed Chrome) opens the app on a desktop and a phone,
+  goes through its screens and menus, and checks every command has a shortcut or ⌘K entry and a control that
+  runs it. A command without a control is listed in the test with the reason (e.g. Back and Forward: the Mac Go
+  menu). A second test walks the note list by keyboard. It found that ? needed Shift to be optional.
+- **Checked in the Mac app** (Electron, driven by Playwright): menus build, update and run commands; Edit ▸ Undo.
+  **Not checked:** whether a real key press can reach both the page and the menu. Chromium on the Mac gives the
+  page the key first, so a shortcut should run once; in case not, a menu shortcut for a command the page ran in
+  the last 300 ms is ignored. Try ⌘B in a note and ⌘N in the list once in the built app.
+- **Deferred:** Add Link (⌘K in the editor; links come in Phase 4), a way to pick Subheading, Body and Quote
+  with the mouse (the Aa panel, Phase 4; until then they're in ⌘K, the Mac Format menu and the keys),
+  multi-select on phones (needs a Select mode; not in a phase yet), ⇧⌘Z for app actions, and Export… and Note
+  Info in the note's ••• menu (§6.2; not in a phase yet).
+- **Pulled in from Phase 6:** sort and group per folder, and ⌃⌘S for the sidebar.
+
+The original list:
 
 - Full keymap (§7) with web/PWA/Mac profiles; single-key shortcuts with the Settings toggle.
 - Pane focus model, note list keyboard navigation, multi-select with bulk actions and selection summary.
@@ -686,7 +725,7 @@ The original list:
 ### Phase 6 — Organization and search (≈ 2 weeks)
 
 - Drag notes into folders; reorder folders; folder colors/icons (**server migration**: `sortOrder`, `color`, `icon`).
-- Note list sort/group/density per folder; pinned section collapse; resizable panes; ⌃⌘S sidebar.
+- Note list density per folder (sort and group shipped in Phase 2); pinned section collapse; resizable panes.
 - Search: cached text, highlights, jump to match, operators with suggestions, recent searches, scope toggle.
 - Smart views: Open To-dos, Today.
 - Mac app: native context menus, `hiddenInset` title bar with sidebar vibrancy.

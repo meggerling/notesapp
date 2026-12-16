@@ -16,6 +16,8 @@ export interface Settings {
   localOnly: boolean;
   /** Checked checklist items move to the bottom of their list. */
   sinkChecked: boolean;
+  /** Letter keys (N, /, ?, G then E…) work as shortcuts when you aren't typing. */
+  singleKeys: boolean;
 }
 
 const KEY = "quill.settings";
@@ -44,6 +46,7 @@ function read(): Settings {
     offline: !!s.offline,
     localOnly: !!s.localOnly,
     sinkChecked: s.sinkChecked ?? true,
+    singleKeys: s.singleKeys ?? true,
   };
 }
 

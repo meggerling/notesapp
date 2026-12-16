@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Menu as Base } from "@base-ui/react/menu";
+import { ContextMenu as BaseContext } from "@base-ui/react/context-menu";
 import * as I from "../icons";
 
 /**
@@ -40,6 +41,87 @@ export function Menu(props: {
   );
 }
 
+/**
+ * A menu that opens where you right-click (or long-press, on a touch screen) inside `trigger`, which
+ * is rendered as is with the menu's handlers added. `onOpen` gets the element that was pressed and
+ * says whether there's a menu for it; `menu` is rendered while it's open.
+ */
+export function ContextMenu(props: {
+  trigger: ReactElement;
+  label: string;
+  width?: number;
+  onOpen: (target: Element) => boolean;
+  onClose?: () => void;
+  menu: ReactNode;
+}) {
+  const check = (e: { target: EventTarget; preventBaseUIHandler(): void }) => {
+    if (!(e.target instanceof Element) || !props.onOpen(e.target)) e.preventBaseUIHandler();
+  };
+  return (
+    <BaseContext.Root onOpenChangeComplete={(o) => !o && props.onClose?.()}>
+      <BaseContext.Trigger render={props.trigger} onContextMenu={check} onTouchStart={check} />
+      <BaseContext.Portal>
+        <BaseContext.Positioner className="menu-positioner" collisionPadding={8}>
+          <BaseContext.Popup className="menu" style={{ width: props.width ?? 240 }} aria-label={props.label}>
+            {props.menu}
+          </BaseContext.Popup>
+        </BaseContext.Positioner>
+      </BaseContext.Portal>
+    </BaseContext.Root>
+  );
+}
+
+/** A row that opens a menu of its own to the side, e.g. Move to ▸. */
+export function MenuSubmenu(props: { label: string; icon?: ReactNode; disabled?: boolean; width?: number; children: ReactNode }) {
+  return (
+    <Base.SubmenuRoot disabled={props.disabled}>
+      <Base.SubmenuTrigger className="menu-item">
+        {props.icon}
+        <span className="menu-label">{props.label}</span>
+        <I.Chevron className="menu-chevron" width={14} height={14} />
+      </Base.SubmenuTrigger>
+      <Base.Portal>
+        <Base.Positioner className="menu-positioner" sideOffset={2} alignOffset={-5} collisionPadding={8}>
+          <Base.Popup className="menu" style={{ width: props.width ?? 220 }} aria-label={props.label}>
+            {props.children}
+          </Base.Popup>
+        </Base.Positioner>
+      </Base.Portal>
+    </Base.SubmenuRoot>
+  );
+}
+
+/** A setting that's on or off, e.g. Group by Date. Like a Mac menu, choosing it closes the menu. */
+export function MenuCheckboxItem(props: { checked: boolean; onChange: (checked: boolean) => void; children: ReactNode; disabled?: boolean; command?: string }) {
+  return (
+    <Base.CheckboxItem
+      className="menu-item"
+      checked={props.checked}
+      onCheckedChange={props.onChange}
+      disabled={props.disabled}
+      closeOnClick
+      data-command={props.command}
+    >
+      <span className="menu-label">{props.children}</span>
+      <Base.CheckboxItemIndicator className="menu-check" keepMounted={false}>
+        <I.Check width={16} height={16} />
+      </Base.CheckboxItemIndicator>
+    </Base.CheckboxItem>
+  );
+}
+
+/** One of several choices, as a row with a tick (e.g. Sort by Title). Picking it keeps the menu open. */
+export function MenuChoice(props: { value: string; children: ReactNode; command?: string }) {
+  return (
+    <Base.RadioItem className="menu-item" value={props.value} closeOnClick data-command={props.command}>
+      <span className="menu-label">{props.children}</span>
+      <Base.RadioItemIndicator className="menu-check" keepMounted={false}>
+        <I.Check width={16} height={16} />
+      </Base.RadioItemIndicator>
+    </Base.RadioItem>
+  );
+}
+
 /** One menu row. `checked` marks the current choice with a tick; `keys` shows its shortcut. */
 export function MenuItem(props: {
   onClick: () => void;
@@ -49,6 +131,8 @@ export function MenuItem(props: {
   danger?: boolean;
   checked?: boolean;
   disabled?: boolean;
+  /** The registry command it runs (for tests that check every command can be reached). */
+  command?: string;
 }) {
   return (
     <Base.Item
@@ -56,6 +140,7 @@ export function MenuItem(props: {
       onClick={props.onClick}
       disabled={props.disabled}
       aria-current={props.checked || undefined}
+      data-command={props.command}
     >
       {props.icon}
       <span className="menu-label">{props.children}</span>
@@ -81,7 +166,7 @@ export function MenuSeparator() {
 
 /** A row of choices where one is picked, e.g. a folder's ink. Picking one keeps the menu open. */
 export function MenuRadioGroup<T extends string>(props: {
-  label: string;
+  label?: string;
   value: T;
   onChange: (value: T) => void;
   className?: string;
@@ -89,7 +174,7 @@ export function MenuRadioGroup<T extends string>(props: {
 }) {
   return (
     <Base.Group>
-      <Base.GroupLabel className="menu-caption">{props.label}</Base.GroupLabel>
+      {props.label && <Base.GroupLabel className="menu-caption">{props.label}</Base.GroupLabel>}
       <Base.RadioGroup className={props.className} value={props.value} onValueChange={(v) => props.onChange(v as T)}>
         {props.children}
       </Base.RadioGroup>
@@ -97,7 +182,7 @@ export function MenuRadioGroup<T extends string>(props: {
   );
 }
 
-export function MenuRadioItem(props: { value: string; label: string; className?: string; [data: `data-${string}`]: string }) {
+export function MenuRadioItem(props: { value: string; label: string; className?: string; [data: `data-${string}`]: string | undefined }) {
   const { value, label, className, ...data } = props;
   return <Base.RadioItem className={className} value={value} label={label} aria-label={label} title={label} closeOnClick={false} {...data} />;
 }

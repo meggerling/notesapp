@@ -80,7 +80,13 @@ export const saveNoteBody = (id: string, body: string) => patchNote(id, { body, 
 export const setPinned = (id: string, pinned: boolean) => undoablePatch(id, { pinned });
 export const moveNote = (id: string, folderId: string | null) => undoablePatch(id, { folderId });
 export const trashNote = (id: string) => undoablePatch(id, { trashedAt: Date.now(), pinned: false });
-export const restoreNote = (id: string) => patchNote(id, { trashedAt: null });
+export const restoreNote = (id: string) => undoablePatch(id, { trashedAt: null });
+
+/** Does `action` to each note, and returns one Undo that reverses them all. */
+export async function forEach(ids: string[], action: (id: string) => Promise<Undo>): Promise<Undo> {
+  const undos = await Promise.all(ids.map(action));
+  return async () => (await Promise.all(undos.map((u) => u()))).some((r) => r !== false);
+}
 /** Permanent delete: leaves a tombstone so the deletion reaches other devices. */
 export const deleteForever = (id: string) => patchNote(id, { deleted: true, body: "" });
 

@@ -15,6 +15,8 @@ import { CommandButton, type ButtonState } from "./CommandButton";
 import { settings } from "./settings";
 import { statsOf } from "./NoteList";
 import { Menu, MenuGroup, MenuItem, Tip } from "./ui";
+import { NoteMenuItems } from "./menus";
+import { setEditorFocus } from "./panes";
 
 interface MenuState {
   pos: number;
@@ -47,6 +49,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [moveMenu, setMoveMenu] = useState<DOMRect | null>(null);
+  const [noteMenu, setNoteMenu] = useState<DOMRect | null>(null);
   // The format capsule fades while typing, and comes back on pointer movement or a selection.
   const [typing, setTyping] = useState(false);
   // Checkmarks animate only once the note has loaded, not for items that were already checked.
@@ -123,11 +126,21 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
 
   useEffect(() => editor?.setEditable(!trashed, false), [editor, trashed]);
 
-  // Editing commands (keys, ⌘K, the format bar) act on this editor while it's open.
+  // Editing commands (keys, ⌘K, the format bar) act on this editor while it's open, and Return in
+  // the note list (or → from it) puts the cursor back where it was.
   useEffect(() => {
     if (!editor) return;
     setActiveEditor(editor);
-    return () => setActiveEditor(null);
+    setEditorFocus(() => {
+      if (editor.isDestroyed) return false;
+      if (editor.isEditable) editor.commands.focus(undefined, { scrollIntoView: false });
+      else editor.view.dom.closest<HTMLElement>(".editor-pane")?.querySelector<HTMLElement>("button")?.focus();
+      return true;
+    });
+    return () => {
+      setActiveEditor(null);
+      setEditorFocus(null);
+    };
   }, [editor]);
 
   // Opened from the Flagged view: scroll to the item, put the cursor in it and light it up briefly.
@@ -169,12 +182,13 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
         <span className="toolbar-spacer" />
         {trashed ? (
           <div className="toolbar-group">
-            <button className="text-btn" onClick={() => run("note.restore")}>
+            <button className="text-btn" onClick={() => run("note.restore")} data-command="note.restore">
               <I.Restore /> Recover
             </button>
-            <button className="text-btn danger" onClick={() => run("note.deleteForever")}>
+            <button className="text-btn danger" onClick={() => run("note.deleteForever")} data-command="note.deleteForever">
               Delete
             </button>
+            <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} />
           </div>
         ) : (
           <div className="toolbar-group">
@@ -184,6 +198,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
                 aria-haspopup="menu"
                 aria-expanded={!!moveMenu}
                 aria-label={`Folder: ${current?.name ?? "Unfiled"}. Move to another folder`}
+                data-command="note.moveTo"
                 onClick={(e) => setMoveMenu(e.currentTarget.getBoundingClientRect())}
               >
                 <i className={"dot" + (current ? "" : " hollow")} data-ink={current ? folderInk(current) : undefined} />
@@ -191,9 +206,10 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
                 <I.Chevron width={14} height={14} />
               </button>
             </Tip>
-            <Tip label={note.pinned ? "Unpin Note" : "Pin Note"} side="bottom">
+            <Tip label={note.pinned ? "Unpin Note" : "Pin Note"} keys={keysOf("note.pin")} side="bottom">
               <button
                 className={"icon-btn" + (note.pinned ? " active" : "")}
+                data-command="note.pin"
                 onClick={() => run("note.pin")}
                 aria-label={note.pinned ? "Unpin" : "Pin"}
                 aria-pressed={note.pinned}
@@ -201,11 +217,12 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
                 <I.Pin />
               </button>
             </Tip>
-            <Tip label="Move to Trash" side="bottom">
-              <button className="icon-btn" onClick={() => run("note.trash")} aria-label="Move to Trash">
+            <Tip label="Move to Trash" keys={keysOf("note.trash")} side="bottom">
+              <button className="icon-btn" onClick={() => run("note.trash")} aria-label="Move to Trash" data-command="note.trash">
                 <I.Trash />
               </button>
             </Tip>
+            <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} />
           </div>
         )}
       </header>
@@ -224,6 +241,11 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
       </div>
       {editor && !trashed && <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />}
       {editor && menu && <ItemMenu editor={editor} {...menu} onClose={closeMenu} />}
+      {noteMenu && (
+        <Menu anchor={noteMenu} onClose={() => setNoteMenu(null)} label="Note options" width={248}>
+          <NoteMenuItems />
+        </Menu>
+      )}
       {moveMenu && (
         <Menu anchor={moveMenu} onClose={() => setMoveMenu(null)} label="Move to folder" width={232}>
           <MenuGroup label="Move to">
@@ -234,6 +256,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
                   key={id ?? "unfiled"}
                   icon={<i className={"dot" + (f ? "" : " hollow")} data-ink={f ? folderInk(f) : undefined} />}
                   checked={id === note.folderId}
+                  command="note.moveTo"
                   onClick={() => run("note.moveTo", id)}
                 >
                   {f?.name ?? "Unfiled"}
@@ -244,6 +267,23 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
         </Menu>
       )}
     </section>
+  );
+}
+
+/** The note's ••• menu: everything else you can do to it (Duplicate, Copy Link, Copy as Markdown…). */
+function NoteMenuButton({ open, onOpen }: { open: boolean; onOpen: (anchor: DOMRect) => void }) {
+  return (
+    <Tip label="More" side="bottom">
+      <button
+        className="icon-btn"
+        aria-label="Note options"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => onOpen(e.currentTarget.getBoundingClientRect())}
+      >
+        <I.More />
+      </button>
+    </Tip>
   );
 }
 
@@ -452,6 +492,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
             onClick={run(() => editor.chain().focus().setItemPriority(priority === p ? null : p, pos).run())}
             aria-label={`${label} flag`}
             aria-pressed={priority === p}
+            data-command={`list.flag.${p}`}
             title={withKeys(`${label} flag`, keysOf(`list.flag.${p}`))}
           >
             <I.Flag width={16} height={16} />
@@ -462,6 +503,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           disabled={!priority}
           onClick={run(() => editor.chain().focus().setItemPriority(null, pos).run())}
           aria-label="Clear flag"
+          data-command="list.flag.clear"
           title={withKeys("Clear flag", keysOf("list.flag.clear"))}
         >
           ✕
@@ -470,6 +512,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       <button
         role="menuitem"
         disabled={!editor.can().moveListItem("top", pos)}
+        data-command="list.move.top"
         onClick={run(() => editor.chain().focus().moveListItem("top", pos).run())}
       >
         Move to Top <kbd className="hide-touch">{keysOf("list.move.top")}</kbd>
@@ -477,11 +520,12 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       <button
         role="menuitem"
         disabled={!editor.can().moveListItem("bottom", pos)}
+        data-command="list.move.bottom"
         onClick={run(() => editor.chain().focus().moveListItem("bottom", pos).run())}
       >
         Move to Bottom <kbd className="hide-touch">{keysOf("list.move.bottom")}</kbd>
       </button>
-      <button role="menuitem" className="danger" onClick={run(() => editor.chain().focus().deleteListItem(pos).run())}>
+      <button role="menuitem" className="danger" data-command="list.delete" onClick={run(() => editor.chain().focus().deleteListItem(pos).run())}>
         Delete Item <kbd className="hide-touch">{keysOf("list.delete")}</kbd>
       </button>
       <p className="menu-hint">

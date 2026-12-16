@@ -1,7 +1,11 @@
+import { useRef, useState, type ReactNode } from "react";
 import { PRIORITIES, folderInk, noteSnippet, noteStats, noteTitle, type Assistant, type NoteStats } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { isUnread } from "./seen";
 import { settings } from "./settings";
+import { focusPane, nextRow } from "./panes";
+import { ContextMenu } from "./ui";
+import type { ViewPrefs } from "./viewPrefs";
 import * as I from "./icons";
 
 const statsCache = new Map<string, { body: string; stats: NoteStats }>();
@@ -23,13 +27,13 @@ const snippet = (body: string, max?: number) => noteSnippet(body, max).replace(/
 export const BADGE: Record<Assistant, string> = { claude: "Claude", chatgpt: "ChatGPT", assistant: "Assistant" };
 
 const DAY = 86_400_000;
-function groupOf(n: LocalNote, now: number): string {
+function groupOf(t: number, now: number): string {
   const startOfToday = new Date(new Date(now).toDateString()).getTime();
-  if (n.updatedAt >= startOfToday) return "Today";
-  if (n.updatedAt >= startOfToday - DAY) return "Yesterday";
-  if (n.updatedAt >= startOfToday - 7 * DAY) return "This week";
-  if (n.updatedAt >= startOfToday - 30 * DAY) return "Earlier this month";
-  const d = new Date(n.updatedAt);
+  if (t >= startOfToday) return "Today";
+  if (t >= startOfToday - DAY) return "Yesterday";
+  if (t >= startOfToday - 7 * DAY) return "This week";
+  if (t >= startOfToday - 30 * DAY) return "Earlier this month";
+  const d = new Date(t);
   return d.getFullYear() === new Date(now).getFullYear()
     ? d.toLocaleDateString(undefined, { month: "long" })
     : String(d.getFullYear());
@@ -43,50 +47,154 @@ function shortDate(t: number): string {
   return d.toLocaleDateString(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
 }
 
+/** How a click or key changes the selection: just this note, add or remove it, or everything from the last one to it. */
+export type PickMode = "only" | "toggle" | "range" | "cursor";
+
 interface ListProps {
+  /** In display order: pinned first, then sorted as the view says. */
   notes: LocalNote[];
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+  label: string;
+  /** The note open in the editor. */
+  openId: string | null;
+  /** The selected notes, when there are several. */
+  picked: Set<string>;
+  view: ViewPrefs;
   showFolder: boolean;
   folders: LocalFolder[];
   seen: Record<string, number>;
+  /** A click (with ⌘ or ⇧) or an arrow key (with ⇧) on a note. */
+  onPick: (id: string, mode: PickMode) => void;
+  /** Return: start editing the note. */
+  onEnter: (id: string) => void;
+  onSelectAll: () => void;
+  onClearPicked: () => void;
+  /** Right-click or long-press on a note: select it (unless it's one of the selection). */
+  onContext: (id: string) => void;
+  menu: ReactNode;
+}
+
+interface RowProps extends ListProps {
+  n: LocalNote;
+  tabStop: boolean;
 }
 
 export function NoteList(props: ListProps) {
   const now = Date.now();
-  const pinned = props.notes.filter((n) => n.pinned);
+  const ref = useRef<HTMLDivElement>(null);
+  const { notes, view } = props;
+  // The row that keeps the list's one tab stop: the last one focused, else the open note, else the first.
+  const [cursor, setCursor] = useState<string | null>(null);
+  const has = (id: string | null) => !!id && notes.some((n) => n.id === id);
+  const stop = has(cursor) ? cursor : has(props.openId) ? props.openId : (notes[0]?.id ?? null);
+
+  const pinned = notes.filter((n) => n.pinned);
+  const rest = notes.filter((n) => !n.pinned);
+  const dateOf = (n: LocalNote) => (view.sort === "created" ? n.createdAt : n.updatedAt);
   const groups: { name: string; notes: LocalNote[] }[] = [];
-  for (const n of props.notes) {
-    if (n.pinned) continue;
-    const g = groupOf(n, now);
-    const last = groups[groups.length - 1];
-    if (last?.name === g) last.notes.push(n);
-    else groups.push({ name: g, notes: [n] });
+  if (view.groupByDate && view.sort !== "title") {
+    for (const n of rest) {
+      const g = groupOf(dateOf(n), now);
+      const last = groups[groups.length - 1];
+      if (last?.name === g) last.notes.push(n);
+      else groups.push({ name: g, notes: [n] });
+    }
+  } else if (rest.length) {
+    // One section; it needs a heading only to set it apart from the pinned notes.
+    groups.push({ name: pinned.length ? "Notes" : "", notes: rest });
   }
 
-  return (
-    <div className="note-list">
+  // Type to jump to a title (Things' type travel), when letters aren't shortcuts.
+  const typed = useRef({ text: "", at: 0 });
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.altKey) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const rows = Array.from(ref.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
+    const current = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[role="option"]') ?? null;
+    const id = current?.dataset.noteId;
+    const letters = settings.get().singleKeys;
+    const key = !letters && (e.key === "j" || e.key === "k") ? "" : e.key;
+
+    const next = mod ? null : nextRow(rows, current, key);
+    if (next) {
+      e.preventDefault();
+      next.focus();
+      next.scrollIntoView({ block: "nearest" });
+      props.onPick(next.dataset.noteId!, e.shiftKey ? "range" : "cursor");
+    } else if (key === "Enter" && id && !mod) {
+      e.preventDefault();
+      props.onEnter(id);
+    } else if (key === "ArrowLeft" && !mod) {
+      e.preventDefault();
+      focusPane("sidebar");
+    } else if (key === "ArrowRight" && !mod && props.picked.size === 0) {
+      e.preventDefault();
+      focusPane("editor");
+    } else if (mod && !e.shiftKey && key.toLowerCase() === "a") {
+      e.preventDefault();
+      props.onSelectAll();
+    } else if (key === "Escape" && props.picked.size) {
+      e.preventDefault();
+      props.onClearPicked();
+    } else if (letters && key === "x" && id && !mod && !e.shiftKey) {
+      e.preventDefault();
+      props.onPick(id, "toggle");
+    } else if (!letters && !mod && key.length === 1 && /\S/.test(key)) {
+      // Type travel: the next title that starts with what's been typed in the last moment.
+      const t = typed.current;
+      t.text = (e.timeStamp - t.at < 800 ? t.text : "") + key.toLowerCase();
+      t.at = e.timeStamp;
+      const from = current ? rows.indexOf(current) : -1;
+      const order = [...rows.slice(from + (t.text.length > 1 ? 0 : 1)), ...rows.slice(0, from + 1)];
+      const hit = order.find((r) => (r.dataset.title ?? "").toLowerCase().startsWith(t.text));
+      if (hit) {
+        e.preventDefault();
+        hit.focus();
+        hit.scrollIntoView({ block: "nearest" });
+        props.onPick(hit.dataset.noteId!, "cursor");
+      }
+    }
+  };
+
+  const rowProps = (n: LocalNote): RowProps => ({ ...props, n, tabStop: n.id === stop });
+  const list = (
+    <div
+      ref={ref}
+      className="note-list"
+      role="listbox"
+      aria-label={props.label}
+      aria-multiselectable="true"
+      onKeyDown={onKeyDown}
+      onFocus={(e) => {
+        const row = (e.target as HTMLElement).closest<HTMLElement>('[role="option"]');
+        if (row?.dataset.noteId) setCursor(row.dataset.noteId);
+      }}
+    >
       {pinned.length > 0 && (
-        <section className="note-group">
-          <h2 className="group-title">
+        <section className="note-group" role="group" aria-labelledby="group-pinned">
+          <h2 className="group-title" id="group-pinned">
             <I.Pin width={13} height={13} /> Pinned
           </h2>
-          <ul className="shelf">
+          <ul className="shelf" role="none">
             {pinned.map((n) => (
-              <li key={n.id}>
-                <NoteCard {...props} n={n} />
+              <li key={n.id} role="none">
+                <NoteCard {...rowProps(n)} />
               </li>
             ))}
           </ul>
         </section>
       )}
-      {groups.map((g) => (
-        <section key={g.name} className="note-group">
-          <h2 className="group-title">{g.name}</h2>
-          <ul>
+      {groups.map((g, i) => (
+        <section key={g.name || "notes"} className="note-group" role="group" aria-labelledby={g.name ? `group-${i}` : undefined} aria-label={g.name ? undefined : "Notes"}>
+          {g.name && (
+            <h2 className="group-title" id={`group-${i}`}>
+              {g.name}
+            </h2>
+          )}
+          <ul role="none">
             {g.notes.map((n) => (
-              <li key={n.id}>
-                <NoteRow {...props} n={n} />
+              <li key={n.id} role="none">
+                <NoteRow {...rowProps(n)} time={dateOf(n)} />
               </li>
             ))}
           </ul>
@@ -94,20 +202,50 @@ export function NoteList(props: ListProps) {
       ))}
     </div>
   );
+
+  return (
+    <ContextMenu
+      trigger={list}
+      label="Note"
+      width={248}
+      onOpen={(target) => {
+        const id = target.closest<HTMLElement>('[role="option"]')?.dataset.noteId;
+        if (!id) return false;
+        props.onContext(id);
+        return true;
+      }}
+      menu={props.menu}
+    />
+  );
 }
 
-function NoteRow({ n, ...props }: ListProps & { n: LocalNote }) {
+/** The row's attributes: an option in the list, picked on click (⌘-click adds, ⇧-click extends). */
+function optionProps(props: RowProps) {
+  const { n } = props;
+  const picked = props.picked.size ? props.picked.has(n.id) : n.id === props.openId;
+  return {
+    role: "option",
+    "aria-selected": picked,
+    tabIndex: props.tabStop ? 0 : -1,
+    "data-note-id": n.id,
+    "data-title": noteTitle(n.body),
+    // Keep ⇧-click from selecting text.
+    onMouseDown: (e: React.MouseEvent) => e.shiftKey && e.preventDefault(),
+    onClick: (e: React.MouseEvent) => props.onPick(n.id, e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "range" : "only"),
+    picked,
+  };
+}
+
+function NoteRow({ n, time, ...props }: RowProps & { time: number }) {
   const unread = isUnread(n, props.seen);
+  const { picked, ...option } = optionProps({ n, ...props });
+  const open = n.id === props.openId && !props.picked.size;
   return (
-    <button
-      className={"note-item" + (n.id === props.selectedId ? " selected" : "")}
-      aria-current={n.id === props.selectedId ? "true" : undefined}
-      onClick={() => props.onSelect(n.id)}
-    >
+    <button className={"note-item" + (open ? " selected" : picked ? " picked" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
       <span className="note-title">{noteTitle(n.body)}</span>
       <span className="note-meta">
-        <span className="note-time">{shortDate(n.updatedAt)}</span>
+        <span className="note-time">{shortDate(time)}</span>
         <span className="note-snippet">{snippet(n.body) || "Just a title, so far"}</span>
       </span>
       <Facts n={n} showFolder={props.showFolder} folders={props.folders} />
@@ -116,14 +254,12 @@ function NoteRow({ n, ...props }: ListProps & { n: LocalNote }) {
   );
 }
 
-function NoteCard({ n, ...props }: ListProps & { n: LocalNote }) {
+function NoteCard({ n, ...props }: RowProps) {
   const unread = isUnread(n, props.seen);
+  const { picked, ...option } = optionProps({ n, ...props });
+  const open = n.id === props.openId && !props.picked.size;
   return (
-    <button
-      className={"note-card" + (n.id === props.selectedId ? " selected" : "")}
-      aria-current={n.id === props.selectedId ? "true" : undefined}
-      onClick={() => props.onSelect(n.id)}
-    >
+    <button className={"note-card" + (open ? " selected" : picked ? " picked" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
       <span className="note-title">{noteTitle(n.body)}</span>
       <span className="card-snippet">{snippet(n.body, 120) || "Just a title, so far"}</span>
