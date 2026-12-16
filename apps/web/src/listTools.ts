@@ -1,49 +1,79 @@
 /**
- * Quick list tools for bullet lists and checklists:
- *  - Flag items red / yellow / green (stored as data-priority on the <li>).
- *  - Flagged items are kept at the top of their list (red, then yellow, then green),
- *    and optionally checked items sink to the bottom.
- *  - Commands to move an item up/down or to the top/bottom of its group (keys: commands/editor.ts).
- *  - A drag handle beside each item: drag to reorder, click/tap for the item menu.
+ * List tools for bulleted, numbered and checklist lists (docs/ux-plan.md §6.3):
+ *  - Flags: red / yellow / green on any item (data-priority on the <li>). Flagged items keep to the top of
+ *    their list (red, then yellow, then green) and, if enabled, checked items sink to the bottom. A sort
+ *    moves only the items that have to move, and plays as an animation (listMotion.ts).
+ *  - Commands that act on every item the selection touches (flag, move, delete), Turn Into, and Check All,
+ *    Uncheck All and Delete Checked Items for a checklist. Their keys are in commands/editor.ts.
+ *  - Typing "- ", "1. " or "[ ] " in a one-item list turns it into that kind; pasting lines into a list makes
+ *    an item of each, and pasting Markdown elsewhere makes rich text; ⌘-click on a checkbox toggles them all.
+ *  - The checked items at the bottom of a checklist can fold into one "7 completed" row (per device).
+ * The drag handle and the touch gestures are in listHandle.ts.
  */
 import { Extension, InputRule } from "@tiptap/react";
-import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { Fragment, Slice, type Node as PMNode, type Schema } from "@tiptap/pm/model";
+import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { PRIORITIES, type Priority } from "@quill/shared";
+import { PRIORITIES, PRIORITY_EMOJI, markdownToHtml, type Priority } from "@quill/shared";
+import { ListMotion, HOLD, SLIDE } from "./listMotion";
+import { HandleView } from "./listHandle";
+import { haptic } from "./haptics";
+import { isMac } from "./platform";
 
 export type { Priority };
 export type MoveDir = "up" | "down" | "top" | "bottom";
+export type ListKind = "bullets" | "numbered" | "checklist" | "plain";
 
-const ITEM_TYPES = new Set(["listItem", "taskItem"]);
-const LIST_TYPES = new Set(["bulletList", "orderedList", "taskList"]);
+export const ITEM_TYPES = new Set(["listItem", "taskItem"]);
+export const LIST_TYPES = new Set(["bulletList", "orderedList", "taskList"]);
 export const RANK: Record<string, number> = { red: 0, yellow: 1, green: 2 };
+export const LIST_KINDS: ListKind[] = ["bullets", "numbered", "checklist", "plain"];
+export const LIST_KIND_NAMES: Record<ListKind, string> = {
+  bullets: "Bulleted List",
+  numbered: "Numbered List",
+  checklist: "Checklist",
+  plain: "Plain Text",
+};
+const KIND_TYPES: Record<Exclude<ListKind, "plain">, string> = { bullets: "bulletList", numbered: "orderedList", checklist: "taskList" };
+
+/** Marks a transaction that brings in someone else's version of the note: lists aren't re-sorted for it. */
+export const REMOTE = "quill:remote";
 
 export interface ListToolsOptions {
   /** Whether checked items should sink below unchecked ones (read on every change). */
   sinkChecked: () => boolean;
   /** The item handle was clicked/tapped: show the item menu for the item at `pos`. */
   onOpenMenu: (pos: number, anchor: DOMRect) => void;
+  /** The note being edited: which checklists are folded is remembered per note, on this device. */
+  noteId: string | null;
 }
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     listTools: {
-      /** Flag (or with null, unflag) the list item at `pos`, or the one holding the cursor. */
+      /** Flag (or with null, unflag) the item at `pos`, or every item the selection touches. */
       setItemPriority: (priority: Priority | null, pos?: number) => ReturnType;
-      /** Same, but flagging an item with its current colour clears the flag. */
+      /** Same, but when they all have that flag already, it clears it. */
       toggleItemPriority: (priority: Priority, pos?: number) => ReturnType;
-      /** Move the list item within its group (flagged/unflagged/checked items stay grouped). */
+      /** Moves the item at `pos`, or the selected items, within their group (flagged/unflagged/checked items stay grouped). */
       moveListItem: (dir: MoveDir, pos?: number) => ReturnType;
-      /** Delete the list item at `pos`, or the one holding the cursor. */
+      /** Deletes the item at `pos`, or every selected item. */
       deleteListItem: (pos?: number) => ReturnType;
+      /** Turns the list (the one holding `pos` or the cursor; with several items selected, just those) into another kind. */
+      turnListInto: (kind: ListKind, pos?: number) => ReturnType;
+      /** Checks (or unchecks) every item of the checklist holding `pos` or the cursor. */
+      setChecklistChecked: (checked: boolean, pos?: number) => ReturnType;
+      /** Deletes the checked items of the checklist holding `pos` or the cursor. */
+      deleteCheckedItems: (pos?: number) => ReturnType;
+      /** Folds the checked items at the bottom of the checklist into one row, or unfolds them. */
+      toggleCompletedFold: (pos?: number) => ReturnType;
     };
   }
 }
 
-// ---------- Helpers ---------------------------------------------------------
+// ---------- Finding items ---------------------------------------------------
 
-interface ItemRef {
+export interface ItemRef {
   pos: number;
   node: PMNode;
   listPos: number;
@@ -69,8 +99,92 @@ export function findItem(doc: PMNode, selectionFrom: number, pos?: number): Item
   return null;
 }
 
+/** The item at `pos`; otherwise every item whose own first line the selection touches (not their parents). */
+export function selectedItems(state: EditorState, pos?: number): ItemRef[] {
+  if (pos !== undefined) {
+    const item = findItem(state.doc, 0, pos);
+    return item ? [item] : [];
+  }
+  const { from, to, empty } = state.selection;
+  const out: ItemRef[] = [];
+  if (!empty) {
+    state.doc.nodesBetween(from, to, (node, p) => {
+      if (!ITEM_TYPES.has(node.type.name) || !node.firstChild) return true;
+      const start = p + 1;
+      if (start + node.firstChild.nodeSize > from && start < to) out.push(findItem(state.doc, 0, p)!);
+      return true;
+    });
+  }
+  if (!out.length) {
+    const item = findItem(state.doc, from);
+    if (item) out.push(item);
+  }
+  return out;
+}
+
+/** A run of sibling items: `from` to `to` (inclusive) of the list at `listPos`. */
+export interface Block {
+  listPos: number;
+  list: PMNode;
+  from: number;
+  to: number;
+}
+
+/** The item at `pos`; otherwise the run of items the selection covers, in the innermost list holding both its ends. */
+export function selectedBlock(state: EditorState, pos?: number): Block | null {
+  if (pos !== undefined) {
+    const item = findItem(state.doc, 0, pos);
+    return item && { listPos: item.listPos, list: item.list, from: item.index, to: item.index };
+  }
+  const { $from, $to } = state.selection;
+  const range = $from.blockRange($to, (n) => LIST_TYPES.has(n.type.name));
+  if (!range) return null;
+  return { listPos: range.$from.before(range.depth), list: range.parent, from: range.startIndex, to: range.endIndex - 1 };
+}
+
+/** The whole list holding `pos` or the cursor; with several items selected, just those. */
+function turnIntoBlock(state: EditorState, pos?: number): Block | null {
+  const b = selectedBlock(state, pos);
+  if (!b) return null;
+  return b.from === b.to ? { ...b, from: 0, to: b.list.childCount - 1 } : b;
+}
+
+export function listKindOf(list: PMNode): ListKind | undefined {
+  return (Object.keys(KIND_TYPES) as (keyof typeof KIND_TYPES)[]).find((k) => KIND_TYPES[k] === list.type.name);
+}
+
+/** The outermost checklist holding `pos` (an item's position) or the cursor. */
+export function checklistAt(state: EditorState, pos?: number): { pos: number; node: PMNode } | null {
+  const $p = state.doc.resolve(pos !== undefined ? Math.min(pos + 1, state.doc.content.size) : state.selection.from);
+  let found: { pos: number; node: PMNode } | null = null;
+  for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === "taskList") found = { pos: $p.before(d), node: $p.node(d) };
+  return found;
+}
+
+/** How many items the checklist has (at every level), and how many are checked. */
+export function checklistCounts(list: PMNode): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+  list.descendants((n) => {
+    if (n.type.name === "taskItem") {
+      total++;
+      if (n.attrs.checked) done++;
+    }
+    return true;
+  });
+  return { done, total };
+}
+
+/** Exposed for the format bar: the flag of the item holding the cursor. */
+export function currentItemPriority(state: EditorState): Priority | null | undefined {
+  const item = findItem(state.doc, state.selection.from);
+  return item ? ((item.node.attrs.priority as Priority | null) ?? null) : undefined;
+}
+
+// ---------- Sorting and moving ----------------------------------------------
+
 /** Sort key: flagged before unflagged, and (if enabled) checked after unchecked. */
-function sortKey(node: PMNode, sinkChecked: boolean): number {
+export function sortKey(node: PMNode, sinkChecked: boolean): number {
   const p = RANK[node.attrs.priority as string] ?? 3;
   return (sinkChecked && node.attrs.checked ? 4 : 0) + p;
 }
@@ -82,7 +196,7 @@ function children(node: PMNode): PMNode[] {
 }
 
 /** The run of siblings sharing the item's sort key: the range it may move within. */
-function groupRange(list: PMNode, index: number, sinkChecked: boolean): [number, number] {
+export function groupRange(list: PMNode, index: number, sinkChecked: boolean): [number, number] {
   const items = children(list);
   const key = sortKey(items[index], sinkChecked);
   let lo = index;
@@ -92,13 +206,37 @@ function groupRange(list: PMNode, index: number, sinkChecked: boolean): [number,
   return [lo, hi];
 }
 
+/** Old indices of the items that can stay put in `order`: a longest run of it that's already in order. */
+function keepers(order: number[]): Set<number> {
+  const tails: number[] = []; // tails[k]: where in `order` the best run of length k + 1 ends
+  const prev: number[] = [];
+  for (let i = 0; i < order.length; i++) {
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (order[tails[mid]] < order[i]) lo = mid + 1;
+      else hi = mid;
+    }
+    prev[i] = lo > 0 ? tails[lo - 1] : -1;
+    tails[lo] = i;
+  }
+  const keep = new Set<number>();
+  for (let i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prev[i]) keep.add(order[i]);
+  return keep;
+}
+
 /**
- * Reorders the children of the list at `listPos` (order[i] = old index of the new
- * i-th child), keeping a text cursor/selection inside the item it was in.
+ * Reorders the children of the list at `listPos` (order[i] = old index of the new i-th child) by moving
+ * only the items that have to move. The rest keep their positions and their DOM, so anything that follows
+ * positions (the history of other edits, another device's changes) isn't disturbed. A text cursor or
+ * selection stays inside the item it was in. False if nothing had to move.
  */
-function reorderList(tr: Transaction, listPos: number, order: number[]) {
+export function reorderList(tr: Transaction, listPos: number, order: number[]): boolean {
   const list = tr.doc.nodeAt(listPos)!;
   const items = children(list);
+  const keep = keepers(order);
+  if (keep.size === items.length) return false;
   const oldStarts: number[] = [];
   let p = listPos + 1;
   for (const c of items) {
@@ -118,12 +256,18 @@ function reorderList(tr: Transaction, listPos: number, order: number[]) {
     return pos; // outside the list: unaffected, since the list keeps its size
   };
   const sel = tr.selection;
-  const isText = sel instanceof TextSelection;
-  tr.replaceWith(listPos + 1, listPos + list.nodeSize - 1, Fragment.fromArray(order.map((i) => items[i])));
-  if (isText) tr.setSelection(TextSelection.create(tr.doc, remap(sel.anchor), remap(sel.head)));
+  // Take out the items that move (last first, so the earlier positions hold), then put each in its place.
+  for (let i = items.length - 1; i >= 0; i--) if (!keep.has(i)) tr.delete(oldStarts[i], oldStarts[i] + items[i].nodeSize);
+  p = listPos + 1;
+  for (const i of order) {
+    if (!keep.has(i)) tr.insert(p, items[i]);
+    p += items[i].nodeSize;
+  }
+  if (sel instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, remap(sel.anchor), remap(sel.head)));
+  return true;
 }
 
-function moveTo(tr: Transaction, item: ItemRef, target: number) {
+export function moveTo(tr: Transaction, item: ItemRef, target: number) {
   if (target === item.index) return;
   const order = children(item.list).map((_, i) => i);
   order.splice(item.index, 1);
@@ -131,8 +275,27 @@ function moveTo(tr: Transaction, item: ItemRef, target: number) {
   reorderList(tr, item.listPos, order);
 }
 
-/** Sorts every list in the document that is out of order. */
-function sortAllLists(tr: Transaction, sinkChecked: boolean) {
+/** Moves a run of items within their group. They must share one sort key; false if they can't move that way. */
+function moveBlock(tr: Transaction | null, b: Block, dir: MoveDir, sink: boolean): boolean {
+  const items = children(b.list);
+  const key = sortKey(items[b.from], sink);
+  for (let i = b.from; i <= b.to; i++) if (sortKey(items[i], sink) !== key) return false;
+  const [lo, hi] = groupRange(b.list, b.from, sink);
+  const size = b.to - b.from + 1;
+  const target = { up: b.from - 1, down: b.from + 1, top: lo, bottom: hi - size + 1 }[dir];
+  if (target < lo || target + size - 1 > hi || target === b.from) return false;
+  if (tr) {
+    const order = items.map((_, i) => i);
+    const run = order.splice(b.from, size);
+    order.splice(target, 0, ...run);
+    reorderList(tr, b.listPos, order);
+  }
+  return true;
+}
+
+/** Sorts every list in the document that is out of order. True if anything moved. */
+function sortAllLists(tr: Transaction, sinkChecked: boolean): boolean {
+  let moved = false;
   for (let guard = 0; guard < 200; guard++) {
     let found: { pos: number; order: number[] } | null = null;
     tr.doc.descendants((node, pos) => {
@@ -144,34 +307,321 @@ function sortAllLists(tr: Transaction, sinkChecked: boolean) {
       found = { pos, order };
       return false;
     });
-    if (!found) return;
+    if (!found) return moved;
     const { pos, order } = found as { pos: number; order: number[] };
-    reorderList(tr, pos, order);
+    moved = reorderList(tr, pos, order) || moved;
+  }
+  return moved;
+}
+
+/** Counts of each (priority, checked) combination: changes only when a flag or check changes. */
+function checkedCount(doc: PMNode): number {
+  let n = 0;
+  doc.descendants((node) => {
+    if (ITEM_TYPES.has(node.type.name) && node.attrs.checked) n++;
+  });
+  return n;
+}
+
+/** After deleting what held the cursor (at `head` before), puts it at the end of the line before. */
+function cursorBefore(tr: Transaction, head: number) {
+  tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.map(head, -1)), -1));
+}
+
+// ---------- Turn Into -------------------------------------------------------
+
+/** `list` (and lists of its type inside it) as `kind`: one list node, or for plain text, its paragraphs. */
+function convert(list: PMNode, kind: ListKind, schema: Schema, start = 1): PMNode[] {
+  if (kind === "plain") {
+    const out: PMNode[] = [];
+    list.forEach((item) =>
+      item.forEach((child) => {
+        if (LIST_TYPES.has(child.type.name)) out.push(...convert(child, "plain", schema));
+        else out.push(child);
+      }),
+    );
+    return out;
+  }
+  const listType = schema.nodes[KIND_TYPES[kind]];
+  const itemType = kind === "checklist" ? schema.nodes.taskItem : schema.nodes.listItem;
+  const items: PMNode[] = [];
+  list.forEach((item) => {
+    const content: PMNode[] = [];
+    item.forEach((child) => content.push(...(child.type === list.type ? convert(child, kind, schema) : [child])));
+    const attrs: Record<string, unknown> = { priority: item.attrs.priority ?? null };
+    if (kind === "checklist") attrs.checked = item.type === itemType && !!item.attrs.checked;
+    items.push(itemType.create(attrs, content));
+  });
+  return [listType.create(kind === "numbered" ? { start } : null, items)];
+}
+
+/** Positions of the textblocks in `nodes` (in order) if they started at `at`, with their sizes. */
+function textblocks(nodes: PMNode[], at: number): [number, number][] {
+  const out: [number, number][] = [];
+  Fragment.fromArray(nodes).descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    out.push([at + pos, node.nodeSize]);
+    return false;
+  });
+  return out;
+}
+
+/** Turns the items `b` covers into `kind`, splitting the list if they're only some of it. */
+function turnInto(tr: Transaction, kind: ListKind, b: Block): boolean {
+  const { list, listPos } = b;
+  if (listKindOf(list) === kind) return false;
+  const items = children(list);
+  const part = (from: number, to: number) => list.copy(Fragment.fromArray(items.slice(from, to)));
+  const nodes: PMNode[] = [];
+  if (b.from > 0) nodes.push(part(0, b.from));
+  nodes.push(...convert(part(b.from, b.to + 1), kind, tr.doc.type.schema));
+  if (b.to < items.length - 1) {
+    const rest = part(b.to + 1, items.length);
+    const start = ((list.attrs.start as number | undefined) ?? 1) + b.to + 1;
+    nodes.push(list.type.name === "orderedList" ? list.type.create({ ...list.attrs, start }, rest.content) : rest);
+  }
+  // The text stays the same, in the same order: keep the cursor in the same text.
+  const before = textblocks([list], listPos);
+  const after = textblocks(nodes, listPos);
+  const grow = Fragment.fromArray(nodes).size - list.nodeSize;
+  const map = (pos: number) => {
+    if (pos < listPos) return pos;
+    if (pos >= listPos + list.nodeSize) return pos + grow;
+    const i = before.findIndex(([start, size]) => pos >= start && pos < start + size);
+    return i >= 0 && after[i] ? after[i][0] + (pos - before[i][0]) : null;
+  };
+  const sel = tr.selection;
+  tr.replaceWith(listPos, listPos + list.nodeSize, nodes);
+  const anchor = map(sel.anchor);
+  const head = map(sel.head);
+  if (sel instanceof TextSelection && anchor !== null && head !== null) tr.setSelection(TextSelection.create(tr.doc, anchor, head));
+  return true;
+}
+
+// ---------- Delete Checked Items --------------------------------------------
+
+/** Whether the item and everything inside it is checked. */
+function allChecked(item: PMNode): boolean {
+  if (item.type.name !== "taskItem" || !item.attrs.checked) return false;
+  let ok = true;
+  item.descendants((n) => {
+    if (n.type.name === "taskItem" && !n.attrs.checked) ok = false;
+    return ok;
+  });
+  return ok;
+}
+
+/** What Delete Checked Items removes: checked items with nothing unchecked inside, or whole lists left empty. */
+function checkedRanges(list: PMNode, listPos: number): [number, number][] {
+  const out: [number, number][] = [];
+  let all = true;
+  list.forEach((item, off) => {
+    const p = listPos + 1 + off;
+    if (allChecked(item)) {
+      out.push([p, p + item.nodeSize]);
+      return;
+    }
+    all = false;
+    item.forEach((child, coff) => {
+      if (LIST_TYPES.has(child.type.name)) out.push(...checkedRanges(child, p + 1 + coff));
+    });
+  });
+  return all ? [[listPos, listPos + list.nodeSize]] : out;
+}
+
+// ---------- Folding completed items -----------------------------------------
+
+const foldKey = new PluginKey<FoldState>("listFold");
+const FOLD_STORE = "quill.foldedLists";
+
+interface FoldState {
+  /** Which checklists are folded, by their place among the note's checklists. */
+  folded: Set<number>;
+  /** Items that just sank into a fold, shown until their move has played (by their first paragraph). */
+  linger: Set<PMNode>;
+  /** Whether checked items sink (the setting, as of the last change): without that there's nothing to fold. */
+  sink: boolean;
+}
+
+type FoldMeta = { toggle: number } | { unfold: number } | { lingerDone: true };
+
+function loadFolds(noteId: string | null): Set<number> {
+  if (!noteId) return new Set();
+  try {
+    const all = JSON.parse(localStorage.getItem(FOLD_STORE) ?? "{}") as Record<string, number[]>;
+    return new Set(all[noteId] ?? []);
+  } catch {
+    return new Set();
   }
 }
 
-/** Counts of each (priority, checked) combination: changes only when a flag/check changes. */
-function flagSignature(doc: PMNode): string {
-  const counts: Record<string, number> = {};
-  doc.descendants((node) => {
-    if (ITEM_TYPES.has(node.type.name)) {
-      const k = `${node.attrs.priority ?? "-"}${node.attrs.checked ? "x" : ""}`;
-      counts[k] = (counts[k] ?? 0) + 1;
-    }
+function saveFolds(noteId: string | null, folded: Set<number>) {
+  if (!noteId) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(FOLD_STORE) ?? "{}") as Record<string, number[]>;
+    if (folded.size) all[noteId] = [...folded];
+    else delete all[noteId];
+    localStorage.setItem(FOLD_STORE, JSON.stringify(all));
+  } catch {
+    /* private mode or full: folds just aren't remembered */
+  }
+}
+
+interface Checklist {
+  index: number;
+  pos: number;
+  node: PMNode;
+  /** The checked items at its bottom, and where the first of them starts. */
+  done: { pos: number; node: PMNode }[];
+}
+
+/** The note's checklists (not ones inside another checklist), each with the checked items at its bottom. */
+function checklists(doc: PMNode): Checklist[] {
+  const out: Checklist[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name !== "taskList") return true;
+    const items: { pos: number; node: PMNode }[] = [];
+    node.forEach((item, off) => items.push({ pos: pos + 1 + off, node: item }));
+    let i = items.length;
+    while (i > 0 && items[i - 1].node.attrs.checked) i--;
+    out.push({ index: out.length, pos, node, done: items.slice(i) });
+    return false;
   });
-  return Object.keys(counts)
-    .sort()
-    .map((k) => `${k}:${counts[k]}`)
-    .join(",");
+  return out;
+}
+
+/** The folded checklist whose hidden items hold `pos`, if any. */
+function foldedAt(state: EditorState, pos: number, sink: boolean): number | null {
+  const fold = foldKey.getState(state);
+  if (!fold?.folded.size || !sink) return null;
+  for (const c of checklists(state.doc)) {
+    if (!fold.folded.has(c.index)) continue;
+    for (const d of c.done) {
+      if (pos > d.pos && pos < d.pos + d.node.nodeSize && !(d.node.firstChild && fold.linger.has(d.node.firstChild))) return c.index;
+    }
+  }
+  return null;
+}
+
+function foldRow(index: number, count: number, folded: boolean) {
+  return (view: EditorView) => {
+    const row = document.createElement("div");
+    row.className = "li-fold-row" + (folded ? " folded" : "");
+    row.contentEditable = "false";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.command = "list.foldCompleted";
+    btn.setAttribute("aria-expanded", String(!folded));
+    btn.title = folded ? "Show completed items" : "Hide completed items";
+    btn.innerHTML =
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>' +
+      `<span>${folded ? "✓ " : ""}${count} completed</span>`;
+    btn.addEventListener("mousedown", (e) => e.preventDefault());
+    btn.addEventListener("click", () => view.dispatch(view.state.tr.setMeta(foldKey, { toggle: index } satisfies FoldMeta)));
+    row.append(btn);
+    return row;
+  };
+}
+
+// ---------- Pasting ---------------------------------------------------------
+
+/** A line that starts like Markdown: a bullet, number, checkbox or heading. */
+const MARKDOWN_LINE = /^\s*(?:[-*+•]\s+|\d+[.)]\s+|#{1,3}\s+|\[[ xX]?\]\s+)/;
+/** Clipboard HTML with structure of its own (a web page's list, a Word document): pasted as it is. */
+const RICH_HTML = /<(?:li|ul|ol|h[1-6]|table|blockquote|pre)\b/i;
+
+interface Line {
+  text: string;
+  checked: boolean | null;
+  priority: Priority | null;
+  /** It had a bullet, number, checkbox or flag in front. */
+  marked: boolean;
+}
+
+export function parseLine(raw: string): Line {
+  let s = raw.trim();
+  let checked: boolean | null = null;
+  let priority: Priority | null = null;
+  let marked = false;
+  let m: RegExpExecArray | null;
+  if ((m = /^(?:[-*+•]\s*)?\[([ xX✓✔]?)\]\s*/u.exec(s))) {
+    checked = /\S/.test(m[1]);
+    s = s.slice(m[0].length);
+    marked = true;
+  } else if ((m = /^([☐☑✅✔✓])️?\s*/u.exec(s))) {
+    checked = m[1] !== "☐";
+    s = s.slice(m[0].length);
+    marked = true;
+  } else if ((m = /^(?:[-*+•◦▪‣]|\d+[.)])\s+/u.exec(s))) {
+    s = s.slice(m[0].length);
+    marked = true;
+  }
+  for (const p of PRIORITIES) {
+    if (s.startsWith(PRIORITY_EMOJI[p])) {
+      priority = p;
+      s = s.slice(PRIORITY_EMOJI[p].length).trimStart();
+      marked = true;
+      break;
+    }
+  }
+  return { text: s, checked, priority, marked };
+}
+
+/** Pastes lines into a list as items, and Markdown elsewhere as rich text. False: paste as usual. */
+function paste(view: EditorView, event: ClipboardEvent): boolean {
+  const data = event.clipboardData;
+  if (!data) return false;
+  const html = data.getData("text/html");
+  if (/data-pm-slice/.test(html) || RICH_HTML.test(html)) return false;
+  const text = data.getData("text/plain");
+  if (!text.trim()) return false;
+  const { state } = view;
+  const { $from, from, to } = state.selection;
+  if ($from.parent.type.spec.code) return false;
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const item = findItem(state.doc, from);
+
+  if (item && findItem(state.doc, to)?.pos === item.pos) {
+    const parsed = lines.filter((l) => l.trim()).map(parseLine);
+    if (parsed.length < 2 && !parsed[0]?.marked) return false;
+    const { schema } = state;
+    const type = item.node.type;
+    const nodes = parsed.map((l) =>
+      type.create(
+        { ...(type.name === "taskItem" ? { checked: !!l.checked } : {}), priority: l.priority },
+        schema.nodes.paragraph.create(null, l.text ? schema.text(l.text) : null),
+      ),
+    );
+    // The first line goes into this item and the last takes the text after the cursor, as when pasting copied items.
+    const tr = state.tr.replaceSelection(new Slice(Fragment.fromArray(nodes), 2, 2));
+    if (item.node.childCount === 1 && !item.node.textContent) {
+      const first = parsed[0];
+      tr.setNodeMarkup(item.pos, null, {
+        ...item.node.attrs,
+        priority: first.priority,
+        ...(type.name === "taskItem" ? { checked: !!first.checked } : {}),
+      });
+    }
+    view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
+    return true;
+  }
+
+  if (!item && lines.some((l) => MARKDOWN_LINE.test(l))) {
+    view.pasteHTML(markdownToHtml(text));
+    return true;
+  }
+  return false;
 }
 
 // ---------- Extension -------------------------------------------------------
 
 export const ListTools = Extension.create<ListToolsOptions>({
   name: "listTools",
+  // Ahead of the list extensions, so its input rules and paste handling come first.
+  priority: 900,
 
   addOptions() {
-    return { sinkChecked: () => true, onOpenMenu: () => {} };
+    return { sinkChecked: () => true, onOpenMenu: () => {}, noteId: null };
   },
 
   addGlobalAttributes() {
@@ -194,54 +644,103 @@ export const ListTools = Extension.create<ListToolsOptions>({
   },
 
   addCommands() {
+    const sink = () => this.options.sinkChecked();
     return {
       setItemPriority:
         (priority, pos) =>
-        ({ tr, dispatch }) => {
-          const item = findItem(tr.doc, tr.selection.from, pos);
-          if (!item) return false;
-          if (dispatch) tr.setNodeAttribute(item.pos, "priority", priority);
+        ({ tr, state, dispatch }) => {
+          const items = selectedItems(state, pos);
+          if (!items.length) return false;
+          if (dispatch) for (const i of items) tr.setNodeAttribute(i.pos, "priority", priority);
           return true;
         },
       toggleItemPriority:
         (priority, pos) =>
-        ({ tr, commands }) => {
-          const item = findItem(tr.doc, tr.selection.from, pos);
-          if (!item) return false;
-          return commands.setItemPriority(item.node.attrs.priority === priority ? null : priority, item.pos);
+        ({ state, commands }) => {
+          const items = selectedItems(state, pos);
+          if (!items.length) return false;
+          const all = items.every((i) => i.node.attrs.priority === priority);
+          return commands.setItemPriority(all ? null : priority, pos);
         },
       moveListItem:
         (dir, pos) =>
-        ({ tr, dispatch }) => {
-          const item = findItem(tr.doc, tr.selection.from, pos);
-          if (!item) return false;
-          const [lo, hi] = groupRange(item.list, item.index, this.options.sinkChecked());
-          const target = { up: item.index - 1, down: item.index + 1, top: lo, bottom: hi }[dir];
-          if (target < lo || target > hi || target === item.index) return false;
-          if (dispatch) {
-            moveTo(tr, item, target);
-            tr.scrollIntoView();
-          }
+        ({ tr, state, dispatch }) => {
+          const b = selectedBlock(state, pos);
+          if (!b || !moveBlock(dispatch ? tr : null, b, dir, sink())) return false;
+          if (dispatch) tr.scrollIntoView();
           return true;
         },
       deleteListItem:
         (pos) =>
-        ({ tr, dispatch }) => {
-          const item = findItem(tr.doc, tr.selection.from, pos);
-          if (!item) return false;
+        ({ tr, state, dispatch }) => {
+          const b = selectedBlock(state, pos);
+          if (!b) return false;
           if (dispatch) {
-            // A list can't be empty, so deleting its only item removes the list.
-            if (item.list.childCount === 1) tr.delete(item.listPos, item.listPos + item.list.nodeSize);
-            else tr.delete(item.pos, item.pos + item.node.nodeSize);
+            // A list can't be empty, so deleting all its items removes the list.
+            const items = children(b.list);
+            const start = b.listPos + 1 + items.slice(0, b.from).reduce((s, n) => s + n.nodeSize, 0);
+            const end = start + items.slice(b.from, b.to + 1).reduce((s, n) => s + n.nodeSize, 0);
+            const head = tr.selection.head;
+            if (b.from === 0 && b.to === items.length - 1) tr.delete(b.listPos, b.listPos + b.list.nodeSize);
+            else tr.delete(start, end);
+            if (head > start && head < end) cursorBefore(tr, head);
           }
+          return true;
+        },
+      turnListInto:
+        (kind, pos) =>
+        ({ tr, state, dispatch }) => {
+          const b = turnIntoBlock(state, pos);
+          if (!b || listKindOf(b.list) === kind) return false;
+          if (dispatch) turnInto(tr, kind, b);
+          return true;
+        },
+      setChecklistChecked:
+        (checked, pos) =>
+        ({ tr, state, dispatch }) => {
+          const list = checklistAt(state, pos);
+          if (!list) return false;
+          let changed = false;
+          list.node.descendants((n, p) => {
+            if (n.type.name === "taskItem" && !!n.attrs.checked !== checked) {
+              changed = true;
+              if (dispatch) tr.setNodeAttribute(list.pos + 1 + p, "checked", checked);
+            }
+            return true;
+          });
+          return changed;
+        },
+      deleteCheckedItems:
+        (pos) =>
+        ({ tr, state, dispatch }) => {
+          const list = checklistAt(state, pos);
+          if (!list) return false;
+          const ranges = checkedRanges(list.node, list.pos);
+          if (!ranges.length) return false;
+          if (dispatch) {
+            const head = tr.selection.head;
+            const gone = ranges.some(([from, to]) => head > from && head < to);
+            for (const [from, to] of [...ranges].reverse()) tr.delete(from, to);
+            if (gone) cursorBefore(tr, head);
+          }
+          return true;
+        },
+      toggleCompletedFold:
+        (pos) =>
+        ({ tr, state, dispatch }) => {
+          const list = checklistAt(state, pos);
+          if (!list || !sink()) return false;
+          const c = checklists(state.doc).find((x) => x.pos === list.pos);
+          if (!c || (!c.done.length && !foldKey.getState(state)?.folded.has(c.index))) return false;
+          if (dispatch) tr.setMeta(foldKey, { toggle: c.index } satisfies FoldMeta);
           return true;
         },
     };
   },
 
   addInputRules() {
-    // At the start of a list item: "!!! " = red, "!! " = yellow, "! " = green.
     return [
+      // At the start of a list item: "!!! " = red, "!! " = yellow, "! " = green.
       new InputRule({
         find: /^(!{1,3})\s$/,
         handler: ({ state, range, match }) => {
@@ -252,24 +751,182 @@ export const ListTools = Extension.create<ListToolsOptions>({
           state.tr.delete(range.from, range.to).setNodeAttribute($from.before(d), "priority", priority);
         },
       }),
+      // "- ", "1. " or "[ ] " at the start of a list's only item turns the list into that kind ("- [ ] "
+      // makes a checklist). In a longer list they start a list inside the item, as usual.
+      new InputRule({
+        find: /^\s*(?:([-+*])|(\d+)\.|\[([ xX]?)\])\s$/,
+        handler: ({ state, range, match }) => {
+          const $from = state.doc.resolve(range.from);
+          const d = $from.depth - 1;
+          if (d < 2 || !ITEM_TYPES.has($from.node(d).type.name) || $from.index(d) !== 0) return null;
+          const list = $from.node(d - 1);
+          const kind: ListKind = match[1] ? "bullets" : match[2] ? "numbered" : "checklist";
+          if (list.childCount !== 1 || listKindOf(list) === kind) return null;
+          const tr = state.tr;
+          const listPos = $from.before(d - 1);
+          tr.delete(range.from, range.to);
+          turnInto(tr, kind, { listPos, list: tr.doc.nodeAt(listPos)!, from: 0, to: 0 });
+          if (kind === "checklist" && match[3]?.toLowerCase() === "x") tr.setNodeAttribute(listPos + 1, "checked", true);
+          if (kind === "numbered" && match[2] !== "1") tr.setNodeAttribute(listPos, "start", Number(match[2]));
+        },
+      }),
     ];
   },
 
   addProseMirrorPlugins() {
     const opts = this.options;
+    const editor = this.editor;
+    let motion: ListMotion | null = null;
+    let foldView: { lingerTimer?: ReturnType<typeof setTimeout> } = {};
     return [
-      // Keep lists sorted whenever a flag or checkbox changes (not on ordinary typing,
-      // and not when a synced version replaces the note).
+      // Keep lists sorted after every change made here: a flag or a check, and also an indent, an
+      // outdent or a paste that puts an item among others of another kind. (Not when another device's
+      // version replaces the note.) A list already in order costs one pass. Plays the move.
       new Plugin({
         key: new PluginKey("listSort"),
         appendTransaction: (trs, oldState, newState) => {
-          if (!trs.some((t) => t.docChanged && !t.getMeta("preventUpdate"))) return null;
-          if (flagSignature(oldState.doc) === flagSignature(newState.doc)) return null;
-          const tr = newState.tr;
-          sortAllLists(tr, opts.sinkChecked());
-          return tr.docChanged ? tr : null;
+          const changed = trs.some((t) => t.docChanged);
+          if (!changed) return null;
+          const local = trs.some((t) => t.docChanged && !t.getMeta("preventUpdate") && !t.getMeta(REMOTE));
+          let tr: Transaction | null = null;
+          if (local) {
+            const sorting = newState.tr;
+            if (sortAllLists(sorting, opts.sinkChecked())) tr = sorting.setMeta("listSort", true);
+            // Undo and redo put items back where they were, which needs no animation.
+            const undoing = trs.some((t) => t.getMeta("history$"));
+            if (!undoing && checkedCount(newState.doc) > checkedCount(oldState.doc)) haptic.success();
+            if (tr && !undoing) motion?.capture(trs, oldState, newState, true);
+          }
+          // Something else changed while items are moving: they carry on from where they are.
+          if (!tr && motion?.active) motion.capture(trs, oldState, newState, false);
+          return tr;
+        },
+        view: (view) => {
+          motion = new ListMotion(view);
+          return {
+            update: () => motion?.play(),
+            destroy: () => motion?.cancel(),
+          };
         },
       }),
+
+      // Fold the checked items at the bottom of a checklist into one row.
+      new Plugin<FoldState>({
+        key: foldKey,
+        state: {
+          init: () => ({ folded: loadFolds(opts.noteId), linger: new Set(), sink: opts.sinkChecked() }),
+          apply: (tr, prev, oldState, newState) => {
+            const meta = tr.getMeta(foldKey) as FoldMeta | undefined;
+            let { folded, linger } = prev;
+            if (meta && "toggle" in meta) {
+              folded = new Set(folded);
+              if (folded.has(meta.toggle)) folded.delete(meta.toggle);
+              else folded.add(meta.toggle);
+              saveFolds(opts.noteId, folded);
+            } else if (meta && "unfold" in meta) {
+              folded = new Set(folded);
+              folded.delete(meta.unfold);
+              saveFolds(opts.noteId, folded);
+            } else if (meta && "lingerDone" in meta) {
+              linger = new Set();
+            }
+            if (tr.docChanged && folded.size && opts.sinkChecked()) {
+              // Items that just joined a folded run stay visible while they move there.
+              const was = new Set<PMNode>();
+              for (const c of checklists(oldState.doc)) if (folded.has(c.index)) for (const d of c.done) if (d.node.firstChild) was.add(d.node.firstChild);
+              for (const c of checklists(newState.doc)) {
+                if (!folded.has(c.index)) continue;
+                for (const d of c.done) {
+                  const p = d.node.firstChild;
+                  if (p && !was.has(p) && !linger.has(p)) linger = new Set(linger).add(p);
+                }
+              }
+            }
+            const sink = opts.sinkChecked();
+            return folded === prev.folded && linger === prev.linger && sink === prev.sink ? prev : { folded, linger, sink };
+          },
+        },
+        appendTransaction: (trs, _old, state) => {
+          const index = foldedAt(state, state.selection.head, opts.sinkChecked());
+          if (index === null) return null;
+          // The item holding the cursor was checked and folded away: the cursor goes to the last item
+          // still showing. Otherwise the cursor was put there (by Undo, say): show the items.
+          const lingered = (t: Transaction) => {
+            const meta = t.getMeta(foldKey) as FoldMeta | undefined;
+            return !!meta && "lingerDone" in meta;
+          };
+          if (trs.some((t) => t.docChanged || lingered(t))) {
+            const c = checklists(state.doc)[index];
+            const first = c.done.find((d) => !(d.node.firstChild && foldKey.getState(state)?.linger.has(d.node.firstChild)));
+            if (first) return state.tr.setSelection(Selection.near(state.doc.resolve(first.pos), -1));
+          }
+          return state.tr.setMeta(foldKey, { unfold: index } satisfies FoldMeta);
+        },
+        props: {
+          decorations(state) {
+            const fold = foldKey.getState(state);
+            if (!fold || !opts.sinkChecked()) return null;
+            const decos: Decoration[] = [];
+            for (const c of checklists(state.doc)) {
+              if (!c.done.length) continue;
+              const folded = fold.folded.has(c.index);
+              decos.push(
+                Decoration.widget(c.done[0].pos, foldRow(c.index, c.done.length, folded), {
+                  key: `fold-${c.index}-${c.done.length}-${folded}`,
+                  side: -1,
+                  ignoreSelection: true,
+                  stopEvent: () => true,
+                }),
+              );
+              if (!folded) continue;
+              for (const d of c.done) {
+                if (d.node.firstChild && fold.linger.has(d.node.firstChild)) continue;
+                decos.push(Decoration.node(d.pos, d.pos + d.node.nodeSize, { class: "li-folded" }));
+              }
+            }
+            return decos.length ? DecorationSet.create(state.doc, decos) : null;
+          },
+        },
+        view: () => ({
+          update: (view) => {
+            // Hide the lingering items once their move has played.
+            const fold = foldKey.getState(view.state);
+            if (fold?.linger.size && !foldView.lingerTimer) {
+              foldView.lingerTimer = setTimeout(() => {
+                foldView.lingerTimer = undefined;
+                if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(foldKey, { lingerDone: true } satisfies FoldMeta));
+              }, HOLD + SLIDE + 60);
+            }
+          },
+          destroy: () => {
+            clearTimeout(foldView.lingerTimer);
+            foldView = {};
+          },
+        }),
+      }),
+
+      // Paste lines as items; ⌘-click a checkbox to check or uncheck the whole checklist.
+      new Plugin({
+        key: new PluginKey("listInput"),
+        props: {
+          handlePaste: (view, event) => paste(view, event),
+          handleDOMEvents: {
+            click: (view, event) => {
+              if (!(isMac ? event.metaKey : event.ctrlKey) || !view.editable) return false;
+              const label = (event.target as HTMLElement).closest?.('ul[data-type="taskList"] > li > label');
+              const li = label?.parentElement;
+              if (!li || !view.dom.contains(li)) return false;
+              const pos = itemPosOf(view, li);
+              const node = pos === null ? null : view.state.doc.nodeAt(pos);
+              if (pos === null || !node) return false;
+              event.preventDefault();
+              editor.chain().focus(undefined, { scrollIntoView: false }).setChecklistChecked(!node.attrs.checked, pos).run();
+              return true;
+            },
+          },
+        },
+      }),
+
       new Plugin<number | null>({
         key: handleKey,
         // The position of the item being dragged, so it can be faded via a decoration
@@ -288,7 +945,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
             const pos = handleKey.getState(state);
             const node = pos == null ? null : state.doc.nodeAt(pos);
             if (pos != null && node) decos.push(Decoration.node(pos, pos + node.nodeSize, { class: "li-dragging" }));
-            // On touch screens the handle covers the bullet of the item being edited (see place()),
+            // On touch screens the handle covers the bullet of the item being edited (see listHandle.ts),
             // so that bullet is hidden while it does.
             const item = findItem(state.doc, state.selection.from);
             if (item) decos.push(Decoration.node(item.pos, item.pos + item.node.nodeSize, { class: "li-cursor" }));
@@ -301,205 +958,27 @@ export const ListTools = Extension.create<ListToolsOptions>({
   },
 });
 
-// ---------- Drag handle -----------------------------------------------------
+export const handleKey = new PluginKey<number | null>("listHandle");
 
-const handleKey = new PluginKey<number | null>("listHandle");
-const touchScreen = window.matchMedia("(pointer: coarse)");
-/** Distance from an item's top to the middle of its first line of text. */
-const FIRST_LINE_MIDDLE = 13;
-
-/**
- * One floating grip, placed beside the hovered list item (or the item holding the
- * cursor, which is how it shows up on touch screens). Dragging it reorders the item
- * within its group; a click or tap opens the item menu.
- */
-class HandleView {
-  private handle = document.createElement("button");
-  private line = document.createElement("div");
-  private container: HTMLElement;
-  private hoverLi: HTMLElement | null = null;
-  private current: { li: HTMLElement; pos: number } | null = null;
-  private drag: { pointerId: number; startY: number; active: boolean; slot: number | null } | null = null;
-
-  constructor(
-    private view: EditorView,
-    private opts: ListToolsOptions,
-  ) {
-    this.container = view.dom.parentElement!;
-    // The handle and drop line are placed relative to the container. (Not via a class: React owns the
-    // container's className and would drop one added here.)
-    if (getComputedStyle(this.container).position === "static") this.container.style.position = "relative";
-    this.handle.type = "button";
-    this.handle.className = "li-handle";
-    this.handle.setAttribute("aria-label", "Drag to reorder, or click for options");
-    this.handle.tabIndex = -1;
-    this.handle.innerHTML =
-      '<svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true">' +
-      [3, 8, 13].map((y) => `<circle cx="2.5" cy="${y}" r="1.4"/><circle cx="7.5" cy="${y}" r="1.4"/>`).join("") +
-      "</svg>";
-    this.line.className = "li-drop-line";
-    this.container.append(this.handle, this.line);
-
-    view.dom.addEventListener("mousemove", this.onHover);
-    this.container.addEventListener("mouseleave", this.onLeave);
-    this.handle.addEventListener("mousedown", (e) => e.preventDefault()); // keep editor focus
-    this.handle.addEventListener("pointerdown", this.onDown);
-    this.handle.addEventListener("pointermove", this.onMove);
-    this.handle.addEventListener("pointerup", this.onUp);
-    this.handle.addEventListener("pointercancel", this.endDrag);
-    this.place();
-  }
-
-  update() {
-    if (!this.drag) this.place();
-  }
-
-  destroy() {
-    this.view.dom.removeEventListener("mousemove", this.onHover);
-    this.container.removeEventListener("mouseleave", this.onLeave);
-    this.handle.remove();
-    this.line.remove();
-  }
-
-  private onHover = (e: MouseEvent) => {
-    const li = (e.target as HTMLElement).closest?.("li");
-    const next = li && this.view.dom.contains(li) ? (li as HTMLElement) : null;
-    if (next !== this.hoverLi) {
-      this.hoverLi = next;
-      if (!this.drag) this.place();
-    }
-  };
-
-  private onLeave = () => {
-    this.hoverLi = null;
-    if (!this.drag) this.place();
-  };
-
-  /** Finds the document position of the list item rendered as `li`. */
-  private posOf(li: HTMLElement): number | null {
-    let found: number | null = null;
-    this.view.state.doc.descendants((node, pos) => {
-      if (found !== null) return false;
-      if (ITEM_TYPES.has(node.type.name) && this.view.nodeDOM(pos) === li) found = pos;
-      return true;
-    });
-    return found;
-  }
-
-  private place() {
-    const { state } = this.view;
-    let target: { li: HTMLElement; pos: number } | null = null;
-    if (this.view.editable) {
-      if (this.hoverLi && this.hoverLi.isConnected) {
-        const pos = this.posOf(this.hoverLi);
-        if (pos !== null) target = { li: this.hoverLi, pos };
-      }
-      if (!target && this.view.hasFocus()) {
-        const item = findItem(state.doc, state.selection.from);
-        const li = item && (this.view.nodeDOM(item.pos) as HTMLElement | null);
-        if (item && li) target = { li, pos: item.pos };
-      }
-    }
-    this.current = target;
-    if (!target) {
-      this.handle.classList.remove("visible");
-      return;
-    }
-    const c = this.container.getBoundingClientRect();
-    const list = target.li.parentElement!.getBoundingClientRect();
-    const li = target.li.getBoundingClientRect();
-    // With a mouse it sits in the margin left of the list. A phone has no such margin (it would be at
-    // the screen edge, where swipes go), so there it sits in the item's own indent, over its bullet.
-    const left = touchScreen.matches ? li.left - this.handle.offsetWidth - 2 : list.left - 22;
-    this.handle.style.left = `${left - c.left}px`;
-    this.handle.style.top = `${li.top - c.top + FIRST_LINE_MIDDLE - this.handle.offsetHeight / 2}px`;
-    this.handle.classList.add("visible");
-  }
-
-  private onDown = (e: PointerEvent) => {
-    if (!this.current || e.button !== 0) return;
-    e.preventDefault();
-    this.handle.setPointerCapture(e.pointerId);
-    this.drag = { pointerId: e.pointerId, startY: e.clientY, active: false, slot: null };
-  };
-
-  /** The items this one may be dropped among: siblings in the same flag/checked group. */
-  private dragContext() {
-    if (!this.current) return null;
-    const item = findItem(this.view.state.doc, 0, this.current.pos);
-    if (!item) return null;
-    const [lo, hi] = groupRange(item.list, item.index, this.opts.sinkChecked());
-    const listEl = this.view.nodeDOM(item.listPos) as HTMLElement | null;
-    if (!listEl) return null;
-    const lis = Array.from(listEl.children).filter((n) => n.tagName === "LI") as HTMLElement[];
-    return { item, lo, hi, lis, listEl };
-  }
-
-  private onMove = (e: PointerEvent) => {
-    const d = this.drag;
-    if (!d || e.pointerId !== d.pointerId) return;
-    if (!d.active && Math.abs(e.clientY - d.startY) < 4) return;
-    const ctx = this.dragContext();
-    if (!ctx) return;
-    if (!d.active) {
-      d.active = true;
-      document.body.classList.add("list-dragging");
-      this.view.dispatch(this.view.state.tr.setMeta(handleKey, { dragPos: ctx.item.pos }));
-    }
-    // Slot k = "before item k" (k = length means after the last one), limited to the group.
-    let slot = ctx.lis.length;
-    for (let k = 0; k < ctx.lis.length; k++) {
-      const r = ctx.lis[k].getBoundingClientRect();
-      if (e.clientY < r.top + r.height / 2) {
-        slot = k;
-        break;
-      }
-    }
-    slot = Math.max(ctx.lo, Math.min(ctx.hi + 1, slot));
-    d.slot = slot;
-    const c = this.container.getBoundingClientRect();
-    const ref = ctx.lis[Math.min(slot, ctx.lis.length - 1)].getBoundingClientRect();
-    const y = slot < ctx.lis.length ? ref.top : ref.bottom;
-    const list = ctx.listEl.getBoundingClientRect();
-    this.line.style.top = `${y - c.top - 1}px`;
-    this.line.style.left = `${list.left - c.left}px`;
-    this.line.style.width = `${list.width}px`;
-    this.line.classList.add("visible");
-    this.handle.style.top = `${e.clientY - c.top - this.handle.offsetHeight / 2}px`;
-  };
-
-  private onUp = (e: PointerEvent) => {
-    const d = this.drag;
-    if (!d || e.pointerId !== d.pointerId) return;
-    const current = this.current;
-    if (d.active) {
-      const ctx = this.dragContext();
-      if (ctx && d.slot !== null) {
-        const target = d.slot > ctx.item.index ? d.slot - 1 : d.slot;
-        const tr = this.view.state.tr.setMeta(handleKey, { dragPos: null });
-        moveTo(tr, ctx.item, target);
-        this.view.dispatch(tr);
-      }
-      this.endDrag();
-    } else {
-      this.endDrag();
-      if (current) this.opts.onOpenMenu(current.pos, this.handle.getBoundingClientRect());
-    }
-  };
-
-  private endDrag = () => {
-    this.drag = null;
-    this.line.classList.remove("visible");
-    document.body.classList.remove("list-dragging");
-    if (handleKey.getState(this.view.state) != null) {
-      this.view.dispatch(this.view.state.tr.setMeta(handleKey, { dragPos: null }));
-    }
-    this.place();
-  };
+/** The document position of the list item rendered as `li`. */
+export function itemPosOf(view: EditorView, li: Element): number | null {
+  let found: number | null = null;
+  view.state.doc.descendants((node, pos) => {
+    if (found !== null) return false;
+    if (ITEM_TYPES.has(node.type.name) && view.nodeDOM(pos) === li) found = pos;
+    return true;
+  });
+  return found;
 }
 
-/** Exposed for the format bar: the flag of the item holding the cursor. */
-export function currentItemPriority(state: EditorState): Priority | null | undefined {
-  const item = findItem(state.doc, state.selection.from);
-  return item ? ((item.node.attrs.priority as Priority | null) ?? null) : undefined;
+/**
+ * The checked items at the bottom of the checklist holding the cursor: how many, and whether they're
+ * folded away. Null outside a checklist, with none, or when checked items don't sink.
+ */
+export function completedFold(state: EditorState): { count: number; folded: boolean } | null {
+  const list = checklistAt(state);
+  if (!list || !foldKey.getState(state)?.sink) return null;
+  const c = checklists(state.doc).find((x) => x.pos === list.pos);
+  const folded = !!c && !!foldKey.getState(state)?.folded.has(c.index);
+  return c && (c.done.length || folded) ? { count: c.done.length, folded } : null;
 }

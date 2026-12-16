@@ -692,7 +692,63 @@ The original list:
 - **Done when:** every action in the app can be done by mouse, keyboard and palette (a Playwright test walks
   the registry and checks each command has a visible path).
 
-### Phase 3 — Lists (≈ 2 weeks)
+### Phase 3 — Lists (≈ 2 weeks) — done Dec 16, 2026
+
+What shipped, and where it differs from the list below:
+
+- **Typing:** `- `, `* `, `1. `, `[ ] `, `[x] ` and `!!! ` / `!! ` / `! `. In a list's only item, another list's
+  marker turns the list into that kind (`[ ] ` in a lone bullet makes a checklist). Return on an empty item
+  leaves the list and Backspace at an item's start outdents, then makes a paragraph: TipTap already did both;
+  they're now tested.
+- **Paste:** lines pasted into a list become items of that list, whatever they started with (`- [ ]`, `[x]`,
+  ☐ ☑ ✅, `•`, `-`, `1.`, `1)`, 🔴 🟡 🟢). Markdown pasted outside a list becomes rich text. Copying within
+  Quill and rich HTML (lists, tables, headings) paste as before.
+- **Turn Into:** ⌘K "Turn List Into…", the Mac Format menu, and four buttons in the item menu. It turns the
+  whole list, or with several items selected only those (the list splits; numbering carries on). Flags stay;
+  checks stay only from checklist to checklist. A list button on its own kind still turns the items back into
+  paragraphs.
+- **Checking:** click, ⇧⌘U or ⌘↵, on every item the selection touches. ⌘-click a checkbox (Ctrl-click off the
+  Mac) checks or unchecks the whole list. Check All, Uncheck All and Delete Checked Items are in the item menu,
+  ⌘K and Format ▸ Checklist on the Mac, each one undo step. Delete Checked keeps an item that has an unchecked
+  sub-item, and moves the cursor to the line above when its item goes.
+- **Selection-wide:** flag, check, move (⌥⌘↑/↓ moves the selected run together, within its flag group) and
+  delete.
+- **Animated sorting:** the note sorts at once, in the same undo step as the check or flag; only the screen
+  waits. Items hold for 700 ms, then slide for 320 ms (Web Animations; inline styles would be read back by
+  ProseMirror as edits). A check during the hold restarts it, so items checked in a row move together.
+  Keyboard and drag moves are instant. With Reduce Motion they wait, then jump.
+- **`reorderList`** keeps the longest run of items already in order and moves only the others. Sorting now
+  runs after every local change, not only when the number of flagged or checked items changes, so an indent,
+  outdent or paste can't leave a flagged item below unflagged ones (where it also couldn't be dragged). It
+  skips remote changes (sync sets a `quill:remote` flag on the transaction) and doesn't animate undo.
+- **Collapse completed:** a "✓ N completed" row under a checklist's checked items folds them away, per list
+  and per device. Hide/Show Completed is also in the item menu, ⌘K and the Mac menu. It shows only when
+  "Move checked items to bottom" is on. An item checked in a folded list slides down first, then folds; the
+  cursor never stays in a hidden item.
+- **Progress:** "3 of 7 done" with a ring in the note header while the cursor is in a checklist ("3/7" on
+  phones, where the header is full).
+- **Keyboard pick-up:** "Move Item with Arrow Keys" (⌘K, the item menu, the Mac List Item menu) focuses the
+  item's grip. Space picks up and drops, ↑/↓ move the drop line, Return drops, Escape puts it back; a screen
+  reader hears each step. It's a command, not a Tab stop, because Tab indents inside lists.
+- **iPhone:** swipe an item right to indent and left to outdent, with a haptic tick as the swipe passes the
+  point where it acts. At the top level a left swipe springs back instead of turning the item into a
+  paragraph. Long-press a checkbox (450 ms) to drag; the grip sits over the bullet, at least 16 px from the
+  screen edge. The keyboard toolbar gains Move Up and Move Down. Haptics (`@capacitor/haptics` 8): lift, a tick
+  per slot, success on a check, warning on a delete.
+- **Fixed on the way:** a new note opened on a phone threw "Applying a mismatched transaction" and its cursor
+  didn't go to the end (TipTap's autofocus focuses the page part-way through its own transaction).
+- **Tests:** `npm run e2e` grows from 2 tests to 7. New: the 20-item shopping list by keyboard (paste, flag,
+  move, check, Delete Checked with Undo, Check All, Turn Into); typing and pasting; a checked item's hold and
+  slide; pick-up, fold, ⌘-click and partial Turn Into; and on a phone, swipes and a long-press drag (real touch
+  events through Chrome's DevTools protocol). They found the long-press drag dropping nothing and folded items
+  still showing.
+- **Checked on the iPhone simulator** (iOS 27.2): typing `[ ] `, swipes both ways, long-press drag, checking
+  (hold, slide, fold row), the "1/4" chip, and a new note opening with the cursor in it. One swipe of four,
+  the first after opening a note, did nothing; not reproduced since. **Not checked:** haptics (the simulator
+  has none) and a real device.
+- **Deferred:** Turn Into from the slash menu and the Aa panel (both Phase 4).
+
+The original list:
 
 - Everything in §6.3 P1: typed shortcuts, paste-lines-as-items, Turn into, check/uncheck all, ⌘-click toggle all,
   Delete Checked, selection-wide commands, animated sorting with settle delay.

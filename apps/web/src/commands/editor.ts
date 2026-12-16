@@ -10,8 +10,23 @@
  */
 import type { Editor } from "@tiptap/react";
 import * as I from "../icons";
-import { findItem, currentItemPriority, type MoveDir, type Priority } from "../listTools";
+import {
+  LIST_KINDS,
+  LIST_KIND_NAMES,
+  checklistAt,
+  checklistCounts,
+  completedFold,
+  currentItemPriority,
+  findItem,
+  listKindOf,
+  selectedItems,
+  type ListKind,
+  type MoveDir,
+  type Priority,
+} from "../listTools";
+import { pickUpItem } from "../listHandle";
 import { checklistItems, currentItemType, toggleChecked } from "../editorKeys";
+import { haptic } from "../haptics";
 import { isMac } from "../platform";
 import { focusPane, isMobile } from "../panes";
 import type { Command, CommandContext } from "./registry";
@@ -21,6 +36,39 @@ const chain = (ctx: CommandContext) => ed(ctx).chain().focus();
 const hasEditor = (ctx: CommandContext) => !!ctx.editor;
 const inItem = (ctx: CommandContext) => !!ctx.editor && !!findItem(ctx.editor.state.doc, ctx.editor.state.selection.from);
 const itemType = (ctx: CommandContext) => (ctx.editor ? currentItemType(ctx.editor.state) : undefined);
+/** The kind of the innermost list holding the cursor. */
+const listKind = (ctx: CommandContext): ListKind | undefined => {
+  const item = ctx.editor && findItem(ctx.editor.state.doc, ctx.editor.state.selection.from);
+  return item ? listKindOf(item.list) : undefined;
+};
+/** How many items the checklist holding the cursor has, and how many are checked. */
+const counts = (ctx: CommandContext) => {
+  const list = ctx.editor && checklistAt(ctx.editor.state);
+  return list ? checklistCounts(list.node) : null;
+};
+
+/**
+ * A list style button or key: makes a list, turns the list it's in into this kind (all of it, or just
+ * the selected items), or in a list of this kind already, turns the selected items back into text.
+ */
+function listStyle(id: string, kind: Exclude<ListKind, "plain">, title: string, key: string, icon: Command["icon"], toggle: (e: Editor) => boolean, keywords?: string): Command {
+  return {
+    id,
+    title,
+    group: "List",
+    keys: [key],
+    editor: true,
+    icon,
+    keywords,
+    when: hasEditor,
+    checked: (ctx) => listKind(ctx) === kind,
+    run: (ctx) => {
+      const current = listKind(ctx);
+      if (current && current !== kind) chain(ctx).turnListInto(kind).run();
+      else toggle(ed(ctx));
+    },
+  };
+}
 
 function style(id: string, title: string, keys: string[], isActive: (e: Editor) => boolean, apply: (ctx: CommandContext) => void): Command {
   return { id, title, group: "Format", keys, editor: true, when: hasEditor, checked: (ctx) => !!ctx.editor && isActive(ctx.editor), run: apply };
@@ -38,6 +86,7 @@ function flag(p: Priority, title: string, key: string): Command {
     keywords: "priority flag",
     when: inItem,
     checked: (ctx) => !!ctx.editor && currentItemPriority(ctx.editor.state) === p,
+    // Every item the selection touches.
     run: (ctx) => void chain(ctx).toggleItemPriority(p).run(),
   };
 }
@@ -67,39 +116,19 @@ export const editorCommands: Command[] = [
   style("format.quote", "Block Quote", ["Mod-'"], (e) => e.isActive("blockquote"), (ctx) => void chain(ctx).toggleBlockquote().run()),
 
   // Lists
+  listStyle("list.bullets", "bullets", "Bulleted List", "Mod-Shift-7", I.ListIcon, (e) => e.chain().focus().toggleBulletList().run()),
+  listStyle("list.numbered", "numbered", "Numbered List", "Mod-Shift-9", I.NumberedList, (e) => e.chain().focus().toggleOrderedList().run()),
+  listStyle("list.checklist", "checklist", "Checklist", "Mod-Shift-l", I.Checklist, (e) => e.chain().focus().toggleTaskList().run(), "todo task"),
   {
-    id: "list.bullets",
-    title: "Bulleted List",
+    id: "list.turnInto",
+    title: "Turn List Into…",
     group: "List",
-    keys: ["Mod-Shift-7"],
     editor: true,
-    icon: I.ListIcon,
-    when: hasEditor,
-    checked: (ctx) => !!ctx.editor?.isActive("bulletList"),
-    run: (ctx) => void chain(ctx).toggleBulletList().run(),
-  },
-  {
-    id: "list.numbered",
-    title: "Numbered List",
-    group: "List",
-    keys: ["Mod-Shift-9"],
-    editor: true,
-    icon: I.NumberedList,
-    when: hasEditor,
-    checked: (ctx) => !!ctx.editor?.isActive("orderedList"),
-    run: (ctx) => void chain(ctx).toggleOrderedList().run(),
-  },
-  {
-    id: "list.checklist",
-    title: "Checklist",
-    group: "List",
-    keys: ["Mod-Shift-l"],
-    editor: true,
-    icon: I.Checklist,
-    keywords: "todo task",
-    when: hasEditor,
-    checked: (ctx) => !!ctx.editor?.isActive("taskList"),
-    run: (ctx) => void chain(ctx).toggleTaskList().run(),
+    keywords: "convert change bullets numbers checklist plain text paragraphs",
+    when: inItem,
+    variants: (ctx) =>
+      LIST_KINDS.filter((k) => k !== listKind(ctx)).map((k) => ({ arg: k, title: `Turn into ${LIST_KIND_NAMES[k]}` })),
+    run: (ctx, arg) => (arg ? void chain(ctx).turnListInto(arg as ListKind).run() : ctx.app.commandBar({ command: "list.turnInto" })),
   },
   {
     id: "list.check",
@@ -111,6 +140,49 @@ export const editorCommands: Command[] = [
     keywords: "tick done complete",
     when: (ctx) => !!ctx.editor && checklistItems(ctx.editor.state).length > 0,
     run: (ctx) => toggleChecked(ed(ctx)),
+  },
+  {
+    id: "list.checkAll",
+    title: "Check All",
+    group: "List",
+    editor: true,
+    keywords: "checklist tick complete done every item",
+    when: (ctx) => {
+      const c = counts(ctx);
+      return !!c && c.done < c.total;
+    },
+    run: (ctx) => void chain(ctx).setChecklistChecked(true).run(),
+  },
+  {
+    id: "list.uncheckAll",
+    title: "Uncheck All",
+    group: "List",
+    editor: true,
+    keywords: "checklist untick reset clear every item",
+    when: (ctx) => !!counts(ctx)?.done,
+    run: (ctx) => void chain(ctx).setChecklistChecked(false).run(),
+  },
+  {
+    id: "list.deleteChecked",
+    title: "Delete Checked Items",
+    group: "List",
+    editor: true,
+    keywords: "checklist remove clear completed done clean up",
+    when: (ctx) => !!counts(ctx)?.done,
+    run: (ctx) => {
+      if (chain(ctx).deleteCheckedItems().run()) haptic.warning();
+    },
+  },
+  {
+    id: "list.foldCompleted",
+    title: (ctx) => (ctx.editor && completedFold(ctx.editor.state)?.folded ? "Show Completed Items" : "Hide Completed Items"),
+    name: "Hide or Show Completed Items",
+    group: "List",
+    editor: true,
+    keywords: "checklist collapse fold expand checked done",
+    when: (ctx) => !!ctx.editor && !!completedFold(ctx.editor.state),
+    checked: (ctx) => !!ctx.editor && !!completedFold(ctx.editor.state)?.folded,
+    run: (ctx) => void chain(ctx).toggleCompletedFold().run(),
   },
   {
     id: "list.indent",
@@ -141,6 +213,15 @@ export const editorCommands: Command[] = [
   move("down", "Move Item Down", [...(isMac ? ["Ctrl-Meta-ArrowDown"] : []), "Mod-Alt-ArrowDown"]),
   move("top", "Move Item to Top", ["Mod-Alt-Shift-ArrowUp"]),
   move("bottom", "Move Item to Bottom", ["Mod-Alt-Shift-ArrowDown"]),
+  {
+    id: "list.pickUp",
+    title: "Move Item with Arrow Keys",
+    group: "List",
+    editor: true,
+    keywords: "pick up drag reorder keyboard",
+    when: inItem,
+    run: (ctx) => pickUpItem(ed(ctx).view),
+  },
   flag("red", "Red Flag", "Mod-Alt-1"),
   flag("yellow", "Yellow Flag", "Mod-Alt-2"),
   flag("green", "Green Flag", "Mod-Alt-3"),
@@ -151,7 +232,7 @@ export const editorCommands: Command[] = [
     keys: ["Mod-Alt-0"],
     editor: true,
     keepKeys: true,
-    when: (ctx) => !!ctx.editor && !!currentItemPriority(ctx.editor.state),
+    when: (ctx) => !!ctx.editor && selectedItems(ctx.editor.state).some((i) => i.node.attrs.priority),
     run: (ctx) => void chain(ctx).setItemPriority(null).run(),
   },
   {
@@ -160,8 +241,11 @@ export const editorCommands: Command[] = [
     group: "List",
     keys: ["Mod-Shift-k"],
     editor: true,
+    keywords: "remove selected items",
     when: inItem,
-    run: (ctx) => void chain(ctx).deleteListItem().run(),
+    run: (ctx) => {
+      if (chain(ctx).deleteListItem().run()) haptic.warning();
+    },
   },
 
   // History. TipTap binds ⌘Z / ⇧⌘Z itself; these are for buttons and labels.

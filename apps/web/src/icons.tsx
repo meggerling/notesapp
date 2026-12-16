@@ -217,3 +217,19 @@ export const Sort = (p: SVGProps<SVGSVGElement>) => (
     <path d="M4 7h16M7 12h10M10 17h4" />
   </svg>
 );
+export const ArrowUp = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </svg>
+);
+export const ArrowDown = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M12 5v14M6 13l6 6 6-6" />
+  </svg>
+);
+/** Plain text: lines with no bullets. */
+export const TextLines = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M4 6h16M4 12h16M4 18h10" />
+  </svg>
+);

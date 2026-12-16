@@ -35,8 +35,6 @@ const SIGNED_IN = {
 const BY_HAND = {
   "edit.undo": "the Undo button on each toast",
   "list.check": "clicking the item's checkbox",
-  "list.move.up": "dragging the item by its handle",
-  "list.move.down": "dragging the item by its handle",
   "editor.leave": "clicking the note list",
 };
 
@@ -133,8 +131,11 @@ async function tourDesktop(page, seen) {
   await collect(page, seen);
   await closeMenus(page);
 
-  // A checklist item: its handle's menu and the format bar's item buttons.
+  // A checklist item: its handle's menu and the format bar's item buttons. With an item checked, the
+  // checklist shows its "1 completed" row.
   await row(page, "Packing").click();
+  await page.locator('.ProseMirror ul[data-type="taskList"] > li', { hasText: "Charger" }).locator("label").click();
+  await page.waitForSelector(".li-fold-row");
   await page.locator(".ProseMirror li p", { hasText: "Passport" }).click();
   await collect(page, seen);
   await page.getByRole("button", { name: "Drag to reorder, or click for options" }).first().click();
@@ -258,6 +259,323 @@ test("the note list works from the keyboard", async () => {
   await page.keyboard.type("Groceries");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector(".editor-pane .ProseMirror h1")?.textContent === "Groceries");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+/** The items of the note's first list, as they are in the document. */
+const listItems = (page) =>
+  page.$$eval(".ProseMirror :is(ul, ol)", (lists) =>
+    lists.length
+      ? Array.from(lists[0].children)
+          .filter((li) => li.tagName === "LI")
+          .map((li) => ({
+            text: (li.querySelector(":scope > div > p, :scope > p")?.textContent ?? "").trim(),
+            checked: li.dataset.checked === "true",
+            flag: li.dataset.priority ?? null,
+          }))
+      : [],
+  );
+const names = async (page) => (await listItems(page)).map((i) => i.text);
+/** Items are moving on screen (the sorting animation; not CSS ones, like a checkmark being drawn). */
+const moving = (page) =>
+  page.evaluate(() =>
+    document
+      .getAnimations()
+      .some((a) => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition) && a.playState === "running" && a.effect?.target?.closest?.(".ProseMirror")),
+  );
+const settle = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition) && a.playState === "running"), null, { timeout: 3000 });
+
+const mod = process.platform === "darwin" ? "Meta" : "Control";
+/** The cursor to the start of the note, then down to item `n` of its list (the title is the first line). */
+async function toItem(page, n) {
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+  for (let i = 0; i <= n; i++) await page.keyboard.press("ArrowDown");
+}
+/** Runs a command from the ⌘K bar by typing its name. */
+async function palette(page, text) {
+  await page.keyboard.press(`${mod}+k`);
+  await page.waitForSelector(".cmd");
+  await page.keyboard.type(text);
+  await page.waitForTimeout(100);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !document.querySelector(".cmd"));
+  // Editing commands put the cursor back in the note (TipTap does it on the next frame), or Move Item
+  // on its handle.
+  await page.waitForFunction(() => !!document.activeElement?.closest(".editor-pane"));
+}
+async function paste(page, text) {
+  await page.evaluate((t) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", t);
+    document.querySelector(".editor-pane .ProseMirror").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+}
+
+test("a 20-item shopping list, by keyboard", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Shopping</h1><p></p>");
+  });
+  await row(page, "Shopping").click();
+  await page.locator(".editor-pane .ProseMirror p").last().click();
+
+  // ⇧⌘L makes a checklist; 20 lines pasted into it become 20 items, whatever they started with.
+  await page.keyboard.press(`${mod}+Shift+l`);
+  const lines = ["- [ ] Milk", "- [x] Eggs", "• Bread", "1. Butter", "🔴 Coffee", "[ ] Apples"];
+  const plain = ["Bananas", "Rice", "Pasta", "Tomatoes", "Onions", "Garlic", "Cheese", "Yogurt", "Cereal", "Tea", "Juice", "Soap", "Shampoo", "Paper towels"];
+  await paste(page, [...lines, ...plain].join("\n"));
+  let items = await listItems(page);
+  assert.equal(items.length, 20);
+  assert.deepEqual(items[0], { text: "Coffee", checked: false, flag: "red" }, "flagged items go to the top");
+  assert.deepEqual(items[19], { text: "Eggs", checked: true, flag: null }, "checked items go to the bottom");
+  assert.deepEqual(items.slice(1, 5).map((i) => i.text), ["Milk", "Bread", "Butter", "Apples"]);
+  await settle(page);
+
+  // ⌥⌘2 flags the item holding the cursor (the last pasted): it rises to the top, and slides there.
+  await page.keyboard.press(`${mod}+Alt+2`);
+  items = await listItems(page);
+  assert.deepEqual(items[1], { text: "Paper towels", checked: false, flag: "yellow" });
+  assert.ok(await moving(page), "a flagged item slides to its place");
+  await settle(page);
+
+  // ⌥⌘↑ moves an item up one place, at once; ⌥⇧⌘↓ to the bottom of its group.
+  await toItem(page, 3); // Bread
+  await page.keyboard.press(`${mod}+Alt+ArrowUp`);
+  assert.deepEqual((await names(page)).slice(2, 4), ["Bread", "Milk"]);
+  assert.ok(!(await moving(page)), "moves from the keyboard are instant");
+  await page.keyboard.press(`${mod}+Alt+Shift+ArrowDown`);
+  assert.equal((await names(page))[18], "Bread");
+
+  // Several items selected: ⇧⌘U checks them all, and they sink together.
+  await toItem(page, 15); // Juice
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press(`${mod}+Shift+u`);
+  items = await listItems(page);
+  assert.deepEqual(items.slice(16).map((i) => [i.text, i.checked]), [["Juice", true], ["Soap", true], ["Shampoo", true], ["Eggs", true]]);
+  assert.ok(await moving(page));
+  await settle(page);
+
+  // ⌘Return checks the item holding the cursor.
+  await toItem(page, 2); // Milk
+  await page.keyboard.press(`${mod}+Enter`);
+  items = await listItems(page);
+  assert.equal(items.filter((i) => i.checked).length, 5);
+  assert.deepEqual(items[15], { text: "Milk", checked: true, flag: null });
+  await settle(page);
+
+  // Delete Checked Items, from the ⌘K bar; ⌘Z brings them back; then delete them again.
+  await palette(page, "Delete Checked");
+  assert.equal((await listItems(page)).length, 15);
+  await page.keyboard.press(`${mod}+z`);
+  assert.equal((await listItems(page)).length, 20);
+  await palette(page, "Delete Checked");
+  items = await listItems(page);
+  assert.equal(items.length, 15);
+  assert.ok(items.every((i) => !i.checked));
+
+  // Check All and Uncheck All; Turn Into keeps flags; ⇧⌘L turns it back.
+  await palette(page, "Check All");
+  assert.ok((await listItems(page)).every((i) => i.checked));
+  await palette(page, "Uncheck All");
+  assert.ok((await listItems(page)).every((i) => !i.checked));
+  await palette(page, "Turn into Bulleted");
+  assert.equal(await page.locator(".editor-pane .ProseMirror > ul:not([data-type])").count(), 1);
+  assert.deepEqual((await listItems(page))[0], { text: "Coffee", checked: false, flag: "red" });
+  await page.keyboard.press(`${mod}+Shift+l`);
+  assert.equal((await listItems(page)).length, 15);
+  assert.equal(await page.locator('.editor-pane .ProseMirror > ul[data-type="taskList"]').count(), 1);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("typing and pasting make lists", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Scratch</h1><p></p>");
+  });
+  await row(page, "Scratch").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  await editor.locator("p").last().click();
+
+  // "- [ ] " makes a checklist item; Return on an empty item leaves the list.
+  await page.keyboard.type("- [ ] Call the bank");
+  assert.deepEqual(await listItems(page), [{ text: "Call the bank", checked: false, flag: null }]);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  assert.equal(await editor.locator('ul[data-type="taskList"] > li').count(), 1);
+
+  // Markdown pasted outside a list becomes rich text.
+  await paste(page, "## Plan\n- [ ] One\n- [x] Two\nSome **bold** words");
+  assert.equal(await editor.locator("h2").textContent(), "Plan");
+  assert.equal(await editor.locator('ul[data-type="taskList"]').count(), 2);
+  assert.equal(await editor.locator('li[data-checked="true"]').count(), 1);
+  assert.equal(await editor.locator("p strong").textContent(), "bold");
+
+  // Backspace at the start of an item turns it back into a paragraph.
+  await editor.locator("li p", { hasText: "One" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+  await page.keyboard.press("Backspace");
+  assert.equal(await editor.locator("li p", { hasText: "One" }).count(), 0);
+  assert.equal(await editor.locator(":scope > p", { hasText: "One" }).count(), 1);
+
+  // Outdenting a flagged sub-item takes it to the top of its new list, with the other flagged ones.
+  await page.evaluate(() => {
+    const ed = window.__quill.currentContext().editor;
+    const item = (t, sub = "") => `<li data-type="taskItem" data-checked="false"><p>${t}</p>${sub}</li>`;
+    ed.chain().focus("end").insertContent(`<ul data-type="taskList">${item("Rent")}${item("Bills", `<ul data-type="taskList"><li data-type="taskItem" data-checked="false" data-priority="red"><p>Water</p></li></ul>`)}</ul>`).run();
+  });
+  await editor.locator("li p", { hasText: "Water" }).click();
+  await page.keyboard.press("Shift+Tab");
+  const last = await page.$$eval(".editor-pane .ProseMirror > ul", (uls) => Array.from(uls.at(-1).children).map((li) => li.querySelector("p").textContent));
+  assert.deepEqual(last, ["Water", "Rent", "Bills"]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a checked item waits with its check showing, then slides down", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t) => `<li data-type="taskItem" data-checked="false"><p>${t}</p></li>`;
+    await createNote(null, `<h1>Chores</h1><ul data-type="taskList">${["Dishes", "Laundry", "Bins", "Plants"].map(item).join("")}</ul>`);
+  });
+  await row(page, "Chores").click();
+  const li = (t) => page.locator(".editor-pane .ProseMirror ul > li", { hasText: t });
+  const top = async (t) => Math.round((await li(t).boundingBox()).y);
+  const dishes = await top("Dishes");
+
+  await li("Dishes").locator("label").click();
+  await page.waitForTimeout(250);
+  assert.equal(await top("Dishes"), dishes, "it stays put at first");
+  assert.equal(await li("Dishes").getAttribute("data-checked"), "true", "with its check showing");
+  assert.equal((await names(page))[3], "Dishes", "though the note has it at the bottom already");
+  await settle(page);
+  assert.ok((await top("Dishes")) > (await top("Plants")), "then it's at the bottom");
+  assert.equal(await page.locator(".li-fold-row").textContent(), "1 completed", "under a row that can fold it away");
+
+  // Checking two in a row: both wait for the second, then move together.
+  await li("Laundry").locator("label").click();
+  await page.waitForTimeout(400);
+  await li("Bins").locator("label").click();
+  await page.waitForTimeout(500); // 900 ms after the first: it would have moved by now on its own
+  assert.ok(await moving(page));
+  assert.equal(await top("Laundry"), dishes, "the first waits for the second");
+  await settle(page);
+  // The latest checked goes first among the checked ones, just under the unchecked.
+  assert.deepEqual(await names(page), ["Plants", "Bins", "Laundry", "Dishes"]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("pick up with the keyboard, fold completed items, ⌘-click a checkbox", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t, c = false) => `<li data-type="taskItem" data-checked="${c}"><p>${t}</p></li>`;
+    await createNote(null, `<h1>Trip</h1><ul data-type="taskList">${item("Tickets")}${item("Hotel")}${item("Car")}${item("Visa", true)}${item("Plug", true)}</ul>`);
+  });
+  await row(page, "Trip").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  await editor.locator("li p", { hasText: "Tickets" }).click();
+
+  // Move Item with Arrow Keys: Space picks up (the command does), ↓↓ moves the drop line, Space drops.
+  await palette(page, "Move Item with Arrow");
+  await page.waitForFunction(() => document.activeElement?.classList.contains("li-handle"));
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown"); // can't pass the checked items
+  assert.deepEqual(await names(page), ["Tickets", "Hotel", "Car", "Visa", "Plug"], "nothing moves until it's dropped");
+  await page.keyboard.press("Space");
+  assert.deepEqual(await names(page), ["Hotel", "Car", "Tickets", "Visa", "Plug"]);
+  await page.waitForFunction(() => /Dropped "Tickets", now item 3 of 5/.test(document.querySelector(".editor-pane [role=status]")?.textContent ?? ""));
+  // Escape puts a picked-up item back.
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await names(page), ["Hotel", "Car", "Tickets", "Visa", "Plug"]);
+
+  // The "2 completed" row folds the checked items away, and Hide Completed Items does too.
+  await page.locator(".li-fold-row button").click();
+  assert.equal(await editor.locator("li.li-folded").count(), 2);
+  assert.ok(!(await editor.locator("li", { hasText: "Visa" }).isVisible()), "folded items are hidden");
+  assert.equal(await page.locator(".li-fold-row").textContent(), "✓ 2 completed");
+  await page.locator(".li-fold-row button").click();
+  assert.equal(await editor.locator("li.li-folded").count(), 0);
+
+  // ⌘-click (Ctrl-click) on a checkbox checks the whole list; again unchecks it.
+  await editor.locator("ul > li", { hasText: "Hotel" }).locator("label").click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
+  assert.ok((await listItems(page)).every((i) => i.checked));
+  await editor.locator("ul > li", { hasText: "Hotel" }).locator("label").click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
+  assert.ok((await listItems(page)).every((i) => !i.checked));
+
+  // Turn Into with two items selected splits the list.
+  await editor.locator("li p", { hasText: "Car" }).click();
+  await page.keyboard.press("Shift+ArrowDown");
+  await palette(page, "Turn into Bulleted");
+  assert.equal(await editor.locator(":scope > ul").count(), 3);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: swipe to indent and outdent, long-press a checkbox to drag", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t) => `<li data-type="taskItem" data-checked="false"><p>${t}</p></li>`;
+    await createNote(null, `<h1>Errands</h1><ul data-type="taskList">${["Post office", "Bank", "Pharmacy", "Hardware"].map(item).join("")}</ul>`);
+  });
+  await row(page, "Errands").click();
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  const box = async (t) => page.locator(".editor-pane .ProseMirror li p").filter({ hasText: new RegExp(`^${t}$`) }).boundingBox();
+  const depth = (t) => page.locator(".editor-pane .ProseMirror li", { hasText: t }).last().evaluate((li) => { let d = 0; for (let n = li.parentElement; n && !n.classList.contains("ProseMirror"); n = n.parentElement) if (n.tagName === "LI") d++; return d; });
+  async function swipe(t, dx) {
+    const b = await box(t);
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+    await touch("touchStart", x, y);
+    for (let i = 1; i <= 6; i++) {
+      await touch("touchMove", x + (dx * i) / 6, y);
+      await page.waitForTimeout(16);
+    }
+    await touch("touchEnd");
+    await page.waitForTimeout(100);
+  }
+
+  // A swipe right puts Bank under Post office; a swipe left brings it back.
+  await swipe("Bank", 90);
+  assert.equal(await depth("Bank"), 1, "swiped right: indented");
+  await swipe("Bank", -90);
+  assert.equal(await depth("Bank"), 0, "swiped left: outdented");
+  // A short swipe, or a swipe left at the top level, springs back and changes nothing.
+  await swipe("Bank", 30);
+  await swipe("Bank", -90);
+  assert.equal(await depth("Bank"), 0);
+  assert.equal(await page.locator(".editor-pane .ProseMirror > ul > li").count(), 4);
+
+  // Press and hold Hardware's checkbox, then drag it to the top.
+  const label = await page.locator(".editor-pane .ProseMirror ul > li", { hasText: "Hardware" }).locator("label").boundingBox();
+  const top = await box("Post office");
+  const [x, y] = [label.x + label.width / 2, label.y + label.height / 2];
+  await touch("touchStart", x, y);
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator(".editor-pane li.li-dragging p").textContent(), "Hardware", "the hold picks the item up");
+  for (let i = 1; i <= 8; i++) {
+    await touch("touchMove", x, y + ((top.y + 2 - y) * i) / 8);
+    await page.waitForTimeout(16);
+  }
+  await touch("touchEnd");
+  await page.waitForTimeout(100);
+  assert.deepEqual(await names(page), ["Hardware", "Post office", "Bank", "Pharmacy"]);
+  assert.equal(await page.locator('.editor-pane li[data-checked="true"]').count(), 0, "holding a checkbox doesn't tick it");
 
   assert.deepEqual(errors, []);
   await context.close();

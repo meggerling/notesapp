@@ -2389,3 +2389,118 @@ i.glyph {
   font-size: 13px;
   color: var(--muted);
 }
+
+/* ---------- Phase 3: lists ------------------------------------------------ */
+/* For the sorting animation (listMotion.ts): the moving item passes over the others. */
+.tiptap li {
+  position: relative;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.li-handle:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.li-handle.lifted {
+  opacity: 1;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+/* A long-press on a checkbox picks its item up: no callout or text selection on it. */
+.tiptap ul[data-type="taskList"] li > label {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Checked items folded into one row at the bottom of a checklist. */
+.tiptap ul[data-type="taskList"] > li.li-folded {
+  display: none;
+}
+.li-fold-row {
+  margin: 2px 0 2px -4px;
+}
+.li-fold-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 8px 3px 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.li-fold-row button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.li-fold-row svg {
+  transition: transform 0.15s var(--ease, ease);
+}
+.li-fold-row.folded svg {
+  transform: rotate(-90deg);
+}
+
+/* "3 of 7 done" while the cursor is in a checklist. */
+.toolbar-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* On a phone the header is full, so "3/7" rather than "3 of 7 done". */
+.toolbar-progress .narrow-only {
+  display: none;
+}
+@media (max-width: 767px) {
+  .toolbar-progress .wide-only {
+    display: none;
+  }
+  .toolbar-progress .narrow-only {
+    display: inline;
+  }
+}
+
+/* Turn Into, in the item menu. */
+.kind-row {
+  display: flex;
+  gap: 4px;
+  padding: 2px 4px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.kind-btn {
+  flex: 1;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  display: grid;
+  place-content: center;
+  cursor: pointer;
+}
+.kind-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.kind-btn.on {
+  background: var(--hover);
+  color: var(--accent);
+  cursor: default;
+}
+.item-menu .menu-sep {
+  margin: 4px 6px;
+}

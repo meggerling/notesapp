@@ -314,7 +314,7 @@ function Facts({ n, showFolder, folders, compact }: { n: LocalNote; showFolder: 
   return parts.length ? <span className="note-facts">{parts}</span> : null;
 }
 
-function Ring({ p }: { p: number }) {
+export function Ring({ p }: { p: number }) {
   return (
     <svg className={"ring" + (p >= 1 ? " done" : "")} viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="8" cy="8" r="6" />

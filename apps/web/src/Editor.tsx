@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EditorContent, getHTMLFromFragment, useEditor, useEditorState, type Editor as TEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TaskList from "@tiptap/extension-task-list";
@@ -8,15 +8,29 @@ import { ASSISTANT_NAMES, folderInk } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { justCreated, saveNoteBody } from "./actions";
 import * as I from "./icons";
-import { ListTools, currentItemPriority, type Priority } from "./listTools";
+import {
+  LIST_KINDS,
+  LIST_KIND_NAMES,
+  ListTools,
+  REMOTE,
+  checklistAt,
+  checklistCounts,
+  completedFold,
+  currentItemPriority,
+  findItem,
+  listKindOf,
+  type ListKind,
+  type Priority,
+} from "./listTools";
 import { EditorKeys, currentItemType } from "./editorKeys";
 import { command, currentContext, isEnabled, keysOf, run, setActiveEditor } from "./commands";
 import { CommandButton, type ButtonState } from "./CommandButton";
 import { settings } from "./settings";
-import { statsOf } from "./NoteList";
+import { Ring, statsOf } from "./NoteList";
 import { Menu, MenuGroup, MenuItem, Tip } from "./ui";
 import { NoteMenuItems } from "./menus";
 import { setEditorFocus } from "./panes";
+import { haptic } from "./haptics";
 
 interface MenuState {
   pos: number;
@@ -66,6 +80,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
       ListTools.configure({
         sinkChecked: () => settings.get().sinkChecked,
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
+        noteId: note.id,
       }),
       EditorKeys,
       Placeholder.configure({
@@ -76,7 +91,13 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
     ],
     content: note.body,
     editable: !trashed,
-    autofocus: focusAtEnd ? "end" : false,
+    // A new note opens with the cursor at its end. Not TipTap's autofocus: on phones that focuses the
+    // page part-way through its own transaction, whose focus event then makes the transaction fail.
+    onCreate: ({ editor }) => {
+      if (!focusAtEnd) return;
+      editor.view.focus();
+      editor.commands.focus("end");
+    },
     onUpdate: ({ editor, transaction }) => {
       // Only real edits save. (setEditable also emits "update", and saving then would rewrite a note
       // an assistant wrote in the editor's own HTML, taking the credit away from it just by opening it.)
@@ -121,7 +142,8 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
     if (!editor || note.body === lastSaved.current) return;
     if (editor.isFocused && pending.current) return; // user is mid-edit; their save will win
     lastSaved.current = note.body;
-    editor.commands.setContent(note.body, { emitUpdate: false });
+    // Marked as someone else's version, so lists in it aren't re-sorted as if this device changed them.
+    editor.chain().setMeta(REMOTE, true).setContent(note.body, { emitUpdate: false }).run();
   }, [editor, note.body]);
 
   useEffect(() => editor?.setEditable(!trashed, false), [editor, trashed]);
@@ -179,6 +201,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
         <button className="icon-btn mobile-only back" onClick={onBack} aria-label={`Back to ${backLabel}`}>
           <I.Back /> <span>{backLabel}</span>
         </button>
+        {editor && <ChecklistProgress editor={editor} />}
         <span className="toolbar-spacer" />
         {trashed ? (
           <div className="toolbar-group">
@@ -287,6 +310,30 @@ function NoteMenuButton({ open, onOpen }: { open: boolean; onOpen: (anchor: DOMR
   );
 }
 
+/** "3 of 7 done" for the checklist holding the cursor. */
+function ChecklistProgress({ editor }: { editor: TEditor }) {
+  const c = useEditorState({
+    editor,
+    selector: ({ editor: e }) => {
+      const list = checklistAt(e.state);
+      return list ? checklistCounts(list.node) : null;
+    },
+  });
+  if (!c?.total) return null;
+  return (
+    <span className="toolbar-progress" title={`${c.done} of ${c.total} items in this checklist are checked`}>
+      <Ring p={c.done / c.total} />
+      <span className="wide-only">
+        {c.done} of {c.total} done
+      </span>
+      <span className="narrow-only">
+        {c.done}/{c.total}
+        <span className="sr-only"> done</span>
+      </span>
+    </span>
+  );
+}
+
 // ---------- Footer -----------------------------------------------------------
 
 function useNow(every: number) {
@@ -354,6 +401,8 @@ const CAPSULE = [
   "list.checklist",
   "list.outdent",
   "list.indent",
+  "list.move.up",
+  "list.move.down",
   "text.undo",
   "text.redo",
 ];
@@ -432,6 +481,9 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
           <span className="cap-sep" aria-hidden="true" />
           {btn("list.outdent", <I.Outdent />)}
           {btn("list.indent", <I.Indent />)}
+          {/* Phones have no ⌃⌘↑/↓, and dragging is fiddly with the keyboard up. */}
+          {btn("list.move.up", <I.ArrowUp />, "touch-only")}
+          {btn("list.move.down", <I.ArrowDown />, "touch-only")}
         </>
       )}
       {/* Phones and tablets have no ⌘Z; desktops do, and have Edit menus. */}
@@ -450,10 +502,21 @@ const FLAGS: { p: Priority; label: string }[] = [
 ];
 const withKeys = (label: string, keys?: string) => (keys ? `${label} (${keys})` : label);
 
-/** Options for one list item: flag colour, move to top/bottom, delete. */
+const KIND_ICONS: Record<ListKind, (p: React.SVGProps<SVGSVGElement>) => React.ReactElement> = {
+  bullets: I.ListIcon,
+  numbered: I.NumberedList,
+  checklist: I.Checklist,
+  plain: I.TextLines,
+};
+
+/**
+ * Options for one list item and its list: flag colour, Turn Into, move, and for a checklist Check All,
+ * Uncheck All, Hide Completed and Delete Checked Items. (Not a Base UI menu: on a phone, it mustn't take
+ * the focus, or the keyboard would close.)
+ */
 function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const node = editor.state.doc.nodeAt(pos);
+  const [style, setStyle] = useState<React.CSSProperties>({ left: anchor.left, top: anchor.bottom + 4, visibility: "hidden" });
 
   useEffect(() => {
     const down = (e: PointerEvent) => {
@@ -472,24 +535,40 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
     };
   }, [editor, onClose]);
 
-  if (!node) return null;
+  // Below the handle if it fits, otherwise above it; always on screen.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
+    const below = anchor.bottom + 4 + height <= window.innerHeight - 8;
+    const top = below ? anchor.bottom + 4 : Math.max(8, anchor.top - 4 - height);
+    setStyle({ left, top });
+  }, [anchor]);
+
+  const node = editor.state.doc.nodeAt(pos);
+  const item = node ? findItem(editor.state.doc, 0, pos) : null;
+  if (!node || !item) return null;
   const priority = node.attrs.priority as Priority | null;
-  const run = (fn: () => void) => () => {
+  const kind = listKindOf(item.list);
+  const checklist = checklistAt(editor.state, pos);
+  const counts = checklist ? checklistCounts(checklist.node) : null;
+  // Hide/Show Completed goes by the cursor's checklist; offer it when that's this one.
+  const fold = checklist && checklistAt(editor.state)?.pos === checklist.pos ? completedFold(editor.state) : null;
+  const act = (fn: () => void) => () => {
     onClose();
     fn();
   };
-  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 228));
-  const below = anchor.bottom + 260 < window.innerHeight;
-  const style = below ? { left, top: anchor.bottom + 4 } : { left, bottom: window.innerHeight - anchor.top + 4 };
+  const ch = () => editor.chain().focus();
 
   return (
-    <div className="item-menu" ref={ref} style={style} role="menu">
+    <div className="item-menu" ref={ref} style={style} role="menu" aria-label="Item options">
       <div className="flag-row">
         {FLAGS.map(({ p, label }) => (
           <button
             key={p}
             className={`flag-swatch flag-${p}` + (priority === p ? " on" : "")}
-            onClick={run(() => editor.chain().focus().setItemPriority(priority === p ? null : p, pos).run())}
+            onClick={act(() => ch().setItemPriority(priority === p ? null : p, pos).run())}
             aria-label={`${label} flag`}
             aria-pressed={priority === p}
             data-command={`list.flag.${p}`}
@@ -501,7 +580,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         <button
           className="flag-swatch flag-none"
           disabled={!priority}
-          onClick={run(() => editor.chain().focus().setItemPriority(null, pos).run())}
+          onClick={act(() => ch().setItemPriority(null, pos).run())}
           aria-label="Clear flag"
           data-command="list.flag.clear"
           title={withKeys("Clear flag", keysOf("list.flag.clear"))}
@@ -509,11 +588,30 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           ✕
         </button>
       </div>
+      <div className="kind-row" role="group" aria-label="Turn list into">
+        {LIST_KINDS.map((k) => {
+          const Icon = KIND_ICONS[k];
+          return (
+            <button
+              key={k}
+              className={"kind-btn" + (kind === k ? " on" : "")}
+              aria-pressed={kind === k}
+              disabled={kind === k}
+              aria-label={`Turn into ${LIST_KIND_NAMES[k]}`}
+              title={`Turn into ${LIST_KIND_NAMES[k]}`}
+              data-command="list.turnInto"
+              onClick={act(() => ch().turnListInto(k, pos).run())}
+            >
+              <Icon width={18} height={18} />
+            </button>
+          );
+        })}
+      </div>
       <button
         role="menuitem"
         disabled={!editor.can().moveListItem("top", pos)}
         data-command="list.move.top"
-        onClick={run(() => editor.chain().focus().moveListItem("top", pos).run())}
+        onClick={act(() => ch().moveListItem("top", pos).run())}
       >
         Move to Top <kbd className="hide-touch">{keysOf("list.move.top")}</kbd>
       </button>
@@ -521,11 +619,50 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         role="menuitem"
         disabled={!editor.can().moveListItem("bottom", pos)}
         data-command="list.move.bottom"
-        onClick={run(() => editor.chain().focus().moveListItem("bottom", pos).run())}
+        onClick={act(() => ch().moveListItem("bottom", pos).run())}
       >
         Move to Bottom <kbd className="hide-touch">{keysOf("list.move.bottom")}</kbd>
       </button>
-      <button role="menuitem" className="danger" data-command="list.delete" onClick={run(() => editor.chain().focus().deleteListItem(pos).run())}>
+      <button
+        role="menuitem"
+        className="hide-touch"
+        data-command="list.pickUp"
+        onClick={act(() => {
+          editor.chain().setTextSelection(pos + 2).run();
+          run("list.pickUp");
+        })}
+      >
+        Move with Arrow Keys <kbd>Space</kbd>
+      </button>
+      {counts && (
+        <>
+          <div className="menu-sep" role="separator" />
+          <button role="menuitem" disabled={counts.done === counts.total} data-command="list.checkAll" onClick={act(() => ch().setChecklistChecked(true, pos).run())}>
+            Check All
+          </button>
+          <button role="menuitem" disabled={!counts.done} data-command="list.uncheckAll" onClick={act(() => ch().setChecklistChecked(false, pos).run())}>
+            Uncheck All
+          </button>
+          {fold && (
+            <button role="menuitem" data-command="list.foldCompleted" onClick={act(() => ch().toggleCompletedFold(pos).run())}>
+              {fold.folded ? "Show Completed Items" : "Hide Completed Items"}
+            </button>
+          )}
+          <button
+            role="menuitem"
+            className="danger"
+            disabled={!counts.done}
+            data-command="list.deleteChecked"
+            onClick={act(() => {
+              if (ch().deleteCheckedItems(pos).run()) haptic.warning();
+            })}
+          >
+            Delete Checked Items
+          </button>
+        </>
+      )}
+      <div className="menu-sep" role="separator" />
+      <button role="menuitem" className="danger" data-command="list.delete" onClick={act(() => ch().deleteListItem(pos).run())}>
         Delete Item <kbd className="hide-touch">{keysOf("list.delete")}</kbd>
       </button>
       <p className="menu-hint">
