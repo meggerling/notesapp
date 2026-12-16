@@ -146,13 +146,14 @@ function inlineMd(s: string): string {
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*(?!\s)(.+?)\*/g, "$1<em>$2</em>")
     .replace(/~~(.+?)~~/g, "<s>$1</s>")
+    .replace(/==(.+?)==/g, "<mark>$1</mark>")
     .replace(/`(.+?)`/g, "<code>$1</code>");
 }
 
 /**
  * Converts a small, practical subset of Markdown (what AI assistants usually
  * write) into the HTML the editor understands: headings, bullet/numbered
- * lists, checklists, bold/italic/strike/code and paragraphs.
+ * lists, checklists, bold/italic/strike/code, ==highlight== and paragraphs.
  */
 export function markdownToHtml(md: string): string {
   const lines = md.replace(/\r\n/g, "\n").split("\n");

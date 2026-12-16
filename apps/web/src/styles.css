@@ -952,6 +952,8 @@ i.glyph {
   padding: 8px;
 }
 .note-editor {
+  /* The list handle and drop line are positioned against this box. */
+  position: relative;
   max-width: 720px;
   margin: 0 auto;
 }
@@ -1824,9 +1826,6 @@ i.glyph {
   opacity: 0.35;
 }
 
-.has-list-handle {
-  position: relative;
-}
 .li-handle {
   position: absolute;
   z-index: 2;
@@ -1950,6 +1949,62 @@ i.glyph {
   opacity: 0.35;
   cursor: default;
 }
+/* Highlight (<mark>), and the block menu's Turn into row */
+.tiptap mark {
+  background: color-mix(in srgb, var(--flag-yellow) 30%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.menu-with-swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.highlight-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--flag-yellow) 45%, transparent);
+}
+.highlight-swatch.on {
+  box-shadow: 0 0 0 1.5px var(--flag-yellow);
+}
+.item-menu .menu-caption {
+  padding: 4px 6px 2px;
+}
+.turn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 4px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.turn-chip {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.turn-chip:hover {
+  background: var(--hover);
+}
+.turn-chip.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.tiptap > .li-dragging {
+  opacity: 0.45;
+}
+
 .menu-hint {
   margin: 6px 6px 2px;
   font-size: 11.5px;
