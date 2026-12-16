@@ -39,10 +39,12 @@ import { haptic } from "./haptics";
 import { Sections } from "./sections";
 import { FindInNote, getFind } from "./findInNote";
 import { SlashMenu } from "./slash";
+import { NoteLinks } from "./noteLinks";
+import { DueDates, openDuePicker } from "./dueDates";
 import { editorUi, useEditorUi } from "./editorUi";
-import { BlockMenu, FindBar, FormatPanel, LinkPopover, SelectionToolbar, SlashMenuView, usePopup } from "./EditorPopovers";
+import { BlockMenu, DuePicker, FindBar, FormatPanel, LinkPopover, NoteLinkMenuView, SelectionToolbar, SlashMenuView, usePopup } from "./EditorPopovers";
 import { blockAtPos, duplicateAt } from "./blocks";
-import { openLink } from "./links";
+import { noteHref, openLink } from "./links";
 import { isMac } from "./platform";
 
 interface MenuState {
@@ -67,13 +69,15 @@ interface Props {
   reveal: Reveal | null;
   /** The note was found by searching all notes for this: its matches show in the find bar. */
   searchTerm?: string | null;
+  /** Notes with links to this one, for "Linked from" under it. */
+  linkedFrom?: { id: string; title: string }[];
   onBack: () => void;
 }
 
 const presetFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function Editor({ note, folders, backLabel, reveal, searchTerm = null, onBack }: Props) {
+export function Editor({ note, folders, backLabel, reveal, searchTerm = null, linkedFrom = [], onBack }: Props) {
   const trashed = note.trashedAt !== null;
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -123,6 +127,8 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, on
       Sections.configure({ noteId: note.id }),
       FindInNote,
       SlashMenu,
+      NoteLinks,
+      DueDates,
       TaskList,
       TaskItem.configure({ nested: true }),
       ListTools.configure({
@@ -221,7 +227,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, on
 
   // Popovers belong to this note: leaving it closes them.
   const ui = useEditorUi();
-  useEffect(() => () => editorUi.set({ panel: false, linkEditing: false, slash: null }), []);
+  useEffect(() => () => editorUi.set({ panel: false, linkEditing: false, slash: null, noteLink: null, due: null }), []);
 
   // Editing commands (keys, ⌘K, the format bar) act on this editor while it's open, and Return in
   // the note list (or → from it) puts the cursor back where it was.
@@ -362,7 +368,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, on
           </button>
         )}
         <EditorContent editor={editor} className={"note-editor" + (live ? " live" : "")} />
-        <NoteFooter note={note} />
+        <NoteFooter note={note} linkedFrom={linkedFrom} />
         {glow && (
           <div
             key={glow.at}
@@ -377,6 +383,8 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, on
       {editor && !trashed && <SelectionToolbar editor={editor} hidden={!!menu} />}
       {editor && <LinkPopover editor={editor} hidden={!!menu} />}
       <SlashMenuView />
+      <NoteLinkMenuView />
+      {editor && !trashed && <DuePicker editor={editor} />}
       {editor &&
         menu &&
         (findItem(editor.state.doc, 0, menu.pos) ? (
@@ -489,13 +497,32 @@ function edited(t: number): string {
 }
 
 /** When it was edited, how long it is and whether it has synced; and which assistant changed it. */
-function NoteFooter({ note }: { note: LocalNote }) {
+function NoteFooter({ note, linkedFrom }: { note: LocalNote; linkedFrom: { id: string; title: string }[] }) {
   const now = useNow(60_000);
   const { token } = useSyncExternalStore(settings.subscribe, settings.get);
   const words = statsOf(note).words;
   const sync = !token ? "On this device" : note.dirty ? "Waiting to sync" : "Synced";
   return (
     <footer className="note-footer">
+      {linkedFrom.length > 0 && (
+        <nav className="linked-from" aria-label="Linked from">
+          <span className="linked-from-label">Linked from</span>
+          {linkedFrom.map((n) => (
+            <a
+              key={n.id}
+              className="linked-from-note"
+              href={noteHref(n.id)}
+              onClick={(e) => {
+                e.preventDefault();
+                openLink(noteHref(n.id));
+              }}
+            >
+              <I.Pages width={13} height={13} aria-hidden="true" />
+              {n.title}
+            </a>
+          ))}
+        </nav>
+      )}
       {note.editedBy && (
         <p className="by">
           <I.Spark width={13} height={13} /> {ASSISTANT_NAMES[note.editedBy]} changed this note {ago(note.updatedAt, now)}
@@ -701,6 +728,18 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           );
         })}
       </div>
+      {node.type.name === "taskItem" && (
+        <button
+          role="menuitem"
+          data-command="list.due"
+          onClick={() => {
+            onClose();
+            openDuePicker(editor, pos, anchor);
+          }}
+        >
+          {node.attrs.due ? "Change Due Date…" : "Due Date…"} <kbd className="hide-touch">{keysOf("list.due")}</kbd>
+        </button>
+      )}
       <button
         role="menuitem"
         disabled={!editor.can().moveListItem("top", pos)}

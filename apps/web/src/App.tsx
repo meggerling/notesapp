@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { useLiveQuery } from "dexie-react-hooks";
-import { folderInk, noteTitle, sortFolders } from "@quill/shared";
+import { folderInk, isoDay, noteTitle, sortFolders } from "@quill/shared";
 import { db, type LocalFolder, type LocalNote } from "./db";
 import { bodyFromSearch, createNote, discardEmptyNotes, discardIfEmpty, renameFolder, type FlaggedItem } from "./actions";
 import { syncNow, syncStatus } from "./sync";
@@ -46,8 +46,14 @@ const SCOPE_NAMES: Record<string, string> = {
 };
 const DAY = 86_400_000;
 const startOfToday = () => new Date(new Date().toDateString()).getTime();
-/** Today: edited today, or with a reminder today. */
-const isToday = (n: LocalNote, start: number) => n.updatedAt >= start || (n.remindAt != null && n.remindAt >= start && n.remindAt < start + DAY);
+/** Today: edited today, with a reminder today, or with an unchecked item due today (or before). */
+const isToday = (n: LocalNote, start: number) =>
+  n.updatedAt >= start || (n.remindAt != null && n.remindAt >= start && n.remindAt < start + DAY) || dueBy(n, isoDay(new Date(start)));
+/** An unchecked item is due on or before this day (YYYY-MM-DD sorts as dates do). */
+const dueBy = (n: LocalNote, day: string) => {
+  const first = statsOf(n).due[0];
+  return !!first && first <= day;
+};
 /** Open To-dos: with an unchecked item. */
 const hasTodos = (n: LocalNote) => {
   const s = statsOf(n);
@@ -167,6 +173,15 @@ export function App() {
   useEffect(() => setSearchAll(false), [scope]);
 
   const selected = allNotes.find((n) => n.id === selectedId) ?? null;
+  // Notes with a link to the open one, for "Linked from" under it (links end …/#/note/<id>").
+  const linkedFrom = useMemo(() => {
+    if (!selectedId) return [];
+    const mark = `/#/note/${selectedId}"`;
+    return allNotes
+      .filter((n) => n.trashedAt === null && n.id !== selectedId && n.body.includes(mark))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((n) => ({ id: n.id, title: noteTitle(n.body) || "Untitled" }));
+  }, [allNotes, selectedId]);
   // The selection, minus notes that have left the list. One note isn't a selection: it's just open.
   const pickedSet = useMemo(() => {
     const shown = new Set(visible.map((n) => n.id));
@@ -712,6 +727,7 @@ export function App() {
           backLabel={scopeName}
           reveal={reveal?.noteId === selected.id ? reveal : null}
           searchTerm={q && terms.length && visible.some((n) => n.id === selected.id) ? terms[0] : null}
+          linkedFrom={linkedFrom}
           onBack={() => goBack("note")}
         />
       ) : (
@@ -773,7 +789,7 @@ export function App() {
 function emptyText(scope: Scope, searching: boolean): string {
   if (searching) return scope === "trash" ? "Nothing in the Trash matches." : "No notes match. Press Return to start one.";
   if (scope === "all") return "No notes yet. Type a title in the field above and press Return to start one.";
-  if (scope === "today") return "Notes you edit today, or with a reminder today, show up here.";
+  if (scope === "today") return "Notes you edit today, with a reminder today, or with items due today show up here.";
   if (scope === "todo") return "Notes with unchecked items show up here. Type [] and a space to start a checklist.";
   if (scope === "notes") return "Notes that aren't in a folder show up here.";
   if (scope === "trash") return "The Trash is empty.";

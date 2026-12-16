@@ -62,6 +62,29 @@ test("every word must be there; operators narrow it down", () => {
   assert.deepEqual(compileSearch("milk in:Recipes", folders).terms, ["milk"]);
 });
 
+test("due: finds unchecked items due today, overdue, this week or ever", () => {
+  const day = (offset: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const dated = (offset: number, done = false) =>
+    note(`<ul data-type="taskList"><li data-type="taskItem" data-checked="${done}" data-due="${day(offset)}"><p>x</p></li></ul>`);
+  const late = dated(-2);
+  const today = dated(0);
+  const soon = dated(6);
+  const later = dated(30);
+  const doneLate = dated(-2, true);
+  const plain = note(checklist(["y", false]));
+  const all = [late, today, soon, later, doneLate, plain];
+  const found = (q: string) => all.filter(compileSearch(q, folders).test);
+  assert.deepEqual(found("due:overdue"), [late]);
+  assert.deepEqual(found("due:today"), [late, today], "today includes what's overdue");
+  assert.deepEqual(found("due:week"), [late, today, soon]);
+  assert.deepEqual(found("due:any"), [late, today, soon, later], "checked items don't count");
+  assert.equal(tokenize("due:someday", folders)[0].kind === "op" && tokenize("due:someday", folders)[0].valid, false);
+});
+
 test("suggestions complete the operator being typed", () => {
   const s = suggest("milk in:r", 9, folders);
   assert.deepEqual(

@@ -250,6 +250,27 @@ describe("sync", () => {
     await client.close();
   });
 
+  test("assistants link notes with [[Title]] and give checklist items due dates", async () => {
+    const t = await signup("linker");
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const call = async (name: string, args: object) => parse(await client.callTool({ name, arguments: args }));
+    const pancakes = (await call("create_note", { title: "Pancakes", content: "Flour, eggs, milk." })).created;
+    const plan = await call("create_note", {
+      title: "Weekend",
+      content: "Make [[pancakes]] and read [[Nothing by that name]].\n\n- [ ] Buy eggs 📅 2026-12-19",
+    });
+    const read = await call("get_note", { id: plan.created.id });
+    const md: string = read.content ?? read.markdown ?? JSON.stringify(read);
+    // The words stay as the assistant wrote them; the link goes to the note with that title.
+    assert.match(md, new RegExp(`\\[pancakes\\]\\([^)]*#/note/${pancakes.id}\\)`), "the title became a link to that note");
+    assert.match(md, /\[\[Nothing by that name\]\]/, "no note by that name: left as typed");
+    assert.match(md, /- \[ \] Buy eggs 📅 2026-12-19/, "the due date comes back as written");
+    const stored = (await pull(t)).notes.find((n: Note) => n.id === plan.created.id);
+    assert.match(stored.body, /data-due="2026-12-19"/);
+    await client.close();
+  });
+
   test("users only ever see their own notes", async () => {
     const a = await signup("grace");
     const b = await signup("heidi");

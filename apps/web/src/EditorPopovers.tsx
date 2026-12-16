@@ -17,6 +17,7 @@ import type { SlashItem } from "./slash";
 import { BLOCK_KIND_NAMES, blockAtPos, cursorKind, deleteBlockAt, duplicateAt, kindOf, moveBlockAt, turnBlockInto, type BlockKind } from "./blocks";
 import { normalizeHref, noteIdOf, openLink, shortHref } from "./links";
 import { haptic } from "./haptics";
+import { dueLabel, dueLongLabel, parseDue } from "@quill/shared";
 
 /** Each command's state (pressed, enabled), kept up to date as the editor changes. */
 export function useCommandStates(editor: TEditor, ids: string[]): Record<string, ButtonState> {
@@ -177,12 +178,10 @@ export function FindBar({ editor }: { editor: TEditor }) {
 
 // ---------- Slash menu --------------------------------------------------------
 
-export function SlashMenuView() {
-  const { slash } = useEditorUi();
+/** A list under the text being typed (above it, if there's no room below), kept on screen. */
+function useCaretPopup(rect: DOMRect | null | undefined, count: number, index: number | undefined) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<React.CSSProperties>({ visibility: "hidden" });
-  const rect = slash?.rect;
-  const count = slash?.items.length ?? 0;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !rect) return;
@@ -194,7 +193,15 @@ export function SlashMenuView() {
   }, [rect?.left, rect?.top, rect?.bottom, count]);
   useEffect(() => {
     ref.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [slash?.index]);
+  }, [index]);
+  return { ref, pos };
+}
+
+export function SlashMenuView() {
+  const { slash } = useEditorUi();
+  const rect = slash?.rect;
+  const count = slash?.items.length ?? 0;
+  const { ref, pos } = useCaretPopup(rect, count, slash?.index);
   if (!slash || !count) return null;
   const grouped = !slash.query;
   let last = "";
@@ -238,6 +245,142 @@ function SlashRow({ item, head, selected, onPick, onHover }: { item: SlashItem; 
         {keys && <kbd className="hide-touch">{keys}</kbd>}
       </div>
     </>
+  );
+}
+
+// ---------- Note links: [[ and >> ---------------------------------------------
+
+export function NoteLinkMenuView() {
+  const { noteLink } = useEditorUi();
+  const count = noteLink?.items.length ?? 0;
+  const { ref, pos } = useCaretPopup(noteLink?.rect, count, noteLink?.index);
+  if (!noteLink || !count) return null;
+  return (
+    <div className="slash-menu note-link-menu editor-popup" ref={ref} style={pos} role="listbox" aria-label="Link to note" id="note-link-menu">
+      {!noteLink.query && (
+        <div className="slash-head" role="presentation">
+          Link to Note
+        </div>
+      )}
+      {noteLink.items.map((item, i) => {
+        const selected = i === noteLink.index;
+        return (
+          <div
+            key={item.id ?? "new"}
+            className={"slash-row" + (selected ? " on" : "")}
+            role="option"
+            aria-selected={selected}
+            data-note-link={item.id ?? "new"}
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseMove={selected ? undefined : () => editorUi.set({ noteLink: { ...noteLink, index: i } })}
+            onClick={() => noteLink.pick(item)}
+          >
+            <span className="slash-icon" aria-hidden="true">
+              {item.id ? <I.Pages width={16} height={16} /> : <I.Compose width={16} height={16} />}
+            </span>
+            <span className="slash-title">{item.id ? item.title : `New Note “${item.title}”`}</span>
+            {item.folder && <span className="slash-hint">{item.folder}</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ---------- Due dates on checklist items ---------------------------------------
+
+/** The quick choices, worked out when the picker opens. */
+const DUE_PRESETS: [label: string, words: string][] = [
+  ["Today", "today"],
+  ["Tomorrow", "tomorrow"],
+  ["This Weekend", "weekend"],
+  ["Next Week", "next week"],
+];
+
+/**
+ * Picks a checklist item's due date: type it in words ("fri", "dec 20", "in 3 days") and press
+ * Return, or choose a preset. It takes the focus (there's typing to do); closing gives it back.
+ */
+export function DuePicker({ editor }: { editor: TEditor }) {
+  const { due } = useEditorUi();
+  if (!due) return null;
+  return <DuePickerOpen key={`${due.pos}-${due.rect.top}`} editor={editor} pos={due.pos} many={due.many} anchor={due.rect} />;
+}
+
+function DuePickerOpen({ editor, pos, many, anchor }: { editor: TEditor; pos: number; many: boolean; anchor: DOMRect }) {
+  const [text, setText] = useState("");
+  const close = useRef(() => editorUi.set({ due: null })).current;
+  const { ref, style } = usePopup(anchor, close, editor, { closeOnEdit: false });
+  const field = useRef<HTMLInputElement>(null);
+  // Not autoFocus: the popup is hidden while it's measured, and a hidden field can't take the focus.
+  const shown = style.visibility !== "hidden";
+  useEffect(() => {
+    if (shown) field.current?.focus({ preventScroll: true });
+  }, [shown]);
+  const node = editor.state.doc.nodeAt(pos);
+  if (!node || node.type.name !== "taskItem") return null;
+  const current = (node.attrs.due as string | null) ?? null;
+  const now = new Date();
+  const parsed = text.trim() ? parseDue(text, now) : null;
+  const back = () => editor.chain().focus(undefined, { scrollIntoView: false });
+  const set = (iso: string | null) => {
+    close();
+    // With several items selected, all of them; otherwise the one it was opened for.
+    back()
+      .setItemDue(iso, many ? undefined : pos)
+      .run();
+    haptic.tick();
+  };
+  const preview = !text.trim() ? (current ? `Due ${dueLongLabel(current, now)}` : "Type a day, or choose one") : parsed ? dueLongLabel(parsed, now) : "Not a date Quill knows";
+  return (
+    <div className="due-picker editor-popup" ref={ref} style={style} role="dialog" aria-label="Due date">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (parsed) set(parsed);
+        }}
+      >
+        <I.Calendar width={16} height={16} aria-hidden="true" />
+        <input
+          ref={field}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              close();
+              back().run();
+            }
+          }}
+          placeholder="Fri, Dec 20, in 3 days…"
+          aria-label="Due date, in words"
+          aria-describedby="due-preview"
+          enterKeyHint="done"
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </form>
+      <p id="due-preview" className={"due-preview" + (text.trim() && !parsed ? " unknown" : "")} aria-live="polite">
+        {preview}
+      </p>
+      <div className="due-presets" role="group" aria-label="Quick dates">
+        {DUE_PRESETS.map(([label, words]) => {
+          const iso = parseDue(words, now)!;
+          return (
+            <button key={label} type="button" className={"due-preset" + (iso === current ? " on" : "")} onClick={() => set(iso)}>
+              <span>{label}</span>
+              <span className="due-preset-day">{iso === parseDue("today", now) || iso === parseDue("tomorrow", now) ? "" : dueLabel(iso, now).text}</span>
+            </button>
+          );
+        })}
+      </div>
+      {current && (
+        <button type="button" className="due-remove" onClick={() => set(null)}>
+          Remove Due Date
+        </button>
+      )}
+    </div>
   );
 }
 

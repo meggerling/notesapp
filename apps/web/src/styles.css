@@ -901,6 +901,14 @@ mark.hit {
   gap: 5px;
   min-width: 0;
 }
+.fact-due[data-state="today"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.fact-due[data-state="overdue"] {
+  color: var(--danger);
+  font-weight: 600;
+}
 .fact-folder {
   max-width: 140px;
   overflow: hidden;
@@ -1248,6 +1256,39 @@ mark.hit {
 }
 .note-footer p {
   margin: 0 0 4px;
+}
+.linked-from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.linked-from-label {
+  font-weight: 600;
+  margin-right: 2px;
+}
+.linked-from-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: var(--hover);
+  color: var(--text);
+  text-decoration: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.linked-from-note:hover {
+  background: var(--wash);
+  color: var(--accent);
+}
+.linked-from-note svg {
+  flex: none;
+  color: var(--muted);
 }
 .note-footer .by {
   display: flex;
@@ -3008,6 +3049,56 @@ html[data-titlebar="inset"] :is(.sidebar-header, .list-header, .toolbar) :is(but
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
 }
+/* A link to another note: no underline until hovered, with a page mark (Phase 7). */
+.tiptap a[href*="/#/note/"] {
+  text-decoration: none;
+  border-radius: 4px;
+  padding: 0 2px;
+  margin: 0 -1px;
+  background: var(--wash);
+  font-weight: 550;
+}
+.tiptap a[href*="/#/note/"]:hover {
+  text-decoration: underline;
+}
+
+/* An item's due date, after its text (dueDates.ts). */
+.due-chip {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: 1px;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--hover);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.due-chip:hover {
+  background: color-mix(in srgb, var(--hover) 60%, var(--line));
+}
+.due-chip[data-state="today"] {
+  background: var(--wash);
+  color: var(--accent);
+}
+.due-chip[data-state="overdue"] {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.due-chip[data-state="done"] {
+  background: transparent;
+  color: var(--muted);
+  text-decoration: line-through;
+  font-weight: 500;
+}
 .tiptap pre {
   background: var(--hover);
   border-radius: 8px;
@@ -3281,6 +3372,117 @@ u.glyph {
 @media (pointer: coarse) {
   .slash-row {
     padding: 8px;
+  }
+}
+
+.note-link-menu {
+  width: 300px;
+}
+.slash-hint {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--muted);
+}
+.note-link-menu .slash-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Picking a due date (DuePicker in EditorPopovers.tsx). */
+.due-picker {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  width: 264px;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: var(--shadow-2);
+  padding: 8px;
+}
+.due-picker form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--muted);
+}
+.due-picker form:focus-within {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.due-picker input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  padding: 7px 0;
+  outline: none;
+}
+.due-preview {
+  margin: 6px 8px 6px;
+  font-size: 12.5px;
+  color: var(--accent);
+  font-weight: 600;
+  min-height: 1.3em;
+}
+.due-preview.unknown {
+  color: var(--muted);
+  font-weight: 500;
+}
+.due-presets {
+  display: flex;
+  flex-direction: column;
+}
+.due-preset,
+.due-remove {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.due-preset:hover,
+.due-remove:hover {
+  background: var(--hover);
+}
+.due-preset.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+.due-preset-day {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.due-remove {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 8px 8px;
+  color: var(--danger);
+}
+@media (pointer: coarse) {
+  .due-preset,
+  .due-remove {
+    padding: 10px 8px;
+  }
+  .due-picker input {
+    font-size: 16px; /* iOS zooms in on smaller fields */
   }
 }
 

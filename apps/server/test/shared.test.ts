@@ -1,6 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { folderInk, FOLDER_INKS, htmlToText, markdownToHtml, noteStats, sortFolders } from "@quill/shared";
+import {
+  dueLabel,
+  folderInk,
+  FOLDER_INKS,
+  htmlToMarkdown,
+  htmlToText,
+  linkNoteTitles,
+  markdownToHtml,
+  noteStats,
+  parseDue,
+  sortFolders,
+} from "@quill/shared";
 
 test("flagged checklist items round-trip through Markdown", () => {
   const md = "- [ ] 🔴 Call the bank\n- [x] 🟢 Buy milk\n- [ ] Plain";
@@ -33,7 +44,7 @@ test("noteStats counts checklist progress, open flags and words", () => {
   assert.equal(s.done, 2);
   assert.deepEqual(s.flags, { red: 1, yellow: 1, green: 1 }, "checked items don't count as open flags");
   assert.equal(s.words, 12);
-  assert.deepEqual(noteStats("<h1></h1>"), { tasks: 0, done: 0, flags: { red: 0, yellow: 0, green: 0 }, words: 0 });
+  assert.deepEqual(noteStats("<h1></h1>"), { tasks: 0, done: 0, flags: { red: 0, yellow: 0, green: 0 }, due: [], words: 0 });
 });
 
 test("folderInk keeps a chosen ink and otherwise picks a stable one from the id", () => {
@@ -167,4 +178,75 @@ test("appended items continue the list the note ends with", () => {
 
 test("plain text shows dividers as breaks", () => {
   assert.equal(htmlToText("<p>a</p><hr><p>b</p>"), "a\nb");
+});
+
+test("dates typed in plain words", () => {
+  // Wednesday, December 16, 2026.
+  const now = new Date(2026, 11, 16, 15, 30);
+  const due = (s: string) => parseDue(s, now, { dayFirst: false });
+  assert.equal(due("today"), "2026-12-16");
+  assert.equal(due("Tomorrow"), "2026-12-17");
+  assert.equal(due("tmrw"), "2026-12-17");
+  assert.equal(due("in 3 days"), "2026-12-19");
+  assert.equal(due("2 weeks"), "2026-12-30");
+  assert.equal(due("in a month"), "2027-01-16");
+  assert.equal(due("fri"), "2026-12-18", "the coming Friday");
+  assert.equal(due("wed"), "2026-12-16", "today is Wednesday");
+  assert.equal(due("next fri"), "2026-12-25", "Friday of next week");
+  assert.equal(due("next week"), "2026-12-21", "next Monday");
+  assert.equal(due("weekend"), "2026-12-19");
+  assert.equal(due("end of month"), "2026-12-31");
+  assert.equal(due("Dec 20"), "2026-12-20");
+  assert.equal(due("december 20th"), "2026-12-20");
+  assert.equal(due("20 Dec"), "2026-12-20");
+  assert.equal(due("jan 3"), "2027-01-03", "a day that's passed this year is next year's");
+  assert.equal(due("Dec 1"), "2027-12-01");
+  assert.equal(due("march 5 2028"), "2028-03-05");
+  assert.equal(due("12/20"), "2026-12-20");
+  assert.equal(parseDue("20/12", now, { dayFirst: true }), "2026-12-20");
+  assert.equal(due("25/12"), "2026-12-25", "a first number over 12 is the day");
+  assert.equal(due("the 20th"), "2026-12-20");
+  assert.equal(due("the 3rd"), "2027-01-03");
+  assert.equal(due("2027-02-14"), "2027-02-14");
+  assert.equal(due("feb 30"), null);
+  assert.equal(due("2026-02-30"), null);
+  assert.equal(due("someday"), null);
+  assert.equal(due("m"), null);
+});
+
+test("how a due date reads", () => {
+  const now = new Date(2026, 11, 16, 9);
+  assert.deepEqual(dueLabel("2026-12-16", now), { text: "Today", state: "today" });
+  assert.deepEqual(dueLabel("2026-12-17", now), { text: "Tomorrow", state: "soon" });
+  assert.equal(dueLabel("2026-12-18", now).state, "soon");
+  assert.deepEqual(dueLabel("2026-12-15", now), { text: "Yesterday", state: "overdue" });
+  assert.equal(dueLabel("2026-12-01", now).state, "overdue");
+  assert.equal(dueLabel("2027-01-20", now).state, "later");
+});
+
+test("due dates round-trip through Markdown, as Obsidian's Tasks plugin writes them", () => {
+  const md = "- [ ] 🔴 Call the bank 📅 2026-12-20\n- [x] Buy milk 📅 2026-12-01\n- [ ] No date";
+  const html = markdownToHtml(md);
+  assert.match(html, /data-checked="false" data-priority="red" data-due="2026-12-20"><p>Call the bank<\/p>/);
+  assert.match(html, /data-checked="true" data-due="2026-12-01"><p>Buy milk<\/p>/);
+  assert.equal(htmlToMarkdown(html), md);
+  // Only checklist items have dates; elsewhere it's text. An impossible date stays text too.
+  assert.match(markdownToHtml("- Plain 📅 2026-12-20"), /<li><p>Plain 📅 2026-12-20<\/p><\/li>/);
+  assert.match(markdownToHtml("- [ ] Odd 📅 2026-02-30"), /<p>Odd 📅 2026-02-30<\/p>/);
+  // An item that's only a date.
+  assert.equal(htmlToMarkdown(markdownToHtml("- [ ] 📅 2026-12-20")), "- [ ] 📅 2026-12-20");
+  // Open items' dates, earliest first, for the note list.
+  assert.deepEqual(noteStats(markdownToHtml("- [ ] a 📅 2026-12-24\n- [ ] b 📅 2026-12-18\n- [x] c 📅 2026-12-01")).due, ["2026-12-18", "2026-12-24"]);
+});
+
+test("[[Note title]] from an assistant links to that note", () => {
+  const notes: Record<string, string> = { pancakes: "n1", "road trip ideas": "n2" };
+  const href = (t: string) => (notes[t.toLowerCase()] ? `https://q.test/#/note/${notes[t.toLowerCase()]}` : null);
+  assert.equal(
+    linkNoteTitles("See [[Pancakes]] and [[Road trip ideas]], not [[Nowhere]].", href),
+    "See [Pancakes](https://q.test/#/note/n1) and [Road trip ideas](https://q.test/#/note/n2), not [[Nowhere]].",
+  );
+  assert.equal(linkNoteTitles("`[[Pancakes]]` stays code", href), "`[[Pancakes]]` stays code");
+  assert.equal(linkNoteTitles("```\n[[Pancakes]]\n```", href), "```\n[[Pancakes]]\n```");
+  assert.match(markdownToHtml(linkNoteTitles("- [[Pancakes]]", href)), /<a href="https:\/\/q.test\/#\/note\/n1">Pancakes<\/a>/);
 });

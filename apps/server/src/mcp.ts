@@ -1,6 +1,17 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { type Assistant, type Note, appendMarkdown, composeBody, htmlToMarkdown, htmlToText, newId, noteSnippet, noteTitle } from "@quill/shared";
+import {
+  type Assistant,
+  type Note,
+  appendMarkdown,
+  composeBody,
+  htmlToMarkdown,
+  htmlToText,
+  linkNoteTitles,
+  newId,
+  noteSnippet,
+  noteTitle,
+} from "@quill/shared";
 import type { NotesDB } from "./db.ts";
 
 /** Notes outside any folder. */
@@ -40,6 +51,17 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
   );
 
   const noteUrl = (id: string) => `${publicUrl}/#/note/${id}`;
+  // "[[Note title]]" in what an assistant writes links to the note with that title (the most recently
+  // edited one, if several share it), as the apps' own note links do.
+  const withNoteLinks = (md: string) => {
+    if (!md.includes("[[")) return md;
+    const notes = db.listNotes(userId, { limit: 5000 });
+    return linkNoteTitles(md, (title) => {
+      const t = title.toLowerCase();
+      const n = notes.find((x) => noteTitle(x.body).toLowerCase() === t);
+      return n ? noteUrl(n.id) : null;
+    });
+  };
   const folderName = (id: string | null) =>
     id ? (db.listFolders(userId).find((f) => f.id === id)?.name ?? UNFILED) : UNFILED;
   const summary = (n: Note) => ({
@@ -163,7 +185,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       description:
         "Read a note as Markdown: the title as a '# ' heading, then **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
         "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, lists, and '- [ ]' / '- [x]' " +
-        "checklists with 🔴 🟡 🟢 flags. To change it, edit this Markdown and send all of it back with " +
+        "checklists with 🔴 🟡 🟢 flags and '📅 YYYY-MM-DD' due dates; links to other notes point at " +
+        "…/#/note/<id>. To change it, edit this Markdown and send all of it back with " +
         "update_note mode 'replace': everything written this way is kept.",
       inputSchema: { id: z.string() },
       annotations: { readOnlyHint: true },
@@ -181,7 +204,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       title: "Create note",
       description: "Create a new note. Content is Markdown: headings, **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
         "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, lists and '- [ ] ' checklists. " +
-        "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢. Indent by two spaces to nest.",
+        "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢. End a checklist item with '📅 YYYY-MM-DD' to give it " +
+        "a due date. Link to another note with [[Its title]]. Indent by two spaces to nest.",
       inputSchema: {
         title: z.string().describe("Note title (shown as the first line)"),
         content: z.string().default("").describe("Note body in Markdown"),
@@ -199,7 +223,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       const note: Note = {
         id: newId(),
         folderId: r.id,
-        body: composeBody(title, content),
+        body: composeBody(title, withNoteLinks(content)),
         pinned: pinned ?? false,
         createdAt: now,
         updatedAt: now,
@@ -238,9 +262,9 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       if (remindAt && typeof remindAt === "object") return fail(remindAt.error);
       const next: Note = { ...n, updatedAt: Math.max(Date.now(), n.updatedAt + 1) };
       if (mode === "replace" && (content !== undefined || title !== undefined)) {
-        next.body = composeBody(title ?? noteTitle(n.body), content ?? "");
+        next.body = composeBody(title ?? noteTitle(n.body), withNoteLinks(content ?? ""));
       } else if (content) {
-        next.body = appendMarkdown(n.body, content);
+        next.body = appendMarkdown(n.body, withNoteLinks(content));
       }
       if (next.body !== n.body) next.editedBy = assistant;
       if (folder !== undefined) {

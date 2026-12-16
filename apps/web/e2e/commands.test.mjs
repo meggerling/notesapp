@@ -1024,3 +1024,119 @@ test("search: operators with suggestions, highlights, the match in the note, rec
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("note links: [[ and >> list notes, make new ones, and the other note says where it's linked from", async () => {
+  const { page, errors } = await openApp();
+  const ids = await page.evaluate(async () =>
+    Object.fromEntries((await (await import("/src/db.ts")).db.notes.toArray()).map((n) => [/<h1>([^<]*)/.exec(n.body)?.[1], n.id])),
+  );
+  const menu = page.getByRole("listbox", { name: "Link to note" });
+  await row(page, "Ideas").click();
+  await page.locator(".tiptap p").first().click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+
+  // "[[" lists notes; typing narrows them; Return links the title.
+  await page.keyboard.type(" See [[pan");
+  await menu.waitFor();
+  assert.deepEqual(await menu.getByRole("option").allTextContents(), ["PancakesRecipes", "New Note “pan”"]);
+  await page.keyboard.press("Enter");
+  await menu.waitFor({ state: "detached" });
+  assert.match(await page.locator(`.tiptap a[href$="#/note/${ids.Pancakes}"]`).textContent(), /^Pancakes$/);
+
+  // A whole "[[Title]]" is linked as it's typed.
+  await page.keyboard.type("and [[Bread]]");
+  await page.locator(`.tiptap a[href$="#/note/${ids.Bread}"]`).waitFor();
+
+  // ">>" works the same; a title with no note makes one, here (Ideas is Unfiled), and links it.
+  await page.keyboard.type(" then >>Weekend plans");
+  await menu.getByRole("option", { name: "New Note “Weekend plans”" }).waitFor();
+  await page.keyboard.press("Enter");
+  await row(page, "Weekend plans").waitFor();
+  const made = await page.evaluate(async () => (await (await import("/src/db.ts")).db.notes.toArray()).find((n) => n.body.includes("Weekend plans</h1>")));
+  assert.equal(made.folderId, null);
+  await page.locator(`.tiptap a[href$="#/note/${made.id}"]`).waitFor();
+  assert.equal(await page.locator(".tiptap").evaluate((e) => e.textContent.includes(">>") || e.textContent.includes("[[")), false);
+
+  // The linked note shows where it's linked from, and that goes back.
+  await row(page, "Pancakes").click();
+  const from = page.getByRole("navigation", { name: "Linked from" });
+  await from.waitFor();
+  await from.getByRole("link", { name: "Ideas" }).click();
+  await page.waitForFunction(() => document.querySelector(".tiptap h1")?.textContent === "Ideas");
+  assert.equal(await page.getByRole("navigation", { name: "Linked from" }).count(), 0, "nothing links to Ideas");
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test("due dates: typed in words, a chip on the item, in Today and in search", async () => {
+  const { page, errors } = await openApp();
+  const day = (offset) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const passport = page.locator(".tiptap li", { hasText: "Passport" });
+  const chip = passport.locator(".due-chip");
+  const picker = page.getByRole("dialog", { name: "Due date" });
+  await row(page, "Packing").click();
+  await page.getByText("Passport", { exact: true }).click();
+
+  // ⇧⌘D opens the picker with its field focused; words are read as a date, previewed, set with Return.
+  await page.keyboard.press(`${mod}+Shift+d`);
+  await picker.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Due date, in words");
+  await page.keyboard.type("someday");
+  assert.equal(await page.locator(".due-preview").textContent(), "Not a date Quill knows");
+  await page.keyboard.press("Enter");
+  assert.equal(await picker.count(), 1, "Return does nothing until it's a date");
+  await page.getByLabel("Due date, in words").fill("in 2 days");
+  await page.keyboard.press("Enter");
+  await picker.waitFor({ state: "detached" });
+  assert.equal(await passport.getAttribute("data-due"), day(2));
+  assert.equal(await chip.getAttribute("data-state"), "soon");
+  await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror")); // back to writing
+
+  // The chip opens it again; a preset changes it.
+  await chip.click();
+  await picker.getByRole("button", { name: /^Today/ }).click();
+  await page.waitForFunction(() => document.querySelector(".due-chip")?.textContent === "Today");
+  assert.equal(await passport.getAttribute("data-due"), day(0));
+  assert.equal(await row(page, "Packing").locator(".fact-due").textContent(), "Today");
+  // A new item from Return isn't due too.
+  await passport.locator("p").first().click({ position: { x: 4, y: 8 } });
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Socks");
+  assert.equal(await page.locator(".tiptap li", { hasText: "Socks" }).getAttribute("data-due"), null);
+
+  // Searching due: finds it.
+  const field = page.getByRole("combobox", { name: "Search or start a note" });
+  await field.fill("due:today");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  await field.fill("due:overdue");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 0);
+  await field.fill("");
+
+  // Today lists notes with items due, even ones not edited today.
+  await page.evaluate(async () => {
+    const { db } = await import("/src/db.ts");
+    await db.notes.toCollection().modify({ updatedAt: Date.now() - 3 * 86_400_000 });
+  });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("g");
+  await page.keyboard.press("d");
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "Today");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  assert.equal(await page.locator('[role="option"][data-title]').getAttribute("data-title"), "Packing");
+
+  // Remove Due Date takes it away.
+  await row(page, "Packing").click();
+  await chip.click();
+  await picker.getByRole("button", { name: "Remove Due Date" }).click();
+  await chip.waitFor({ state: "detached" });
+  assert.equal(await passport.getAttribute("data-due"), null);
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});

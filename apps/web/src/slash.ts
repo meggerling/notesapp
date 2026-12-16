@@ -99,10 +99,24 @@ export const SLASH_ITEMS: SlashItem[] = [
     id: "noteLink",
     title: "Link to Note…",
     group: "Insert",
-    aliases: "note page wiki internal reference",
+    aliases: "note page wiki internal reference [[ >>",
     icon: I.Pages,
     command: "insert.noteLink",
     run: () => void run("insert.noteLink"),
+  },
+  {
+    id: "due",
+    title: "Due Date…",
+    group: "Insert",
+    aliases: "date deadline when schedule today tomorrow",
+    icon: I.Calendar,
+    command: "list.due",
+    when: (e) => {
+      const $f = e.state.selection.$from;
+      for (let d = $f.depth; d > 0; d--) if ($f.node(d).type.name === "taskItem") return true;
+      return false;
+    },
+    run: () => void run("list.due"),
   },
   {
     id: "duplicate",

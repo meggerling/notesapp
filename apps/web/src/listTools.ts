@@ -14,7 +14,7 @@ import { Extension, InputRule } from "@tiptap/react";
 import { Fragment, Slice, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { PRIORITIES, PRIORITY_EMOJI, markdownToHtml, type Priority } from "@quill/shared";
+import { PRIORITIES, PRIORITY_EMOJI, isIsoDay, markdownToHtml, type Priority } from "@quill/shared";
 import { ListMotion, HOLD, SLIDE } from "./listMotion";
 import { HandleView } from "./listHandle";
 import { haptic } from "./haptics";
@@ -55,6 +55,8 @@ declare module "@tiptap/core" {
       setItemPriority: (priority: Priority | null, pos?: number) => ReturnType;
       /** Same, but when they all have that flag already, it clears it. */
       toggleItemPriority: (priority: Priority, pos?: number) => ReturnType;
+      /** Gives the checklist item at `pos` (or the selected ones) a due date, YYYY-MM-DD, or with null takes it away. */
+      setItemDue: (due: string | null, pos?: number) => ReturnType;
       /** Moves the item at `pos`, or the selected items, within their group (flagged/unflagged/checked items stay grouped). */
       moveListItem: (dir: MoveDir, pos?: number) => ReturnType;
       /** Deletes the item at `pos`, or every selected item. */
@@ -643,6 +645,21 @@ export const ListTools = Extension.create<ListToolsOptions>({
           },
         },
       },
+      {
+        // Checklist items can be due on a day (dueDates.ts shows it; docs/ux-plan.md §10).
+        types: ["taskItem"],
+        attributes: {
+          due: {
+            default: null,
+            keepOnSplit: false, // the next item isn't due then too
+            parseHTML: (el) => {
+              const v = el.getAttribute("data-due");
+              return isIsoDay(v) ? v : null;
+            },
+            renderHTML: (attrs) => (attrs.due ? { "data-due": attrs.due } : {}),
+          },
+        },
+      },
     ];
   },
 
@@ -655,6 +672,14 @@ export const ListTools = Extension.create<ListToolsOptions>({
           const items = selectedItems(state, pos);
           if (!items.length) return false;
           if (dispatch) for (const i of items) tr.setNodeAttribute(i.pos, "priority", priority);
+          return true;
+        },
+      setItemDue:
+        (due, pos) =>
+        ({ tr, state, dispatch }) => {
+          const items = selectedItems(state, pos).filter((i) => i.node.type.name === "taskItem");
+          if (!items.length) return false;
+          if (dispatch) for (const i of items) tr.setNodeAttribute(i.pos, "due", due);
           return true;
         },
       toggleItemPriority:

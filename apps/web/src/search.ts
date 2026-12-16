@@ -7,14 +7,15 @@
  *   has:checklist  has:link  has:reminder      what's in it
  *   todo:open  todo:done                       unchecked items left, or all checked
  *   flag:red  flag:yellow  flag:green  flag:any  an open flagged item
+ *   due:today  due:overdue  due:week  due:any      an unchecked item due then (today includes overdue)
  *
  * Each note's text is kept lowercased, so a keystroke doesn't turn every note's HTML into text again.
  */
-import { htmlToText, type Folder, type Priority } from "@quill/shared";
+import { daysUntil, htmlToText, type Folder, type Priority } from "@quill/shared";
 import type { LocalNote } from "./db";
 import { openFlags, statsOf } from "./stats";
 
-export const OPERATORS = ["in", "is", "has", "todo", "flag"] as const;
+export const OPERATORS = ["in", "is", "has", "todo", "flag", "due"] as const;
 type Op = (typeof OPERATORS)[number];
 
 /** Each operator's values (in: is the folders). */
@@ -23,6 +24,7 @@ const VALUES: Record<Exclude<Op, "in">, string[]> = {
   has: ["checklist", "link", "reminder"],
   todo: ["open", "done"],
   flag: ["red", "yellow", "green", "any"],
+  due: ["today", "overdue", "week", "any"],
 };
 
 export type Token =
@@ -96,6 +98,13 @@ export function compileSearch(q: string, folders: Pick<Folder, "id" | "name">[])
       checks.push(v === "open" ? (n) => statsOf(n).tasks > statsOf(n).done : (n) => statsOf(n).tasks > 0 && statsOf(n).tasks === statsOf(n).done);
     } else if (t.op === "flag") {
       checks.push(v === "any" ? (n) => openFlags(statsOf(n)) > 0 : (n) => statsOf(n).flags[v as Priority] > 0);
+    } else if (t.op === "due") {
+      // The earliest open date is enough: they're sorted.
+      const within = { today: 0, overdue: -1, week: 6, any: Infinity }[v as "today"];
+      checks.push((n) => {
+        const first = statsOf(n).due[0];
+        return !!first && daysUntil(first) <= within;
+      });
     }
   }
   return {
@@ -125,6 +134,10 @@ const HINTS: Record<string, string> = {
   "flag:yellow": "Yellow flags",
   "flag:green": "Green flags",
   "flag:any": "Any flag",
+  "due:today": "Due today or overdue",
+  "due:overdue": "Past their due date",
+  "due:week": "Due in the next 7 days",
+  "due:any": "With a due date",
   "in:unfiled": "Notes outside folders",
 };
 

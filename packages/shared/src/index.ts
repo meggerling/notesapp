@@ -131,7 +131,8 @@ const ENTITIES: Record<string, string> = {
 };
 
 export { escapeHtml, PRIORITIES, PRIORITY_EMOJI, type Priority } from "./priority";
-export { appendMarkdown, htmlToMarkdown, markdownToHtml, safeHref } from "./markdown";
+export { appendMarkdown, htmlToMarkdown, linkNoteTitles, markdownToHtml, safeHref } from "./markdown";
+export { DUE_EMOJI, dayOf, daysUntil, dueLabel, dueLongLabel, isIsoDay, isoDay, parseDue, type DueState } from "./dates";
 import { escapeHtml, PRIORITY_EMOJI, type Priority } from "./priority";
 import { htmlToMarkdown, markdownToHtml } from "./markdown";
 
@@ -202,6 +203,8 @@ export interface NoteStats {
   done: number;
   /** Flagged list items that aren't checked off, by colour. */
   flags: Record<Priority, number>;
+  /** The due dates (YYYY-MM-DD) of checklist items that aren't checked off, earliest first. */
+  due: string[];
   words: number;
 }
 
@@ -210,12 +213,15 @@ export function noteStats(html: string): NoteStats {
   const flags: Record<Priority, number> = { red: 0, yellow: 0, green: 0 };
   let tasks = 0;
   let done = 0;
+  const due: string[] = [];
   for (const m of html.matchAll(/<li([^>]*)>/gi)) {
     const attrs = m[1];
     const checked = /data-checked="(true|false)"/i.exec(attrs);
     if (checked) {
       tasks++;
       if (checked[1] === "true") done++;
+      const d = /data-due="(\d{4}-\d{2}-\d{2})"/.exec(attrs);
+      if (d && checked[1] === "false") due.push(d[1]);
     }
     const p = /data-priority="(red|yellow|green)"/i.exec(attrs);
     if (p && checked?.[1] !== "true") flags[p[1] as Priority]++;
@@ -224,7 +230,7 @@ export function noteStats(html: string): NoteStats {
     .replace(/^- (\[[ x]\] )?/gm, "")
     .split(/\s+/)
     .filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
-  return { tasks, done, flags, words };
+  return { tasks, done, flags, due: due.sort(), words };
 }
 
 export function newId(): string {

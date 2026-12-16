@@ -25,6 +25,7 @@ import {
   type Priority,
 } from "../listTools";
 import { pickUpItem } from "../listHandle";
+import { openDuePicker } from "../dueDates";
 import { noteTitle } from "@quill/shared";
 import {
   BLOCK_KINDS,
@@ -523,6 +524,17 @@ export const editorCommands: Command[] = [
   flag("red", "Red Flag", "Mod-Alt-1"),
   flag("yellow", "Yellow Flag", "Mod-Alt-2"),
   flag("green", "Green Flag", "Mod-Alt-3"),
+  {
+    id: "list.due",
+    title: (ctx) => (ctx.editor && selectedItems(ctx.editor.state).some((i) => i.node.attrs.due) ? "Change Due Date…" : "Due Date…"),
+    group: "List",
+    keys: ["Mod-Shift-d"],
+    editor: true,
+    keywords: "date deadline when schedule day today tomorrow",
+    icon: I.Calendar,
+    when: (ctx) => !!ctx.editor && selectedItems(ctx.editor.state).some((i) => i.node.type.name === "taskItem"),
+    run: (ctx) => void openDuePicker(ed(ctx)),
+  },
   {
     id: "list.flag.clear",
     title: "Clear Flag",

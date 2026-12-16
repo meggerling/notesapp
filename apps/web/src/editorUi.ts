@@ -1,9 +1,11 @@
 /**
- * What the open note's popovers are showing: the Aa panel, the link editor, the slash menu. Commands
- * (keys, the ⌘K bar, the Mac menu) open them through here; Editor.tsx draws them.
+ * What the open note's popovers are showing: the Aa panel, the link editor, the slash menu, the note
+ * link list ([[ and >>) and the due date picker. Commands (keys, the ⌘K bar, the Mac menu) open them
+ * through here; Editor.tsx draws them.
  */
 import { useSyncExternalStore } from "react";
 import type { SlashItem } from "./slash";
+import type { NoteLinkItem } from "./noteLinks";
 
 export interface SlashMenuState {
   items: SlashItem[];
@@ -14,15 +16,32 @@ export interface SlashMenuState {
   pick: (item: SlashItem) => void;
 }
 
+export interface NoteLinkMenuState {
+  items: NoteLinkItem[];
+  query: string;
+  index: number;
+  rect: DOMRect | null;
+  pick: (item: NoteLinkItem) => void;
+}
+
+export interface DuePickerState {
+  /** The checklist item it's for, or with `many`, the first of the selected ones (all get the date). */
+  pos: number;
+  many: boolean;
+  rect: DOMRect;
+}
+
 export interface EditorUi {
   /** The Aa panel. */
   panel: boolean;
   /** Editing a link: the link editor is open with its field focused. */
   linkEditing: boolean;
   slash: SlashMenuState | null;
+  noteLink: NoteLinkMenuState | null;
+  due: DuePickerState | null;
 }
 
-let state: EditorUi = { panel: false, linkEditing: false, slash: null };
+let state: EditorUi = { panel: false, linkEditing: false, slash: null, noteLink: null, due: null };
 const listeners = new Set<() => void>();
 
 export const editorUi = {
@@ -44,5 +63,5 @@ export function useEditorUi(): EditorUi {
 /** A popover over the note is open, so Escape closes it rather than leaving the note. */
 export const popoverOpen = () => {
   const s = editorUi.get();
-  return s.panel || s.linkEditing || !!s.slash || !!document.querySelector(".item-menu, .find-bar:focus-within");
+  return s.panel || s.linkEditing || !!s.slash || !!s.noteLink || !!s.due || !!document.querySelector(".item-menu, .find-bar:focus-within");
 };

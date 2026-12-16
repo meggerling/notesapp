@@ -9,6 +9,7 @@
 //   > quote   ```lang fenced code```   ---   - [ ] 🔴 flagged item   1. numbered   line\⏎break
 
 import { escapeHtml, PRIORITIES, PRIORITY_EMOJI, type Priority } from "./priority";
+import { DUE_EMOJI, isIsoDay } from "./dates";
 
 // ---------------------------------------------------------------------------
 // A small HTML reader: enough for the editor's own HTML and for what markdownToHtml writes.
@@ -341,7 +342,10 @@ function itemToMd(li: El, list: ListCtx): string {
   // An item's text mustn't look like a checkbox or a flag it doesn't have.
   if (list.kind !== "task" && checked === undefined && /^\\?\[[ xX]?\]\s/.test(first)) first = first.startsWith("\\") ? first : "\\" + first;
   if (!priority && PRIORITIES.some((p) => first.startsWith(PRIORITY_EMOJI[p]))) first = "\\" + first;
-  const head = (marker + first.replace(/\n/g, "\n" + indent)).replace(/\s+$/, "");
+  let head = (marker + first.replace(/\n/g, "\n" + indent)).replace(/\s+$/, "");
+  // A checklist item's due date goes at the end of its line: "- [ ] Call Sam 📅 2026-12-20".
+  const due = li.attrs["data-due"];
+  if (checked !== undefined && isIsoDay(due)) head += ` ${DUE_EMOJI} ${due}`;
   const rest = blocks.map((b, i) => {
     const isList = /^(- |\d+\. )/.test(b);
     const body = b
@@ -366,6 +370,37 @@ function joinBlocks(blocks: string[]): string {
   while (a < b && blocks[a] === "") a++;
   while (b > a && blocks[b - 1] === "") b--;
   return blocks.slice(a, b).join("\n\n");
+}
+
+/**
+ * "[[Note title]]" in Markdown from an assistant, as a link to the note with that title, when there is
+ * one; a title with no note stays as it was typed. Code (fenced or `inline`) is left alone.
+ */
+export function linkNoteTitles(md: string, hrefFor: (title: string) => string | null): string {
+  if (!md.includes("[[")) return md;
+  let fence = false;
+  return md
+    .split("\n")
+    .map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) {
+        fence = !fence;
+        return line;
+      }
+      if (fence) return line;
+      return line
+        .split(/(`[^`]*`)/)
+        .map((part, i) =>
+          i % 2
+            ? part
+            : part.replace(/\[\[([^[\]\n]+?)\]\]/g, (whole, title: string) => {
+                const t = title.trim();
+                const href = hrefFor(t);
+                return href ? `[${t.replace(/([\\*_~`=<>])/g, "\\$1")}](${href})` : whole;
+              }),
+        )
+        .join("");
+    })
+    .join("\n");
 }
 
 /** Note HTML as Markdown. */
@@ -707,8 +742,15 @@ function listHtml(lines: string[], i: number, out: string[]): number {
     let para = flag.text;
     let k = 0;
     while (/(\\| {2,})$/.test(para) && k < inner.length && inner[k].trim() && !startsBlock(inner[k])) para = para.replace(/\\$/, "").trimEnd() + "\\\n" + inner[k++];
+    // "📅 2026-12-20" at the end of a checklist item is its due date.
+    let due = "";
+    const dated = kind === "task" ? /\s*\u{1F4C5}\uFE0F?\s*(\d{4}-\d{2}-\d{2})\s*$/u.exec(para) : null;
+    if (dated && isIsoDay(dated[1])) {
+      para = para.slice(0, dated.index);
+      due = ` data-due="${dated[1]}"`;
+    }
     const html = `<p>${inlineMd(para.trim())}</p>` + blocksHtml(inner.slice(k));
-    const attrs = kind === "task" ? ` data-type="taskItem" data-checked="${checked}"${priorityAttr(flag.priority)}` : priorityAttr(flag.priority);
+    const attrs = kind === "task" ? ` data-type="taskItem" data-checked="${checked}"${priorityAttr(flag.priority)}${due}` : priorityAttr(flag.priority);
     items.push(`<li${attrs}>${html}</li>`);
     i = j;
     // A blank line between items of the same list doesn't end it.

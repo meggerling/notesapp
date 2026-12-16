@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { PRIORITIES, folderInk, noteSnippet, noteTitle, type Assistant } from "@quill/shared";
+import { PRIORITIES, dueLabel, dueLongLabel, folderInk, noteSnippet, noteTitle, type Assistant } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { isUnread } from "./seen";
 import { settings } from "./settings";
@@ -326,7 +326,7 @@ function NoteCard({ n, ...props }: RowProps) {
   );
 }
 
-/** The row's footer: folder, checklist progress, open flags and who wrote it. */
+/** The row's footer: folder, checklist progress, the next due date, open flags and who wrote it. */
 function Facts({ n, showFolder, folders, compact }: { n: LocalNote; showFolder: boolean; folders: LocalFolder[]; compact?: boolean }) {
   const s = statsOf(n);
   const folder = n.folderId ? folders.find((f) => f.id === n.folderId) : undefined;
@@ -349,6 +349,16 @@ function Facts({ n, showFolder, folders, compact }: { n: LocalNote; showFolder: 
       <span key="tasks" title={`${s.done} of ${s.tasks} checked`}>
         <Ring p={s.done / s.tasks} />
         {compact ? `${s.done}/${s.tasks}` : `${s.done} of ${s.tasks}`}
+      </span>,
+    );
+  }
+  if (s.due.length) {
+    const next = dueLabel(s.due[0]);
+    const more = s.due.length > 1 ? `, and ${s.due.length - 1} more` : "";
+    parts.push(
+      <span key="due" className="fact-due" data-state={next.state} title={`Next due ${dueLongLabel(s.due[0])}${more}`}>
+        <I.Calendar width={12} height={12} aria-hidden="true" />
+        {next.text}
       </span>,
     );
   }

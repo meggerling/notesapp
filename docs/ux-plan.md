@@ -997,6 +997,50 @@ natural-language entry, then reminders; gallery view; images and attachments; ta
 (Electron global hotkey window, iOS share extension and widget); version history; rebindable shortcuts;
 virtualized note list if profiling asks for it.
 
+**Picked Dec 16, 2026, in this order:** (a) links and dates, (b) tags and Smart Folders, (c) templates, tables and
+gallery view, (d) quick capture. Images, attachments and version history wait for the sharing plan's Yjs decision
+(docs/sharing-plan.md); nested folders stay deferred.
+
+#### 7a — Links and dates — done Dec 16, 2026
+
+What shipped:
+
+- **Note links as you type.** `[[` or `>>` opens a list of notes by title (starts-with first, then word starts,
+  then anywhere; most recently edited first), with each note's folder beside it. ↑↓ and Return or Tab pick one;
+  its title goes in as a link and a space after it. The last row, **New Note “…”**, makes a note with that title
+  in the same folder and links to it, without leaving the note being written. Typing a whole `[[Exact title]]`
+  links it as soon as the `]]` is typed. Not in code, and not inside a link. Links are still the ordinary
+  `<a href="…/#/note/<id>">` from Phase 4 (§10), now drawn as a tinted, underline-on-hover chip
+  (`apps/web/src/noteLinks.ts`, the list in `EditorPopovers.tsx`).
+- **Linked from.** Under a note, a row of the notes that link to it, most recently edited first; each opens that
+  note.
+- **Due dates on checklist items.** ⇧⌘D, **Due Date…** in the item's menu, `/due`, or a click on the chip opens a
+  picker: type the day in words and Return, or choose Today, Tomorrow, This Weekend or Next Week; Remove Due Date
+  takes it away. With several items selected, they all get it. The picker previews the full date as you type
+  ("Friday, December 18") or says it isn't a date. The date shows as a chip after the item's text: Today,
+  Tomorrow, a weekday within the week, or "Dec 20"; in the accent colour on the day, red once it's passed, struck
+  through once the item is checked. It rewords itself at midnight. A new item made with Return doesn't inherit
+  it (`apps/web/src/dueDates.ts`).
+- **Words it reads** (`packages/shared/src/dates.ts` `parseDue`): today, tomorrow, the day after tomorrow,
+  yesterday; "in 3 days", "2 weeks", "+3d", "in a month"; weekdays ("fri" is the coming Friday, today if it's
+  Friday; "next fri" is next week's); next week (Monday), this weekend, next weekend, end of week, next month,
+  end of month, next year; "dec 20", "20 dec", "December 20th 2027", "the 20th"; "12/20" (or "20/12" where the
+  day comes first, and whenever the first number is over 12); ISO dates. A day that has passed this year means
+  next year's.
+- **Where dated items show up.** Today lists notes with unchecked items due today or before, as well as notes
+  edited or reminded today. Note rows show the next due date (accent today, red overdue). Search has
+  `due:today` (includes overdue), `due:overdue`, `due:week` (the next 7 days) and `due:any`, with suggestions.
+- **Assistants.** Due dates are `📅 2026-12-20` at the end of a checklist item's line, as Obsidian's Tasks plugin
+  writes them, both ways. `create_note` and `update_note` turn `[[Note title]]` into a link to the note with that
+  title (case-insensitive; left as typed when there isn't one). The tool descriptions say both.
+- **Tests.** Shared: the date words, labels, the 📅 round trip, `noteStats().due`, `[[…]]` resolution. Server: an
+  assistant links notes and dates items over MCP. Web: `due:` search. End-to-end: note links (both triggers, a new
+  note, the typed-out form, Linked from) and due dates (typing, the chip, presets, Return not copying the date,
+  search, Today, removing).
+
+Not done: reminders on dated items (a notification on the day) — they need the reminder scheduling to work per
+item rather than per note; later, if wanted.
+
 ---
 
 ## 9. Platform specifics
@@ -1048,9 +1092,9 @@ edits will silently strip them:
 | Links | `<a href>` (StarterKit Link) | `[text](url)` | none |
 | Collapsible sections | collapse state is per-device UI state, not synced | — | none |
 | Search text cache | new local Dexie field `text` (lowercased plain text) | — | none (Dexie schema v3) |
-| Note links | Phase 4: an ordinary `<a href="…/#/note/<id>">`. Planned: `<a data-note-id="…">` | Phase 4: `[Title](…/#/note/<id>)`. Planned: `[[Note title]]` (resolved by title on write) | none |
+| Note links | An ordinary `<a href="…/#/note/<id>">` (Phase 4; kept in Phase 7, as every link survives sync and Markdown as it is) | `[Title](…/#/note/<id>)` out; `[[Note title]]` in, resolved by title on write (Phase 7) | none |
 | Tags | parsed from `#tag` text | `#tag` as-is | none; optional tag index for an MCP `list_tags` |
-| Dates on checklist items | `data-due="2026-12-20"` on `<li>` | `📅 2026-12-20` suffix | none |
+| Dates on checklist items | `data-due="2026-12-20"` on `<li>` (Phase 7) | `📅 2026-12-20` suffix (Phase 7) | none |
 | Folder order, color, icon, nesting | new `Folder` fields `sortOrder`, `color`, `icon`, `parentId` | `list_folders` returns them | DB migration + sync fields |
 | Note list sort/grouping, density, shortcut settings | local settings per device | — | none |
 
