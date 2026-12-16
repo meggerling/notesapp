@@ -1682,6 +1682,52 @@ i.glyph {
     padding: 24px 8px;
   }
 }
+/* Sign in with Apple: black in light mode, white in dark mode (Apple HIG). */
+.apple-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 11px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #000;
+  color: #fff;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.apple-btn svg {
+  width: 15px;
+  height: 18px;
+  fill: currentColor;
+  margin-top: -2px;
+}
+.apple-btn:disabled {
+  opacity: 0.5;
+}
+@media (prefers-color-scheme: dark) {
+  .apple-btn {
+    background: #fff;
+    color: #000;
+  }
+}
+.auth-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 8px;
+  color: var(--muted, #8e8e93);
+  font-size: 13px;
+}
+.auth-or::before,
+.auth-or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
 .auth-cancel {
   position: absolute;
   top: 12px;

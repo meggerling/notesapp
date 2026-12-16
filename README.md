@@ -33,18 +33,48 @@ For development with hot reload: `npm run dev` (web on http://localhost:5173, AP
 
 ## Accounts
 
-- Username and password. Passwords are hashed with scrypt; sessions are random tokens stored hashed,
-  last 6 months, and extend while in use.
+- Username and password, or **Sign in with Apple** in the iOS app. Passwords are hashed with scrypt;
+  sessions are random tokens stored hashed, last 6 months, and extend while in use.
 - Sign-in attempts are rate-limited per IP and per username.
 - **Signing out removes that account's notes from the device** (they stay on the server). If there are
   unsynced changes, you're warned first.
 - **Changing your password signs out your other devices.**
 - **Settings → Delete Account…** permanently deletes the account with all its notes, folders, sessions
-  and connector link (after asking for the password). Deleting the first account also retires the old
-  `QUILL_TOKEN` link, so it can never reach another account.
+  and connector link (after asking for the password, or a fresh Sign in with Apple for Apple accounts).
+  Deleting the first account also retires the old `QUILL_TOKEN` link, so it can never reach another account.
 - Set `ALLOW_SIGNUPS=false` to stop new accounts from being created (the first account always can be).
+  This covers Sign in with Apple too: existing Apple accounts can still sign in.
 - Locked out with no email on the account? On the server, run `npm run reset-password -w @quill/server -- <username>`.
-- Sign in with Apple, Google and Microsoft is planned.
+- Google and Microsoft sign-in are planned.
+
+### Sign in with Apple
+
+The iOS app shows an Apple button when the server has it on (it is by default). The server checks
+Apple's identity token (signature against Apple's published keys, issuer, audience = bundle ID,
+expiry, and a one-time nonce) and links the account to the Apple ID's stable user ID, never its email,
+which people can hide or change. A new Apple ID gets a new account with a username made from the
+first name Apple shares (e.g. `michael`, or `michael-4821` if taken) and no password.
+
+To delete an Apple account, the app asks for Sign in with Apple again, and the server tells Apple to
+revoke Quill's access (App Store guideline 5.1.1(v)). Revoking needs a **Sign in with Apple key**:
+
+1. developer.apple.com → Certificates, Identifiers & Profiles → **Keys** → **+** → name it, tick
+   **Sign in with Apple**, Configure → primary App ID `com.meggerling.notes` → Save → Continue → Register.
+2. Download the `.p8` file (only possible once) and note the **Key ID**.
+3. Set these on the server (on Render: Environment; never commit the key):
+
+| Variable | Value |
+| --- | --- |
+| `APPLE_TEAM_ID` | Your team ID (`VB3R8K9HGL`) |
+| `APPLE_KEY_ID` | The key's ID, e.g. `ABC123DEFG` |
+| `APPLE_PRIVATE_KEY_PATH` | Path to the `.p8` file (on Render: add it as a Secret File, which lands in `/etc/secrets/<name>`) |
+| `APPLE_PRIVATE_KEY` | Or the `.p8` file's contents instead of a path (`\n` for line breaks is fine) |
+| `APPLE_CLIENT_IDS` | Accepted token audiences, comma-separated. Default `com.meggerling.notes`; add a Services ID if the web app gets the button |
+| `APPLE_SIGN_IN` | `false` to turn Sign in with Apple off |
+
+Without the key, sign-in still works, but deleting an account can't revoke access at Apple (the
+server logs a warning at startup and on each deletion). The server stores each Apple account's
+refresh token, which is what revocation uses.
 
 ## Online & offline
 

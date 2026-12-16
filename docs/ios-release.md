@@ -35,7 +35,10 @@ cd apps/web && npx cap open ios
    - **Team**: choose your Apple ID (add it under Xcode → Settings → Accounts if it isn't there).
      A free Apple ID is enough to run on your own phone; apps signed that way expire after 7 days.
    - **Bundle Identifier**: `com.meggerling.notes`. If you ever change it, set the same value as `appId` in
-     `apps/web/capacitor.config.ts`. It can't change after the app is published.
+     `apps/web/capacitor.config.ts` and `APPLE_CLIENT_IDS` on the server. It can't change after the app is published.
+   - **Sign in with Apple** is already listed under capabilities (from `App/App.entitlements`). It needs
+     a paid developer team with the capability on the App ID; with a free Apple ID, remove it here to
+     run the app (the Apple button then fails, password accounts still work).
 4. Plug in your iPhone (or use Wi-Fi pairing), pick it in the device menu at the top, and press **Run** (⌘R).
 5. On the phone, the first time only:
    - **Settings → Privacy & Security → Developer Mode** → on (the phone restarts).
@@ -69,6 +72,10 @@ account** to keep notes on the phone only.
 - [ ] Join the **Apple Developer Program** ($99/year): https://developer.apple.com/programs/
 - [ ] Choose the final **bundle ID**. It can't be changed after the app is published.
 - [ ] Create the app in **App Store Connect** (My Apps → +) with that bundle ID.
+- [x] **Sign in with Apple** is on for the App ID and in the app's entitlements.
+- [ ] Create a **Sign in with Apple key** and set `APPLE_TEAM_ID`, `APPLE_KEY_ID` and
+      `APPLE_PRIVATE_KEY_PATH` (or `APPLE_PRIVATE_KEY`) on the server, so deleting an account revokes
+      Quill's access at Apple. Steps in the README, under Accounts → Sign in with Apple.
 
 **Project settings (Xcode → App target → General)**
 - [ ] **Display Name**, **Version** (`MARKETING_VERSION`, e.g. 1.0) and **Build** (`CURRENT_PROJECT_VERSION`).
@@ -97,6 +104,12 @@ account** to keep notes on the phone only.
       password in **App Review Information → Sign-In Information**.
 - [x] **Account deletion is required** (guideline 5.1.1(v)): apps that let people create an account
       must let them delete it from inside the app. Quill has it under **Settings → Delete Account…**.
+      Accounts made with Sign in with Apple confirm with Apple, and the server revokes the Apple
+      token (needs the key above; check the server log says it's configured).
+- [ ] Test **Sign in with Apple on a real device** (TestFlight or Xcode Run): the simulator shows the
+      button, but signing in needs an Apple ID signed in on the device. Check a new Apple ID creates an
+      account, signing in again reaches the same one, and Delete Account removes Quill from
+      Settings → [your name] → Sign in with Apple.
 - [ ] Apps that are "just a website" get rejected (guideline 4.2). This one is fine because it works
       fully offline with bundled assets, but the more native it feels, the safer.
 

@@ -18,6 +18,7 @@ import {
   signOut,
   unsyncedCount,
 } from "./account";
+import { AppleCanceled, appleSignInAvailable, authorizeWithApple } from "./appleSignIn";
 
 export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSignIn: () => void }) {
   const s = useSyncExternalStore(settings.subscribe, settings.get);
@@ -45,6 +46,7 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
             <>
               <p className="account-line">
                 Signed in as <strong>{s.username}</strong>
+                {s.appleAccount && <span className="muted"> with Apple</span>}
                 <span className="muted"> · {host}</span>
               </p>
               <label className="switch-row">
@@ -54,10 +56,14 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
                 </span>
                 <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} />
               </label>
-              <EmailSection />
-              <PasswordForm />
+              {!s.appleAccount && (
+                <>
+                  <EmailSection />
+                  <PasswordForm />
+                </>
+              )}
               <SignOutButton onDone={onClose} />
-              <DeleteAccount onDone={onClose} />
+              {s.appleAccount ? <DeleteAppleAccount onDone={onClose} /> : <DeleteAccount onDone={onClose} />}
             </>
           ) : (
             <>
@@ -156,7 +162,7 @@ function DeleteAccount({ onDone }: { onDone: () => void }) {
         setBusy(true);
         setError("");
         try {
-          await deleteAccount(password);
+          await deleteAccount({ password });
           onDone();
         } catch (err) {
           setError(describeError(err));
@@ -183,6 +189,64 @@ function DeleteAccount({ onDone }: { onDone: () => void }) {
         </button>
       </div>
     </form>
+  );
+}
+
+/** Accounts made with Sign in with Apple have no password: deleting one is confirmed with Apple instead. */
+function DeleteAppleAccount({ onDone }: { onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  if (!open) {
+    return (
+      <button className="text-btn danger" onClick={() => setOpen(true)}>
+        Delete Account…
+      </button>
+    );
+  }
+  return (
+    <div className="password-form">
+      <p className="notice">
+        This permanently deletes <strong>{settings.get().username}</strong> and every note and folder in it, on all your
+        devices. Claude and ChatGPT lose access too, and Quill is removed from your Apple ID's sign-in list. This can't
+        be undone.
+      </p>
+      {!appleSignInAvailable && (
+        <p className="muted">This account uses Sign in with Apple. Open Quill on your iPhone or iPad to delete it.</p>
+      )}
+      {error && <p className="error">{error}</p>}
+      <div className="row-buttons">
+        <button type="button" className="text-btn" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+        <button
+          className="primary-btn small destructive"
+          disabled={busy || !appleSignInAvailable}
+          onClick={async () => {
+            const ok = await confirmDialog({
+              title: "Delete your account?",
+              message: "Your account and all of its notes are deleted permanently. This can't be undone.",
+              confirmLabel: "Continue with Apple",
+              destructive: true,
+            });
+            if (!ok) return;
+            setBusy(true);
+            setError("");
+            try {
+              // Signing in with Apple again proves it's the account holder, not just whoever has the phone.
+              await deleteAccount({ apple: await authorizeWithApple(false) });
+              onDone();
+            } catch (err) {
+              if (!(err instanceof AppleCanceled)) setError(describeError(err));
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Deleting…" : "Confirm with Apple & Delete"}
+        </button>
+      </div>
+    </div>
   );
 }
 
