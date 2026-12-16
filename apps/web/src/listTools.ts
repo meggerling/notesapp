@@ -3,7 +3,7 @@
  *  - Flag items red / yellow / green (stored as data-priority on the <li>).
  *  - Flagged items are kept at the top of their list (red, then yellow, then green),
  *    and optionally checked items sink to the bottom.
- *  - Keyboard commands to move an item up/down or to the top/bottom of its group.
+ *  - Commands to move an item up/down or to the top/bottom of its group (keys: editorKeys.ts).
  *  - A drag handle beside each item: drag to reorder, click/tap for the item menu.
  */
 import { Extension, InputRule } from "@tiptap/react";
@@ -35,8 +35,8 @@ declare module "@tiptap/core" {
       toggleItemPriority: (priority: Priority, pos?: number) => ReturnType;
       /** Move the list item within its group (flagged/unflagged/checked items stay grouped). */
       moveListItem: (dir: MoveDir, pos?: number) => ReturnType;
-      /** Delete the list item at `pos`. */
-      deleteListItem: (pos: number) => ReturnType;
+      /** Delete the list item at `pos`, or the one holding the cursor. */
+      deleteListItem: (pos?: number) => ReturnType;
     };
   }
 }
@@ -239,22 +239,6 @@ export const ListTools = Extension.create<ListToolsOptions>({
     };
   },
 
-  addKeyboardShortcuts() {
-    const inItem = () => !!findItem(this.editor.state.doc, this.editor.state.selection.from);
-    // Inside a list, these keys always belong to us (don't fall through to "select to start").
-    const move = (dir: MoveDir) => () => this.editor.commands.moveListItem(dir) || inItem();
-    return {
-      "Mod-Alt-1": () => this.editor.commands.toggleItemPriority("red"),
-      "Mod-Alt-2": () => this.editor.commands.toggleItemPriority("yellow"),
-      "Mod-Alt-3": () => this.editor.commands.toggleItemPriority("green"),
-      "Mod-Alt-0": () => this.editor.commands.setItemPriority(null),
-      "Mod-Shift-ArrowUp": move("up"),
-      "Mod-Shift-ArrowDown": move("down"),
-      "Mod-Shift-Alt-ArrowUp": move("top"),
-      "Mod-Shift-Alt-ArrowDown": move("bottom"),
-    };
-  },
-
   addInputRules() {
     // At the start of a list item: "!!! " = red, "!! " = yellow, "! " = green.
     return [
@@ -300,10 +284,15 @@ export const ListTools = Extension.create<ListToolsOptions>({
         },
         props: {
           decorations(state) {
+            const decos: Decoration[] = [];
             const pos = handleKey.getState(state);
-            const node = pos === null || pos === undefined ? null : state.doc.nodeAt(pos);
-            if (pos == null || !node) return null;
-            return DecorationSet.create(state.doc, [Decoration.node(pos, pos + node.nodeSize, { class: "li-dragging" })]);
+            const node = pos == null ? null : state.doc.nodeAt(pos);
+            if (pos != null && node) decos.push(Decoration.node(pos, pos + node.nodeSize, { class: "li-dragging" }));
+            // On touch screens the handle covers the bullet of the item being edited (see place()),
+            // so that bullet is hidden while it does.
+            const item = findItem(state.doc, state.selection.from);
+            if (item) decos.push(Decoration.node(item.pos, item.pos + item.node.nodeSize, { class: "li-cursor" }));
+            return decos.length ? DecorationSet.create(state.doc, decos) : null;
           },
         },
         view: (view) => new HandleView(view, opts),
@@ -315,6 +304,9 @@ export const ListTools = Extension.create<ListToolsOptions>({
 // ---------- Drag handle -----------------------------------------------------
 
 const handleKey = new PluginKey<number | null>("listHandle");
+const touchScreen = window.matchMedia("(pointer: coarse)");
+/** Distance from an item's top to the middle of its first line of text. */
+const FIRST_LINE_MIDDLE = 13;
 
 /**
  * One floating grip, placed beside the hovered list item (or the item holding the
@@ -334,7 +326,9 @@ class HandleView {
     private opts: ListToolsOptions,
   ) {
     this.container = view.dom.parentElement!;
-    this.container.classList.add("has-list-handle");
+    // The handle and drop line are placed relative to the container. (Not via a class: React owns the
+    // container's className and would drop one added here.)
+    if (getComputedStyle(this.container).position === "static") this.container.style.position = "relative";
     this.handle.type = "button";
     this.handle.className = "li-handle";
     this.handle.setAttribute("aria-label", "Drag to reorder, or click for options");
@@ -414,8 +408,11 @@ class HandleView {
     const c = this.container.getBoundingClientRect();
     const list = target.li.parentElement!.getBoundingClientRect();
     const li = target.li.getBoundingClientRect();
-    this.handle.style.left = `${list.left - c.left - 22}px`;
-    this.handle.style.top = `${li.top - c.top + 1}px`;
+    // With a mouse it sits in the margin left of the list. A phone has no such margin (it would be at
+    // the screen edge, where swipes go), so there it sits in the item's own indent, over its bullet.
+    const left = touchScreen.matches ? li.left - this.handle.offsetWidth - 2 : list.left - 22;
+    this.handle.style.left = `${left - c.left}px`;
+    this.handle.style.top = `${li.top - c.top + FIRST_LINE_MIDDLE - this.handle.offsetHeight / 2}px`;
     this.handle.classList.add("visible");
   }
 
@@ -468,7 +465,7 @@ class HandleView {
     this.line.style.left = `${list.left - c.left}px`;
     this.line.style.width = `${list.width}px`;
     this.line.classList.add("visible");
-    this.handle.style.top = `${e.clientY - c.top - 11}px`;
+    this.handle.style.top = `${e.clientY - c.top - this.handle.offsetHeight / 2}px`;
   };
 
   private onUp = (e: PointerEvent) => {

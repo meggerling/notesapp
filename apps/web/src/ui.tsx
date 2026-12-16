@@ -197,5 +197,4 @@ export function useKeyboardInset() {
   }, []);
 }
 
-export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-export const keyLabel = (mac: string, other: string) => (isMac ? mac : other);
+export { isMac, keyLabel } from "./platform";

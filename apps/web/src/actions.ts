@@ -82,10 +82,25 @@ export const restoreNote = (id: string) => patchNote(id, { trashedAt: null });
 /** Permanent delete: leaves a tombstone so the deletion reaches other devices. */
 export const deleteForever = (id: string) => patchNote(id, { deleted: true, body: "" });
 
+const isBlank = (n: LocalNote) => htmlToText(n.body).trim() === "";
+
 /** Notes you created and left blank are dropped when you leave them. */
 export async function discardIfEmpty(id: string) {
   const n = await db.notes.get(id);
-  if (n && !n.deleted && htmlToText(n.body).trim() === "") await deleteForever(id);
+  if (n && !n.deleted && isBlank(n)) await deleteForever(id);
+}
+
+/**
+ * Drops blank notes left behind when the app was closed (or killed in the background) with a new note
+ * still empty. Leaves `keep` (the open note) alone, and anything changed in the last 10 minutes, which
+ * another device may still have open.
+ */
+export async function discardEmptyNotes(keep: string | null) {
+  const cutoff = Date.now() - 10 * 60_000;
+  const blank = await db.notes
+    .filter((n) => !n.deleted && n.trashedAt === null && !n.pinned && !n.editedBy && n.id !== keep && n.updatedAt < cutoff && isBlank(n))
+    .toArray();
+  for (const n of blank) await deleteForever(n.id);
 }
 
 export async function createFolder(name: string): Promise<string> {

@@ -1198,16 +1198,33 @@ i.glyph {
   bottom: calc(18px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   display: flex;
-  align-items: center;
-  gap: 1px;
   max-width: calc(100% - 24px);
   padding: 4px;
   border-radius: 999px;
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--line), 0 8px 24px rgba(20, 25, 60, 0.12);
+  transition: opacity 0.25s;
+}
+.cap-track {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  border-radius: 999px;
   overflow-x: auto;
   scrollbar-width: none;
-  transition: opacity 0.25s;
+}
+.cap-track::-webkit-scrollbar {
+  display: none;
+}
+.cap-track.more-end {
+  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
+}
+.cap-track.more-start {
+  mask-image: linear-gradient(to left, #000 calc(100% - 22px), transparent);
+}
+.cap-track.more-start.more-end {
+  mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent);
 }
 .cap-btn {
   display: inline-grid;
@@ -1230,6 +1247,10 @@ i.glyph {
   background: var(--wash);
   color: var(--accent);
 }
+.cap-btn:disabled {
+  opacity: 0.35;
+  background: none;
+}
 .cap-sep {
   flex: none;
   width: 1px;
@@ -1250,6 +1271,45 @@ i.glyph {
   }
   .hide-narrow {
     display: none;
+  }
+}
+/* Undo/Redo in the capsule: only where there's no keyboard with ⌘Z. */
+@media (hover: hover) and (pointer: fine) {
+  .capsule .touch-only {
+    display: none;
+  }
+}
+
+/* ---------- Touch screens: fingers need 40–44 px targets ------------------- */
+@media (pointer: coarse) {
+  .icon-btn {
+    min-width: 44px;
+    height: 44px;
+  }
+  .cap-btn {
+    min-width: 40px;
+    height: 40px;
+  }
+  .cap-btn svg {
+    width: 21px;
+    height: 21px;
+  }
+  /* Folder rows at iPhone list height. */
+  .folder-item {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .sync-pill {
+    min-height: 40px;
+  }
+  /* The folder pill keeps its look; its tap area grows to 41 px tall. */
+  .move-btn {
+    position: relative;
+  }
+  .move-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px -2px;
   }
 }
 
@@ -1870,9 +1930,6 @@ i.glyph {
   opacity: 0.35;
 }
 
-.has-list-handle {
-  position: relative;
-}
 .li-handle {
   position: absolute;
   z-index: 2;
@@ -1919,6 +1976,35 @@ i.glyph {
 }
 .li-drop-line.visible {
   display: block;
+}
+@media (pointer: coarse) {
+  /* A bigger tap area round each checkbox, without moving it. */
+  .tiptap ul[data-type="taskList"] li > label::after {
+    content: "";
+    position: absolute;
+    inset: -7px -8px -7px -6px;
+  }
+  /* Room for the drag handle between the screen edge and the checkbox. */
+  .tiptap ul[data-type="taskList"] {
+    padding-left: 26px;
+  }
+  .tiptap ul[data-type="taskList"] > li[data-priority]::before {
+    left: -8px;
+  }
+  .li-handle {
+    width: 24px;
+    height: 32px;
+    /* Dots to the left, clear of a flag tab beside the checkbox. */
+    place-content: center start;
+    padding-left: 3px;
+  }
+  .li-handle.visible {
+    opacity: 1;
+  }
+  /* The handle stands in for the bullet or number of the item being edited. */
+  .ProseMirror-focused li.li-cursor::marker {
+    color: transparent;
+  }
 }
 
 .flag-btn.flag-red { color: var(--flag-red); }

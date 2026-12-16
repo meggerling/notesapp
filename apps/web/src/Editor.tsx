@@ -9,9 +9,10 @@ import type { LocalFolder, LocalNote } from "./db";
 import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPinned, trashNote } from "./actions";
 import * as I from "./icons";
 import { ListTools, currentItemPriority, type Priority } from "./listTools";
+import { EditorKeys, KEYS, currentItemType, withKeys } from "./editorKeys";
 import { settings } from "./settings";
 import { statsOf } from "./NoteList";
-import { Menu, confirmDialog, keyLabel as key, toast } from "./ui";
+import { Menu, confirmDialog, toast } from "./ui";
 
 interface MenuState {
   pos: number;
@@ -62,6 +63,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
         sinkChecked: () => settings.get().sinkChecked,
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
       }),
+      EditorKeys,
       Placeholder.configure({
         // "Start writing…" only in a note that's no more than a title, not on every empty line.
         placeholder: ({ editor, node, pos }) =>
@@ -321,40 +323,69 @@ function NoteFooter({ note }: { note: LocalNote }) {
 function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: boolean; onFlagMenu: (m: MenuState) => void }) {
   const s = useEditorState({
     editor,
-    selector: ({ editor: e }) => ({
-      title: e.isActive("heading", { level: 1 }),
-      heading: e.isActive("heading", { level: 2 }),
-      bold: e.isActive("bold"),
-      italic: e.isActive("italic"),
-      strike: e.isActive("strike"),
-      bullets: e.isActive("bulletList"),
-      tasks: e.isActive("taskList"),
-      priority: currentItemPriority(e.state),
-    }),
+    selector: ({ editor: e }) => {
+      const item = currentItemType(e.state);
+      return {
+        title: e.isActive("heading", { level: 1 }),
+        heading: e.isActive("heading", { level: 2 }),
+        bold: e.isActive("bold"),
+        italic: e.isActive("italic"),
+        strike: e.isActive("strike"),
+        bullets: e.isActive("bulletList"),
+        numbered: e.isActive("orderedList"),
+        tasks: e.isActive("taskList"),
+        priority: currentItemPriority(e.state),
+        item,
+        canIndent: !!item && e.can().sinkListItem(item),
+        canUndo: e.can().undo(),
+        canRedo: e.can().redo(),
+      };
+    },
   });
   const c = () => editor.chain().focus();
-  const btn = (label: string, on: boolean, run: () => void, child: React.ReactNode, cls = "", keys?: string) => (
+  // On a phone the buttons can be wider than the screen: fade the edge that has more to scroll to.
+  const track = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ start: false, end: false });
+  useEffect(() => {
+    const el = track.current;
+    if (!el) return;
+    const update = () =>
+      setMore({ start: el.scrollLeft > 1, end: el.scrollLeft + el.clientWidth < el.scrollWidth - 1 });
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  }, [s.item, s.priority === undefined]);
+  const btn = (label: string, keys: string | undefined, on: boolean | null, run: () => void, child: React.ReactNode, cls = "", disabled = false) => (
     <button
       className={`cap-btn ${cls}${on ? " active" : ""}`}
       onMouseDown={(e) => e.preventDefault()}
       onClick={run}
+      disabled={disabled}
       aria-label={label}
-      title={keys ? `${label} (${keys})` : label}
-      aria-pressed={on}
+      title={withKeys(label, keys)}
+      aria-pressed={on ?? undefined}
     >
       {child}
     </button>
   );
   return (
     <div className={"capsule" + (faded ? " faded" : "")} role="toolbar" aria-label="Formatting">
-      {btn("Title", s.title, () => c().toggleHeading({ level: 1 }).run(), <span className="glyph serif">T</span>)}
-      {btn("Heading", s.heading, () => c().toggleHeading({ level: 2 }).run(), <span className="glyph serif sm">H</span>, "hide-narrow")}
-      {btn("Bold", s.bold, () => c().toggleBold().run(), <b className="glyph">B</b>, "", key("⌘B", "Ctrl+B"))}
-      {btn("Italic", s.italic, () => c().toggleItalic().run(), <i className="glyph">I</i>, "", key("⌘I", "Ctrl+I"))}
-      {btn("Strikethrough", s.strike, () => c().toggleStrike().run(), <s className="glyph">S</s>, "hide-narrow")}
+      <div ref={track} className={"cap-track" + (more.start ? " more-start" : "") + (more.end ? " more-end" : "")}>
+      {/* Phones: a new note starts with a title, and ⇧⌘T works with a keyboard. */}
+      {btn("Title", KEYS.title, s.title, () => c().toggleHeading({ level: 1 }).run(), <span className="glyph serif">T</span>, "hide-narrow")}
+      {btn("Heading", KEYS.heading, s.heading, () => c().toggleHeading({ level: 2 }).run(), <span className="glyph serif sm">H</span>, "hide-narrow")}
+      {btn("Bold", KEYS.bold, s.bold, () => c().toggleBold().run(), <b className="glyph">B</b>)}
+      {btn("Italic", KEYS.italic, s.italic, () => c().toggleItalic().run(), <i className="glyph">I</i>)}
+      {btn("Strikethrough", KEYS.strike, s.strike, () => c().toggleStrike().run(), <s className="glyph">S</s>, "hide-narrow")}
       <span className="cap-sep" aria-hidden="true" />
-      {btn("Bulleted list", s.bullets, () => c().toggleBulletList().run(), <I.ListIcon />)}
-      {btn("Checklist", s.tasks, () => c().toggleTaskList().run(), <I.Checklist />)}
+      {btn("Bulleted list", KEYS.bullets, s.bullets, () => c().toggleBulletList().run(), <I.ListIcon />)}
+      {btn("Numbered list", KEYS.numbered, s.numbered, () => c().toggleOrderedList().run(), <I.NumberedList />)}
+      {btn("Checklist", KEYS.checklist, s.tasks, () => c().toggleTaskList().run(), <I.Checklist />)}
       {s.priority !== undefined && (
         <button
           className={"cap-btn flag-btn" + (s.priority ? ` flag-${s.priority}` : "")}
@@ -369,19 +400,32 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
             }
           }}
           aria-label="Flag item"
-          title="Flag item"
+          aria-haspopup="menu"
+          title={withKeys("Flag item", `${KEYS.red} / ${KEYS.yellow} / ${KEYS.green}`)}
         >
           <I.Flag />
         </button>
       )}
+      {s.item && (
+        <>
+          <span className="cap-sep" aria-hidden="true" />
+          {btn("Outdent", KEYS.outdent, null, () => c().liftListItem(s.item!).run(), <I.Outdent />)}
+          {btn("Indent", KEYS.indent, null, () => c().sinkListItem(s.item!).run(), <I.Indent />, "", !s.canIndent)}
+        </>
+      )}
+      {/* Phones and tablets have no ⌘Z; desktops do, and have Edit menus. */}
+      <span className="cap-sep touch-only" aria-hidden="true" />
+      {btn("Undo", KEYS.undo, null, () => c().undo().run(), <I.Undo />, "touch-only", !s.canUndo)}
+      {btn("Redo", KEYS.redo, null, () => c().redo().run(), <I.Redo />, "touch-only", !s.canRedo)}
+      </div>
     </div>
   );
 }
 
 const FLAGS: { p: Priority; label: string; keys: string }[] = [
-  { p: "red", label: "Red", keys: key("⌥⌘1", "Ctrl+Alt+1") },
-  { p: "yellow", label: "Yellow", keys: key("⌥⌘2", "Ctrl+Alt+2") },
-  { p: "green", label: "Green", keys: key("⌥⌘3", "Ctrl+Alt+3") },
+  { p: "red", label: "Red", keys: KEYS.red },
+  { p: "yellow", label: "Yellow", keys: KEYS.yellow },
+  { p: "green", label: "Green", keys: KEYS.green },
 ];
 
 /** Options for one list item: flag colour, move to top/bottom, delete. */
@@ -426,7 +470,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
             onClick={run(() => editor.chain().focus().setItemPriority(priority === p ? null : p, pos).run())}
             aria-label={`${label} flag`}
             aria-pressed={priority === p}
-            title={`${label} flag (${keys})`}
+            title={withKeys(`${label} flag`, keys)}
           >
             <I.Flag width={16} height={16} />
           </button>
@@ -436,7 +480,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           disabled={!priority}
           onClick={run(() => editor.chain().focus().setItemPriority(null, pos).run())}
           aria-label="Clear flag"
-          title={`Clear flag (${key("⌥⌘0", "Ctrl+Alt+0")})`}
+          title={withKeys("Clear flag", KEYS.clearFlag)}
         >
           ✕
         </button>
@@ -446,20 +490,21 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         disabled={!editor.can().moveListItem("top", pos)}
         onClick={run(() => editor.chain().focus().moveListItem("top", pos).run())}
       >
-        Move to Top <kbd>{key("⌥⇧⌘↑", "Ctrl+Shift+Alt+↑")}</kbd>
+        Move to Top <kbd className="hide-touch">{KEYS.moveTop}</kbd>
       </button>
       <button
         role="menuitem"
         disabled={!editor.can().moveListItem("bottom", pos)}
         onClick={run(() => editor.chain().focus().moveListItem("bottom", pos).run())}
       >
-        Move to Bottom <kbd>{key("⌥⇧⌘↓", "Ctrl+Shift+Alt+↓")}</kbd>
+        Move to Bottom <kbd className="hide-touch">{KEYS.moveBottom}</kbd>
       </button>
       <button role="menuitem" className="danger" onClick={run(() => editor.chain().focus().deleteListItem(pos).run())}>
-        Delete Item
+        Delete Item <kbd className="hide-touch">{KEYS.deleteItem}</kbd>
       </button>
       <p className="menu-hint">
-        Drag the handle to reorder · {key("⇧⌘↑/↓", "Ctrl+Shift+↑/↓")} moves one place · type <code>!!!</code>,{" "}
+        Drag the handle to reorder ·{" "}
+        <span className="hide-touch">{KEYS.moveUp.slice(0, -1)}↑/↓ moves one place · </span>type <code>!!!</code>,{" "}
         <code>!!</code> or <code>!</code> at the start of an item to flag it
       </p>
     </div>

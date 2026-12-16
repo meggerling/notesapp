@@ -6,6 +6,7 @@ import {
   bodyFromSearch,
   createNote,
   deleteFolder,
+  discardEmptyNotes,
   discardIfEmpty,
   emptyTrash,
   moveNote,
@@ -116,6 +117,19 @@ export function App() {
   useEffect(() => {
     if (selected && (view === "note" || !isMobile())) markSeen(selected);
   }, [selected, view]);
+
+  // Clear away blank notes left from earlier sessions, at launch and when the app comes back to the
+  // front (an iPhone app is resumed far more often than it's launched).
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  useEffect(() => {
+    const sweep = () => {
+      if (document.visibilityState === "visible") void discardEmptyNotes(selectedRef.current);
+    };
+    sweep();
+    document.addEventListener("visibilitychange", sweep);
+    return () => document.removeEventListener("visibilitychange", sweep);
+  }, []);
 
   const select = useCallback(
     (id: string | null) => {

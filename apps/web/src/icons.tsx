@@ -68,6 +68,26 @@ export const ListIcon = (p: SVGProps<SVGSVGElement>) => (
     <circle cx="4.5" cy="18" r="1" fill="currentColor" />
   </svg>
 );
+export const NumberedList = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M10 6h10M10 12h10M10 18h10" />
+    <path d="M4 4.5 5.2 4v4" strokeWidth={1.5} />
+    <path d="M3.8 11.2c.3-.8 2.2-.9 2.2.3 0 .9-2.2 1.6-2.2 2.5H6" strokeWidth={1.5} />
+    <path d="M3.9 16.3c.6-.6 2.1-.5 2.1.5 0 .6-.6.9-1.1.9.6 0 1.2.3 1.2 1 0 1.1-1.7 1.2-2.3.5" strokeWidth={1.5} />
+  </svg>
+);
+export const Indent = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M11 6h9M11 12h9M11 18h9" />
+    <path d="m3.5 9 3 3-3 3" />
+  </svg>
+);
+export const Outdent = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M11 6h9M11 12h9M11 18h9" />
+    <path d="m6.5 9-3 3 3 3" />
+  </svg>
+);
 export const Search = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <circle cx="11" cy="11" r="6.5" />
@@ -97,6 +117,12 @@ export const Undo = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <path d="M9 14 4 9l5-5" />
     <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </svg>
+);
+export const Redo = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="m15 14 5-5-5-5" />
+    <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
   </svg>
 );
 /** Everything: a stack of pages. */

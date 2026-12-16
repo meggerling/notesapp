@@ -4,13 +4,14 @@ _December 2026. Scope: the web app (`apps/web`), which is also the iPhone app (C
 
 ## Summary
 
-Quill's foundations (offline-first sync, Apple Notes structure, list flags with auto-sort) are strong. What holds
-it back is interaction: there are **no app-level keyboard shortcuts**, several shortcuts collide or steal standard
-text keys, core flows use browser `prompt()`/`confirm()` popups, deletes can't be undone, nothing animates
-(checked items "teleport"), and on iPhone the formatting bar is probably hidden behind the keyboard.
+Quill's foundations (offline-first sync, three-pane structure, list flags with auto-sort) are strong, and the
+redesign has given it its own look, its own dialogs and menus, Undo toasts and a ⌘K command bar. What still holds
+it back is interaction: **almost no app-level keyboard shortcuts**, several shortcuts that collide or steal standard
+text keys, no keyboard or touch power in the note list, list management that stops at check/flag/drag, and checked
+items that still "teleport" when the list re-sorts.
 
 The plan, in one paragraph: build a small design system (**"Quill UI"**) on **Base UI** primitives,
-**Motion** for animation and **CSS design tokens** (with contrast fixed), drive everything from **one command
+**Motion** for animation and the redesign's **CSS design tokens**, drive everything from **one command
 registry** so every action has a button, a shortcut, a menu entry and a command-palette entry, adopt **Apple
 Notes' keyboard map** as the baseline (with browser-safe variants on the web), make **lists the fastest thing in
 the app** (check all, delete checked, collapse completed, progress counts, swipe-to-indent, animated sorting),
@@ -29,6 +30,32 @@ fix the worst problems immediately. See [§8](#8-roadmap).
 
 Where the plans differ, this one defers to the redesign on **visual values and wording** (palette, fonts,
 labels like "Everything" and "Trash", flag tabs instead of dots) and to the roadmap on **data and sync**.
+
+### Decisions (Dec 15, 2026)
+
+1. **Visual direction: the redesign** (Paper/Midnight, ultramarine, deep-ink cover, Fraunces titles).
+2. **Component library: Base UI.**
+3. **Flags stay on ⌥⌘1/2/3/0**; text styles move to Apple's ⇧⌘T/H/J/B.
+4. **Single-key shortcuts on by default** (list or sidebar focused only, with an off switch in Settings).
+
+### Status: what the redesign already shipped (commit `91b28e4`)
+
+The audit in §1 was written before the redesign merged. It has since closed several gaps:
+
+| Audit gap | Status |
+|---|---|
+| 4. Browser `prompt()`/`confirm()` and native selects | **Done.** `ui.tsx` has Quill's own `confirmDialog()`, `Menu` and inline folder naming. |
+| 5. No undo for delete | **Done** for trash, move and folder delete (`toast(message, undo)`). |
+| 8. Format bar behind the iPhone keyboard | **Done in CSS** (`useKeyboardInset` + `--kb`); confirm on a device. Handle size/edge and haptics remain. |
+| 9. Contrast | **Done.** The redesign palette passes 4.5:1. |
+| 7. Motion | **Partly.** Some transitions and a `prefers-reduced-motion` block; no list re-sort or pane animation yet. |
+| 1. App-level shortcuts | **Partly.** ⌘K command bar and ⌥⌘N new note only. |
+| 3. Shortcuts in tooltips | **Partly.** Bold and Italic show them. |
+| 13. List progress | **Partly.** Rows show checklist progress and flags; there's a Flagged view. Check all / delete checked etc. remain. |
+| 2, 6, 10–12, 14, 15 | Still open. |
+
+So the work ahead is less "replace popups" and more **keyboard, lists, editor and iPhone feel**, plus moving the
+hand-built `ui.tsx` and `CommandBar.tsx` onto Base UI and one command registry without changing their call sites.
 
 ---
 
@@ -166,39 +193,21 @@ and drop and Motion's layout features load on first use).
 
 ### 4.3 Tokens
 
-All tokens live in `src/ui/tokens.css` as custom properties, with a dark-mode override block. Names describe
-**roles**, not colors, so dark mode and future themes only swap values.
+**Decided: the redesign's palette.** Its color tokens already exist at the top of `styles.css` (`--paper`,
+`--desk`, `--cover`, `--surface`, `--text`, `--muted`, `--line`, `--accent`, `--on-accent`, `--wash`, flag and
+folder inks, toast colors) in Paper and Midnight variants, and they pass contrast. **Keep those names**; they're
+Quill's vocabulary now. Phase 1 moves the token blocks into `src/ui/tokens.css` and adds what's missing:
 
-**Color roles.** The roles are what matters; the values depend on the visual direction:
+| Add | Why |
+|---|---|
+| `--focus-ring` (a distinct, ≥ 3:1 color, e.g. the accent at full strength with a 2 px offset) | Keyboard focus must be visible everywhere once the app is keyboard-driven. |
+| `--selection-text-muted` | Secondary text on a selected row stays ≥ 4.5:1. |
+| Typography, spacing, radius, elevation, layer, motion tokens (below) | Today these are hard-coded per rule. |
 
-- **If the redesign is adopted** ([redesign/plan.md](redesign/plan.md)), map its palette onto these roles
-  (paper → `--surface-app` and `--surface-raised`, desk → `--surface-list`, cover → `--surface-sidebar`,
-  ink → `--text-primary`, muted → `--text-secondary`, ultramarine → `--accent-fill`/`--accent-text`,
-  wash → `--selection`) and keep the contrast test. Its values already pass 4.5:1.
-- **If the current Apple-style yellow look stays**, use the corrected values below, which fix every contrast
-  failure from the audit.
+A small test (`tokens.test.ts`) parses the token blocks and asserts every text/surface pair ≥ 4.5:1 and every
+UI/surface pair ≥ 3:1 in Paper and Midnight, so contrast can't regress.
 
-| Token | Light (current look, corrected) | Dark | Use | Contrast check |
-|---|---|---|---|---|
-| `--surface-app` | `#fbfaf7` | `#1e1e1e` | Editor background | — |
-| `--surface-list` | `#f7f6f2` | `#222222` | Note list | — |
-| `--surface-sidebar` | `#f1efea` | `#252525` | Sidebar (vibrancy on Mac) | — |
-| `--surface-raised` | `#ffffff` | `#2c2c2e` | Menus, sheets, popovers | — |
-| `--text-primary` | `#1d1d1f` | `#f2f2f7` | Body | ≥ 14:1 |
-| `--text-secondary` | **`#6b6b70`** (was `#86868b`) | `#98989d` | Dates, snippets, counts | ≥ 4.6:1 on every surface |
-| `--text-on-selection-secondary` | `#5c4a12` | `rgba(255,255,255,.7)` | Snippet in a selected row | ≥ 5.9:1 |
-| `--accent-fill` | `#ffcc00` | `#ffd60a` | Checked checkbox, selection, primary buttons (dark glyphs on it) | fill only |
-| `--accent-text` | **`#8a6500`** (was `#c99400`) | `#ffd60a` | Back buttons, text buttons, active icons | ≥ 4.6:1 on every surface |
-| `--selection` / `--selection-strong` | `#fbe9a6` / `#f5d36a` | `#5a4a14` / `#7a6312` | Selected folder / note | — |
-| `--flag-red/yellow/green` | `#e0281e` / **`#a67c00`** ring + `#ffcc00` tint / `#248a3d` | `#ff453a` / `#ffd60a` / `#32d74b` | Flags | rings ≥ 3:1 |
-| `--danger`, `--success`, `--warning` | `#d70015`, `#248a3d`, `#c93400` | `#ff453a`, `#32d74b`, `#ff9f0a` | Status | ≥ 4.5:1 |
-| `--focus-ring` | `#0a64d6` | `#4c9bff` | Keyboard focus (blue, distinct from yellow selection, like macOS) | ≥ 3:1 |
-
-A small test (`tokens.test.ts`) parses `tokens.css` and asserts every text/surface pair ≥ 4.5:1 and every
-UI/surface pair ≥ 3:1 in both modes, so contrast can't regress.
-
-**Typography** (system font for UI; sizes in px, matching Apple's text styles; the redesign swaps titles to
-Fraunces without changing the scale):
+**Typography** (system font for UI, Fraunces for titles as the redesign set; sizes in px, matching Apple's text styles):
 
 | Token | Size / line height / weight | Use |
 |---|---|---|
@@ -511,7 +520,7 @@ Priority: **P1** = needed for the redesign to feel right, **P2** = strong improv
 | Leave the editor (focus the list) | Esc | | | |
 | Start editing the selected note | Return | | Return | Apple |
 | Back / forward (notes visited) | ⌥⌘[ / ⌥⌘] | | | Apple linked-note nav |
-| Go to All Notes / Recently Deleted | | | g a / g d | Linear sequences |
+| Go to Everything / Flagged / Trash | | | g e / g f / g t | Linear sequences |
 | Undo / redo last app action | ⌘Z / ⇧⌘Z | | | |
 | Settings | ⌘, | palette | | macOS |
 
@@ -573,36 +582,44 @@ Priority: **P1** = needed for the redesign to feel right, **P2** = strong improv
 Each phase ends in a shippable state. Estimates assume one focused developer (with Claude); they're for
 ordering, not commitments.
 
-### Phase 0 — Quick wins (≈ 3–4 days)
+### Phase 0 — Quick wins (≈ 2–3 days) — done Dec 15, 2026
 
-Small, visible fixes that don't need the new architecture:
+Small, visible fixes that don't need the new architecture. (Contrast, own dialogs and the format capsule above the
+keyboard already shipped with the redesign.) All editor keys now live in `apps/web/src/editorKeys.ts`, with their
+labels in `KEYS`. Checked in the iOS Simulator (Safari and the Capacitor app): the capsule sits above the keyboard
+without `@capacitor/keyboard`, so step 5 needed no plugin. Still worth a look on a physical iPhone.
 
-1. Fix the keyboard conflicts: remove TipTap's ⌥⌘0–3 heading keys, move item moves to ⌃⌘↑/↓ + ⌥⌘↑/↓ (restoring
-   ⇧⌘↑/↓ text selection), make ⌘↵ toggle a checkbox, add ⇧⌘L / ⇧⌘U / ⇧⌘T/H/J/B.
-2. Contrast fixes: `--accent-text`, `--text-secondary`, yellow flag ring (§4.3).
-3. **iPhone: put the format bar above the keyboard** using `@capacitor/keyboard@8` (`keyboardWillShow` height) and
-   `visualViewport` on the web; add numbered list, indent, outdent, undo and redo buttons to it. Verify on a device first.
-4. Bigger touch targets on coarse pointers; move the list handle away from the screen edge.
-5. Discard empty notes on launch and on `visibilitychange`.
-6. Show flags in snippets as colored dots, not emoji.
-7. Tooltips that include the shortcut.
+1. Fix the keyboard conflicts: remove TipTap's ⌥⌘0–3 heading/body keys (flags keep ⌥⌘1/2/3/0), move item moves to
+   ⌃⌘↑/↓ + ⌥⌘↑/↓ (restoring ⇧⌘↑/↓ text selection), make ⌘↵ toggle a checkbox, add ⇧⌘L / ⇧⌘U / ⇧⌘T/H/J/B /
+   ⇧⌘7 / ⇧⌘9, and move blockquote to ⌘'.
+2. Format capsule: add numbered list, indent, outdent, undo and redo (indent/outdent matter most on iPhone, which has
+   no Tab key); every button's tooltip shows its shortcut.
+3. Bigger touch targets on coarse pointers; move the list handle away from the screen edge (≥ 16 px).
+4. Discard empty notes on launch and on `visibilitychange`, not only when switching notes.
+5. Check the capsule on a physical iPhone with the keyboard open; if `visualViewport` isn't enough inside the
+   app, add `@capacitor/keyboard@8` and drive `--kb` from `keyboardWillShow`.
 
 ### Phase 1 — Foundations (≈ 1.5 weeks)
 
-- `src/ui/tokens.css` and the token contrast test; restyle existing components onto tokens.
-- Install Base UI, Motion (LazyMotion), tinykeys, lucide-react; build `src/ui/` components (§4.5).
-- Command registry (`src/commands/`) with the existing actions moved into it; `CommandButton`.
-- Replace every `prompt()`/`confirm()`: inline folder create/rename, menus instead of the `<select>`,
-  `AlertDialog` for the four irreversible actions.
-- App undo stack + Undo toasts for trash, move, pin, folder delete.
-- **Done when:** no browser dialogs remain; deleting a note can be undone by toast and ⌘Z; all tokens pass the
-  contrast test in both modes.
+- Move the redesign's token blocks into `src/ui/tokens.css`; add focus, typography, spacing, radius, elevation,
+  layer and motion tokens (§4.3–4.4) and the contrast test.
+- Install Base UI, Motion (LazyMotion), tinykeys, lucide-react.
+- **Rebuild `ui.tsx` on Base UI without changing its API**: `toast()` on Base UI Toast, `confirmDialog()` on
+  AlertDialog, `Menu` on Base UI Menu (adds submenus, checkbox items, typeahead, correct focus return). Call sites
+  stay as they are. Add `ContextMenu`, `Popover`, `Tooltip`, `Sheet` (Drawer) (§4.5).
+- Command registry (`src/commands/`): move the `commands` list and the ad-hoc `keydown` handler out of `App.tsx`;
+  `CommandBar.tsx` reads the registry; `CommandButton` for toolbars.
+- App undo stack: ⌘Z (outside the editor) undoes the last app action, so Undo isn't only in the toast; add pin to
+  the undoable actions.
+- **Done when:** every existing action is a registry command; menus, dialogs and toasts are Base UI underneath;
+  all tokens pass the contrast test in Paper and Midnight.
 
 ### Phase 2 — Keyboard and navigation (≈ 1.5 weeks)
 
 - Full keymap (§7) with web/PWA/Mac profiles; single-key shortcuts with the Settings toggle.
 - Pane focus model, note list keyboard navigation, multi-select with bulk actions and selection summary.
-- Command palette (⌘K) and Go to note (⌘P); shortcut help sheet (? and ⌘/).
+- Extend the existing ⌘K command bar: contextual commands, shortcuts shown on every row, recent commands first,
+  `>` for commands only; ⌘P "Go to note" mode with create-on-no-match; shortcut help sheet (? and ⌘/).
 - Context menus on notes and folders; note "•••", folder, view menus.
 - Mac app: menu bar generated from the registry over IPC.
 - **Done when:** every action in the app can be done by mouse, keyboard and palette (a Playwright test walks
@@ -728,15 +745,18 @@ Every new node or mark gets a round-trip test in `apps/server/test/shared.test.t
 
 ## 12. Risks and decisions
 
-**Decisions to confirm before Phase 1** (recommendations in bold):
+**Decided (Dec 15, 2026)**
 
-0. Visual direction: the redesign's ink look or the current Apple-style yellow. **This plan works with either**
-   (§4.3); decide before Phase 1 so tokens are only restyled once.
-1. Primitive library: **Base UI** (vs Radix or React Aria).
-2. Flags keep **⌥⌘1/2/3/0**; text styles move to Apple's **⇧⌘T/H/J/B**. (The alternative is moving flags to ⌃⌘1–3.)
-3. Single-key shortcuts (N, /, j/k, g-sequences) **on by default**, list-focused only, with an off switch.
-4. Mac app context menus: **native** (vs the same HTML menus as web).
-5. Organization scope for 2027: **folder colors/order first**; tags and nested folders later (they change sync and MCP).
+1. Visual direction: the redesign. ✔
+2. Component library: Base UI. ✔
+3. Flags keep ⌥⌘1/2/3/0; text styles move to Apple's ⇧⌘T/H/J/B. ✔
+4. Single-key shortcuts (N, /, j/k, g-sequences) on by default, list or sidebar focused only, with an off switch. ✔
+
+**Still open** (needed by Phase 6, recommendations in bold)
+
+5. Mac app context menus: **native** (vs the same HTML menus as web).
+6. Organization scope for 2027: **folder order and the redesign's ink picker first**; tags and nested folders
+   later (they change sync and MCP).
 
 **Risks**
 
