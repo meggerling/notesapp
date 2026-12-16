@@ -4,13 +4,15 @@
  *  - Flagged items are kept at the top of their list (red, then yellow, then green),
  *    and optionally checked items sink to the bottom.
  *  - Keyboard commands to move an item up/down or to the top/bottom of its group.
- *  - A drag handle beside each item: drag to reorder, click/tap for the item menu.
+ *  - A drag handle beside each item, and beside every other block (blockTools.ts): drag to
+ *    move, click/tap for its menu.
  */
 import { Extension, InputRule } from "@tiptap/react";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { PRIORITIES, type Priority } from "@quill/shared";
+import { blockSpan, firstMovable, indexAtPos, moveSpan, posOfIndex } from "./blockTools";
 
 export type { Priority };
 export type MoveDir = "up" | "down" | "top" | "bottom";
@@ -22,7 +24,7 @@ export const RANK: Record<string, number> = { red: 0, yellow: 1, green: 2 };
 export interface ListToolsOptions {
   /** Whether checked items should sink below unchecked ones (read on every change). */
   sinkChecked: () => boolean;
-  /** The item handle was clicked/tapped: show the item menu for the item at `pos`. */
+  /** The handle was clicked/tapped: show the menu for the list item or block at `pos`. */
   onOpenMenu: (pos: number, anchor: DOMRect) => void;
 }
 
@@ -286,24 +288,31 @@ export const ListTools = Extension.create<ListToolsOptions>({
           return tr.docChanged ? tr : null;
         },
       }),
-      new Plugin<number | null>({
+      new Plugin<DragRange | null>({
         key: handleKey,
-        // The position of the item being dragged, so it can be faded via a decoration
-        // (changing the editor's DOM directly would make ProseMirror redraw it).
+        // The range being dragged (a list item, or a block or section), so it can be faded via
+        // decorations (changing the editor's DOM directly would make ProseMirror redraw it).
         state: {
           init: () => null,
           apply: (tr, prev) => {
-            const meta = tr.getMeta(handleKey) as { dragPos: number | null } | undefined;
-            if (meta) return meta.dragPos;
-            return prev === null ? null : tr.mapping.map(prev);
+            const meta = tr.getMeta(handleKey) as { drag: DragRange | null } | undefined;
+            if (meta) return meta.drag;
+            return prev && { from: tr.mapping.map(prev.from), to: tr.mapping.map(prev.to, -1) };
           },
         },
         props: {
           decorations(state) {
-            const pos = handleKey.getState(state);
-            const node = pos === null || pos === undefined ? null : state.doc.nodeAt(pos);
-            if (pos == null || !node) return null;
-            return DecorationSet.create(state.doc, [Decoration.node(pos, pos + node.nodeSize, { class: "li-dragging" })]);
+            const range = handleKey.getState(state);
+            if (!range) return null;
+            const decos: Decoration[] = [];
+            state.doc.nodesBetween(range.from, range.to, (node, pos) => {
+              if (pos >= range.from && pos + node.nodeSize <= range.to) {
+                decos.push(Decoration.node(pos, pos + node.nodeSize, { class: "li-dragging" }));
+                return false;
+              }
+              return true;
+            });
+            return DecorationSet.create(state.doc, decos);
           },
         },
         view: (view) => new HandleView(view, opts),
@@ -314,30 +323,49 @@ export const ListTools = Extension.create<ListToolsOptions>({
 
 // ---------- Drag handle -----------------------------------------------------
 
-const handleKey = new PluginKey<number | null>("listHandle");
+interface DragRange {
+  from: number;
+  to: number;
+}
+
+const handleKey = new PluginKey<DragRange | null>("listHandle");
+
+/** What the grip is beside: a list item, or a top-level block (a heading brings its section). */
+interface Target {
+  kind: "item" | "block";
+  el: HTMLElement;
+  pos: number;
+}
 
 /**
- * One floating grip, placed beside the hovered list item (or the item holding the
- * cursor, which is how it shows up on touch screens). Dragging it reorders the item
- * within its group; a click or tap opens the item menu.
+ * One floating grip, placed beside the hovered list item or block (or the one holding
+ * the cursor, which is how it shows up on touch screens). Hovering anywhere on a line,
+ * including the margin to its left, brings it up. Dragging it moves the item within its
+ * group, or the block (with its section) anywhere in the note; a click or tap opens the
+ * menu for it.
  */
 class HandleView {
   private handle = document.createElement("button");
   private line = document.createElement("div");
   private container: HTMLElement;
-  private hoverLi: HTMLElement | null = null;
-  private current: { li: HTMLElement; pos: number } | null = null;
+  /** Where pointer movement is watched: the scrolling pane, so the margin counts as hovering. */
+  private area: HTMLElement;
+  private hover: Target | null = null;
+  private current: Target | null = null;
   private drag: { pointerId: number; startY: number; active: boolean; slot: number | null } | null = null;
 
   constructor(
     private view: EditorView,
     private opts: ListToolsOptions,
   ) {
+    // Positioned against the editor's wrapper, which CSS makes `position: relative`
+    // (React owns that element's class list, so it can't be set from here).
     this.container = view.dom.parentElement!;
-    this.container.classList.add("has-list-handle");
+    this.area = (view.dom.closest(".editor-scroll") as HTMLElement | null) ?? this.container;
     this.handle.type = "button";
     this.handle.className = "li-handle";
-    this.handle.setAttribute("aria-label", "Drag to reorder, or click for options");
+    this.handle.setAttribute("aria-label", "Drag to move, or click for options");
+    this.handle.title = "Drag to move · Click for options";
     this.handle.tabIndex = -1;
     this.handle.innerHTML =
       '<svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true">' +
@@ -346,8 +374,9 @@ class HandleView {
     this.line.className = "li-drop-line";
     this.container.append(this.handle, this.line);
 
-    view.dom.addEventListener("mousemove", this.onHover);
-    this.container.addEventListener("mouseleave", this.onLeave);
+    this.area.addEventListener("mousemove", this.onHover);
+    this.area.addEventListener("mouseleave", this.onLeave);
+    view.dom.addEventListener("contextmenu", this.onContextMenu);
     this.handle.addEventListener("mousedown", (e) => e.preventDefault()); // keep editor focus
     this.handle.addEventListener("pointerdown", this.onDown);
     this.handle.addEventListener("pointermove", this.onMove);
@@ -361,24 +390,79 @@ class HandleView {
   }
 
   destroy() {
-    this.view.dom.removeEventListener("mousemove", this.onHover);
-    this.container.removeEventListener("mouseleave", this.onLeave);
+    this.area.removeEventListener("mousemove", this.onHover);
+    this.area.removeEventListener("mouseleave", this.onLeave);
+    this.view.dom.removeEventListener("contextmenu", this.onContextMenu);
     this.handle.remove();
     this.line.remove();
   }
 
+  /** The editor's top-level block elements, from the first one that may move. */
+  private blocks(): { els: HTMLElement[]; first: number } {
+    return { els: Array.from(this.view.dom.children) as HTMLElement[], first: firstMovable(this.view.state.doc) };
+  }
+
+  /** The list item or block on the line at height `y` (only the height matters). */
+  private targetAt(y: number): Target | null {
+    const { els, first } = this.blocks();
+    let block: HTMLElement | null = null;
+    let index = -1;
+    for (let i = first; i < els.length; i++) {
+      const r = els[i].getBoundingClientRect();
+      if (r.top > y) break;
+      if (i === els.length - 1 && y > r.bottom + 12) break;
+      block = els[i];
+      index = i;
+    }
+    if (!block) return null;
+    if (block.tagName === "UL" || block.tagName === "OL") {
+      // The innermost item on that line (nested items come after their parent).
+      let li: HTMLElement | null = null;
+      for (const el of Array.from(block.querySelectorAll("li")) as HTMLElement[]) {
+        const r = el.getBoundingClientRect();
+        if (r.top <= y && y < r.bottom) li = el;
+      }
+      if (li) {
+        const pos = this.posOf(li);
+        if (pos !== null) return { kind: "item", el: li, pos };
+      }
+      return null;
+    }
+    return { kind: "block", el: block, pos: posOfIndex(this.view.state.doc, index) };
+  }
+
   private onHover = (e: MouseEvent) => {
-    const li = (e.target as HTMLElement).closest?.("li");
-    const next = li && this.view.dom.contains(li) ? (li as HTMLElement) : null;
-    if (next !== this.hoverLi) {
-      this.hoverLi = next;
-      if (!this.drag) this.place();
+    if (this.drag || (e.target as HTMLElement).closest?.(".li-handle")) return;
+    const next = this.view.editable ? this.targetAt(e.clientY) : null;
+    if (next?.el !== this.hover?.el) {
+      this.hover = next;
+      this.place();
     }
   };
 
   private onLeave = () => {
-    this.hoverLi = null;
+    this.hover = null;
     if (!this.drag) this.place();
+  };
+
+  /**
+   * Right-click (or Control-click) a list item: the item menu, at the pointer.
+   * Right-clicking inside selected text keeps the system menu, so Copy and
+   * spelling suggestions stay one click away.
+   */
+  private onContextMenu = (e: MouseEvent) => {
+    if (!this.view.editable) return;
+    const li = (e.target as HTMLElement).closest?.("li");
+    if (!li || !this.view.dom.contains(li)) return;
+    const { selection } = this.view.state;
+    if (!selection.empty) {
+      const at = this.view.posAtCoords({ left: e.clientX, top: e.clientY });
+      if (at && at.pos >= selection.from && at.pos <= selection.to) return;
+    }
+    const pos = this.posOf(li as HTMLElement);
+    if (pos === null) return;
+    e.preventDefault();
+    this.opts.onOpenMenu(pos, new DOMRect(e.clientX, e.clientY, 0, 0));
   };
 
   /** Finds the document position of the list item rendered as `li`. */
@@ -392,19 +476,31 @@ class HandleView {
     return found;
   }
 
-  private place() {
+  /** The item or block holding the cursor (for touch screens, where nothing hovers). */
+  private cursorTarget(): Target | null {
     const { state } = this.view;
-    let target: { li: HTMLElement; pos: number } | null = null;
+    const item = findItem(state.doc, state.selection.from);
+    if (item) {
+      const li = this.view.nodeDOM(item.pos) as HTMLElement | null;
+      return li ? { kind: "item", el: li, pos: item.pos } : null;
+    }
+    const $from = state.selection.$from;
+    if ($from.depth < 1 || $from.index(0) < firstMovable(state.doc)) return null;
+    const pos = $from.before(1);
+    const el = this.view.nodeDOM(pos) as HTMLElement | null;
+    return el ? { kind: "block", el, pos } : null;
+  }
+
+  private place() {
+    let target: Target | null = null;
     if (this.view.editable) {
-      if (this.hoverLi && this.hoverLi.isConnected) {
-        const pos = this.posOf(this.hoverLi);
-        if (pos !== null) target = { li: this.hoverLi, pos };
+      if (this.hover && this.hover.el.isConnected) {
+        // Positions shift as the note changes: look the hovered element up again.
+        const t = this.hover;
+        const pos = t.kind === "item" ? this.posOf(t.el) : this.blockPos(t.el);
+        if (pos !== null) target = { ...t, pos };
       }
-      if (!target && this.view.hasFocus()) {
-        const item = findItem(state.doc, state.selection.from);
-        const li = item && (this.view.nodeDOM(item.pos) as HTMLElement | null);
-        if (item && li) target = { li, pos: item.pos };
-      }
+      if (!target && this.view.hasFocus() && this.hover === null) target = this.cursorTarget();
     }
     this.current = target;
     if (!target) {
@@ -412,11 +508,21 @@ class HandleView {
       return;
     }
     const c = this.container.getBoundingClientRect();
-    const list = target.li.parentElement!.getBoundingClientRect();
-    const li = target.li.getBoundingClientRect();
-    this.handle.style.left = `${list.left - c.left - 22}px`;
-    this.handle.style.top = `${li.top - c.top + 1}px`;
+    const r = target.el.getBoundingClientRect();
+    // Items line up with their list's edge; blocks with the text. Centered on the first line.
+    const left = target.kind === "item" ? target.el.parentElement!.getBoundingClientRect().left : r.left;
+    const lineHeight = parseFloat(getComputedStyle(target.el).lineHeight) || 24;
+    const top = target.kind === "item" ? r.top + 1 : r.top + Math.max(0, (Math.min(lineHeight, r.height) - 24) / 2);
+    this.handle.style.left = `${left - c.left - 22}px`;
+    this.handle.style.top = `${top - c.top}px`;
     this.handle.classList.add("visible");
+  }
+
+  /** The position of a top-level block element, or null if it's gone. */
+  private blockPos(el: HTMLElement): number | null {
+    const i = Array.prototype.indexOf.call(this.view.dom.children, el) as number;
+    if (i < firstMovable(this.view.state.doc) || i >= this.view.state.doc.childCount) return null;
+    return posOfIndex(this.view.state.doc, i);
   }
 
   private onDown = (e: PointerEvent) => {
@@ -426,8 +532,8 @@ class HandleView {
     this.drag = { pointerId: e.pointerId, startY: e.clientY, active: false, slot: null };
   };
 
-  /** The items this one may be dropped among: siblings in the same flag/checked group. */
-  private dragContext() {
+  /** The items a list item may be dropped among: siblings in the same flag/checked group. */
+  private itemContext() {
     if (!this.current) return null;
     const item = findItem(this.view.state.doc, 0, this.current.pos);
     if (!item) return null;
@@ -438,36 +544,82 @@ class HandleView {
     return { item, lo, hi, lis, listEl };
   }
 
+  /** The block (with its section) being dragged, and the slots it may go to. */
+  private blockContext() {
+    if (!this.current) return null;
+    const doc = this.view.state.doc;
+    const index = indexAtPos(doc, this.current.pos);
+    if (index < 0) return null;
+    const [start, end] = blockSpan(doc, index);
+    const { els, first } = this.blocks();
+    return { start, end, els, first };
+  }
+
+  /** Starts a drag: fades what's moving. */
+  private lift(from: number, to: number) {
+    document.body.classList.add("list-dragging");
+    this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: { from, to } }));
+  }
+
+  private showLine(y: number, left: number, width: number) {
+    const c = this.container.getBoundingClientRect();
+    this.line.style.top = `${y - c.top - 1}px`;
+    this.line.style.left = `${left - c.left}px`;
+    this.line.style.width = `${width}px`;
+    this.line.classList.add("visible");
+  }
+
   private onMove = (e: PointerEvent) => {
     const d = this.drag;
-    if (!d || e.pointerId !== d.pointerId) return;
+    if (!d || e.pointerId !== d.pointerId || !this.current) return;
     if (!d.active && Math.abs(e.clientY - d.startY) < 4) return;
-    const ctx = this.dragContext();
-    if (!ctx) return;
-    if (!d.active) {
-      d.active = true;
-      document.body.classList.add("list-dragging");
-      this.view.dispatch(this.view.state.tr.setMeta(handleKey, { dragPos: ctx.item.pos }));
-    }
-    // Slot k = "before item k" (k = length means after the last one), limited to the group.
-    let slot = ctx.lis.length;
-    for (let k = 0; k < ctx.lis.length; k++) {
-      const r = ctx.lis[k].getBoundingClientRect();
-      if (e.clientY < r.top + r.height / 2) {
-        slot = k;
-        break;
-      }
-    }
-    slot = Math.max(ctx.lo, Math.min(ctx.hi + 1, slot));
-    d.slot = slot;
     const c = this.container.getBoundingClientRect();
-    const ref = ctx.lis[Math.min(slot, ctx.lis.length - 1)].getBoundingClientRect();
-    const y = slot < ctx.lis.length ? ref.top : ref.bottom;
-    const list = ctx.listEl.getBoundingClientRect();
-    this.line.style.top = `${y - c.top - 1}px`;
-    this.line.style.left = `${list.left - c.left}px`;
-    this.line.style.width = `${list.width}px`;
-    this.line.classList.add("visible");
+    if (this.current.kind === "item") {
+      const ctx = this.itemContext();
+      if (!ctx) return;
+      if (!d.active) {
+        d.active = true;
+        this.lift(ctx.item.pos, ctx.item.pos + ctx.item.node.nodeSize);
+      }
+      // Slot k = "before item k" (k = length means after the last one), limited to the group.
+      let slot = ctx.lis.length;
+      for (let k = 0; k < ctx.lis.length; k++) {
+        const r = ctx.lis[k].getBoundingClientRect();
+        if (e.clientY < r.top + r.height / 2) {
+          slot = k;
+          break;
+        }
+      }
+      slot = Math.max(ctx.lo, Math.min(ctx.hi + 1, slot));
+      d.slot = slot;
+      const ref = ctx.lis[Math.min(slot, ctx.lis.length - 1)].getBoundingClientRect();
+      const list = ctx.listEl.getBoundingClientRect();
+      this.showLine(slot < ctx.lis.length ? ref.top : ref.bottom, list.left, list.width);
+    } else {
+      const ctx = this.blockContext();
+      if (!ctx) return;
+      if (!d.active) {
+        d.active = true;
+        const doc = this.view.state.doc;
+        this.lift(posOfIndex(doc, ctx.start), posOfIndex(doc, ctx.end));
+      }
+      // Slot k = "before block k", anywhere below the title.
+      let slot = ctx.els.length;
+      for (let k = ctx.first; k < ctx.els.length; k++) {
+        const r = ctx.els[k].getBoundingClientRect();
+        if (e.clientY < r.top + r.height / 2) {
+          slot = k;
+          break;
+        }
+      }
+      d.slot = slot;
+      const ed = this.view.dom.getBoundingClientRect();
+      const y =
+        slot < ctx.els.length
+          ? ctx.els[slot].getBoundingClientRect().top - 3
+          : ctx.els[ctx.els.length - 1].getBoundingClientRect().bottom + 3;
+      this.showLine(y, ed.left, ed.width);
+    }
     this.handle.style.top = `${e.clientY - c.top - 11}px`;
   };
 
@@ -475,14 +627,18 @@ class HandleView {
     const d = this.drag;
     if (!d || e.pointerId !== d.pointerId) return;
     const current = this.current;
-    if (d.active) {
-      const ctx = this.dragContext();
-      if (ctx && d.slot !== null) {
-        const target = d.slot > ctx.item.index ? d.slot - 1 : d.slot;
-        const tr = this.view.state.tr.setMeta(handleKey, { dragPos: null });
-        moveTo(tr, ctx.item, target);
-        this.view.dispatch(tr);
+    if (d.active && current && d.slot !== null) {
+      const tr = this.view.state.tr.setMeta(handleKey, { drag: null });
+      if (current.kind === "item") {
+        const ctx = this.itemContext();
+        if (ctx) moveTo(tr, ctx.item, d.slot > ctx.item.index ? d.slot - 1 : d.slot);
+      } else {
+        const ctx = this.blockContext();
+        if (ctx) moveSpan(tr, ctx.start, ctx.end, d.slot);
       }
+      this.view.dispatch(tr);
+      this.endDrag();
+    } else if (d.active) {
       this.endDrag();
     } else {
       this.endDrag();
@@ -495,7 +651,7 @@ class HandleView {
     this.line.classList.remove("visible");
     document.body.classList.remove("list-dragging");
     if (handleKey.getState(this.view.state) != null) {
-      this.view.dispatch(this.view.state.tr.setMeta(handleKey, { dragPos: null }));
+      this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: null }));
     }
     this.place();
   };

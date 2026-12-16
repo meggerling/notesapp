@@ -8,7 +8,8 @@ import { ASSISTANT_NAMES, folderInk } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPinned, setReminder, trashNote } from "./actions";
 import * as I from "./icons";
-import { ListTools, currentItemPriority, type Priority } from "./listTools";
+import { ListTools, currentItemPriority, type MoveDir, type Priority } from "./listTools";
+import { BlockTools, Highlight, blockSpan, indexAtPos, isHighlighted } from "./blockTools";
 import { isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { statsOf } from "./NoteList";
@@ -66,6 +67,8 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
       StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
       TaskList,
       TaskItem.configure({ nested: true }),
+      Highlight,
+      BlockTools,
       ListTools.configure({
         sinkChecked: () => settings.get().sinkChecked,
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
@@ -256,7 +259,13 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
         )}
       </div>
       {editor && !trashed && <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />}
-      {editor && menu && <ItemMenu editor={editor} {...menu} onClose={closeMenu} />}
+      {editor &&
+        menu &&
+        (["listItem", "taskItem"].includes(editor.state.doc.nodeAt(menu.pos)?.type.name ?? "") ? (
+          <ItemMenu editor={editor} {...menu} onClose={closeMenu} />
+        ) : (
+          <BlockMenu editor={editor} {...menu} onClose={closeMenu} />
+        ))}
       {moveMenu && (
         <Menu anchor={moveMenu} onClose={() => setMoveMenu(null)} label="Move to folder" width={232}>
           <div className="menu-caption">Move to</div>
@@ -410,7 +419,14 @@ const FLAGS: { p: Priority; label: string; keys: string }[] = [
   { p: "green", label: "Green", keys: key("⌥⌘3", "Ctrl+Alt+3") },
 ];
 
-/** Options for one list item: flag colour, move to top/bottom, delete. */
+const MOVES: { dir: MoveDir; label: string; keys: string }[] = [
+  { dir: "up", label: "Move Up", keys: key("⇧⌘↑", "Ctrl+Shift+↑") },
+  { dir: "down", label: "Move Down", keys: key("⇧⌘↓", "Ctrl+Shift+↓") },
+  { dir: "top", label: "Move to Top", keys: key("⌥⇧⌘↑", "Ctrl+Shift+Alt+↑") },
+  { dir: "bottom", label: "Move to Bottom", keys: key("⌥⇧⌘↓", "Ctrl+Shift+Alt+↓") },
+];
+
+/** Options for one list item (from its handle or a right-click): flag, move, delete. */
 function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const node = editor.state.doc.nodeAt(pos);
@@ -439,7 +455,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
     fn();
   };
   const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 228));
-  const below = anchor.bottom + 260 < window.innerHeight;
+  const below = anchor.bottom + 380 < window.innerHeight;
   const style = below ? { left, top: anchor.bottom + 4 } : { left, bottom: window.innerHeight - anchor.top + 4 };
 
   return (
@@ -467,26 +483,157 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           ✕
         </button>
       </div>
-      <button
-        role="menuitem"
-        disabled={!editor.can().moveListItem("top", pos)}
-        onClick={run(() => editor.chain().focus().moveListItem("top", pos).run())}
-      >
-        Move to Top <kbd>{key("⌥⇧⌘↑", "Ctrl+Shift+Alt+↑")}</kbd>
-      </button>
-      <button
-        role="menuitem"
-        disabled={!editor.can().moveListItem("bottom", pos)}
-        onClick={run(() => editor.chain().focus().moveListItem("bottom", pos).run())}
-      >
-        Move to Bottom <kbd>{key("⌥⇧⌘↓", "Ctrl+Shift+Alt+↓")}</kbd>
-      </button>
+      <HighlightButton editor={editor} pos={pos} run={run} />
+      {MOVES.map(({ dir, label, keys }) => (
+        <button
+          key={dir}
+          role="menuitem"
+          disabled={!editor.can().moveListItem(dir, pos)}
+          onClick={run(() => editor.chain().focus().moveListItem(dir, pos).run())}
+        >
+          {label} <kbd>{keys}</kbd>
+        </button>
+      ))}
       <button role="menuitem" className="danger" onClick={run(() => editor.chain().focus().deleteListItem(pos).run())}>
         Delete Item
       </button>
       <p className="menu-hint">
-        Drag the handle to reorder · {key("⇧⌘↑/↓", "Ctrl+Shift+↑/↓")} moves one place · type <code>!!!</code>,{" "}
+        Drag the handle to move an item · right-click any item for this menu · type <code>!!!</code>,{" "}
         <code>!!</code> or <code>!</code> at the start of an item to flag it
+      </p>
+    </div>
+  );
+}
+
+/** Closes on an outside click, Escape or any edit; places the menu below its anchor if it fits. */
+function useFloatingMenu(editor: TEditor, anchor: DOMRect, onClose: () => void, height: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const t = setTimeout(() => document.addEventListener("pointerdown", down));
+    document.addEventListener("keydown", esc);
+    editor.on("update", onClose);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("pointerdown", down);
+      document.removeEventListener("keydown", esc);
+      editor.off("update", onClose);
+    };
+  }, [editor, onClose]);
+  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 228));
+  const below = anchor.bottom + height < window.innerHeight;
+  const style = below ? { left, top: anchor.bottom + 4 } : { left, bottom: window.innerHeight - anchor.top + 4 };
+  return { ref, style };
+}
+
+function HighlightButton({ editor, pos, run }: { editor: TEditor; pos: number; run: (fn: () => void) => () => void }) {
+  const on = isHighlighted(editor.state.doc, pos);
+  return (
+    <button
+      role="menuitemcheckbox"
+      aria-checked={on}
+      disabled={!editor.can().toggleBlockHighlight(pos)}
+      onClick={run(() => editor.chain().focus().toggleBlockHighlight(pos).run())}
+    >
+      <span className="menu-with-swatch">
+        <i className={"highlight-swatch" + (on ? " on" : "")} aria-hidden="true" />
+        {on ? "Remove Highlight" : "Highlight"}
+      </span>
+      <kbd>{key("⇧⌘E", "Ctrl+Shift+E")}</kbd>
+    </button>
+  );
+}
+
+type TurnInto = "paragraph" | "h2" | "h3" | "bullets" | "tasks";
+const TURN_INTO: { to: TurnInto; label: string }[] = [
+  { to: "paragraph", label: "Text" },
+  { to: "h2", label: "Heading" },
+  { to: "h3", label: "Subheading" },
+  { to: "bullets", label: "Bulleted List" },
+  { to: "tasks", label: "Checklist" },
+];
+
+/** Options for a paragraph, heading (with its section) or other block, from its handle. */
+function BlockMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
+  const { ref, style } = useFloatingMenu(editor, anchor, onClose, 380);
+  const doc = editor.state.doc;
+  const node = doc.nodeAt(pos);
+  const index = indexAtPos(doc, pos);
+  if (!node || index < 0) return null;
+  const isHeading = node.type.name === "heading";
+  const [start, end] = blockSpan(doc, index);
+  const section = isHeading && end - start > 1;
+  const textblock = node.type.name === "paragraph" || isHeading;
+  const kind: TurnInto | null =
+    node.type.name === "paragraph" ? "paragraph" : isHeading ? (node.attrs.level === 3 ? "h3" : "h2") : null;
+  const run = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
+  const turnInto = (to: TurnInto) => {
+    const c = editor.chain().focus().setTextSelection(pos + node.nodeSize - 1);
+    if (to === "paragraph") c.setParagraph().run();
+    else if (to === "h2") c.setHeading({ level: 2 }).run();
+    else if (to === "h3") c.setHeading({ level: 3 }).run();
+    else if (to === "bullets") c.setParagraph().toggleBulletList().run();
+    else c.setParagraph().toggleTaskList().run();
+  };
+  const noun = section ? "Section" : isHeading ? "Heading" : "Block";
+
+  return (
+    <div className="item-menu" ref={ref} style={style} role="menu" aria-label={`${noun} options`}>
+      {textblock && (
+        <>
+          <div className="menu-caption">Turn into</div>
+          <div className="turn-row">
+            {TURN_INTO.map(({ to, label }) => (
+              <button
+                key={to}
+                className={"turn-chip" + (kind === to ? " on" : "")}
+                aria-pressed={kind === to}
+                onClick={run(() => turnInto(to))}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <HighlightButton editor={editor} pos={pos} run={run} />
+      <button
+        role="menuitem"
+        disabled={!editor.can().moveBlock("up", pos)}
+        onClick={run(() => editor.chain().focus().moveBlock("up", pos).run())}
+      >
+        Move {section ? "Section " : ""}Up
+      </button>
+      <button
+        role="menuitem"
+        disabled={!editor.can().moveBlock("down", pos)}
+        onClick={run(() => editor.chain().focus().moveBlock("down", pos).run())}
+      >
+        Move {section ? "Section " : ""}Down
+      </button>
+      <button role="menuitem" onClick={run(() => editor.chain().focus().duplicateBlock(pos).run())}>
+        Duplicate {noun}
+      </button>
+      <button
+        role="menuitem"
+        className="danger"
+        onClick={run(() => {
+          editor.chain().focus().deleteBlock(pos).run();
+          if (section) toast("Section deleted", () => editor.chain().focus().undo().run());
+        })}
+      >
+        Delete {noun}
+      </button>
+      <p className="menu-hint">
+        {section
+          ? "Drag the handle to move this heading together with everything under it."
+          : "Drag the handle to move this anywhere in the note."}
       </p>
     </div>
   );
