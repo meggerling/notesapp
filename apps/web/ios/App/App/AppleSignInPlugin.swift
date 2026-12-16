@@ -72,10 +72,16 @@ public class AppleSignInPlugin: CAPPlugin, CAPBridgedPlugin, ASAuthorizationCont
     public func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
         guard let call = pending else { return }
         pending = nil
-        if let authError = error as? ASAuthorizationError, authError.code == .canceled {
+        switch (error as? ASAuthorizationError)?.code {
+        case .canceled:
             call.reject("Sign in with Apple was canceled.", "CANCELED")
-        } else {
-            call.reject(error.localizedDescription, "FAILED", error)
+        case .unknown:
+            // What iOS reports when no Apple Account is signed in on the device (and the person closed its prompt).
+            call.reject(
+                "Sign in with Apple isn't available. Check that you're signed in to your Apple Account in Settings.",
+                "UNAVAILABLE", error)
+        default:
+            call.reject("Sign in with Apple didn't work. Please try again.", "FAILED", error)
         }
     }
 }

@@ -20,7 +20,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
   const [editServer, setEditServer] = useState(isNative && !s.serverUrl);
   const [allowSignups, setAllowSignups] = useState(true);
   const [appleOnServer, setAppleOnServer] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<false | "form" | "apple">(false);
   const [error, setError] = useState("");
 
   // Ask the server whether new accounts are allowed, to hide "Create account" if not.
@@ -46,7 +46,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
       setEditServer(true);
       return setError("Enter your server address.");
     }
-    setBusy(true);
+    setBusy("form");
     setError("");
     try {
       await signIn(mode, server, username, password);
@@ -63,7 +63,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
       setEditServer(true);
       return setError("Enter your server address.");
     }
-    setBusy(true);
+    setBusy("apple");
     setError("");
     try {
       await signInWithApple(server);
@@ -104,7 +104,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
 
         {showApple && (
           <>
-            <AppleButton label={signup ? "Sign up with Apple" : "Sign in with Apple"} disabled={busy} onClick={apple} />
+            <AppleButton label={signup ? "Sign up with Apple" : "Sign in with Apple"} disabled={!!busy} onClick={apple} />
             <div className="auth-or" aria-hidden="true">
               <span>or use a username</span>
             </div>
@@ -168,8 +168,8 @@ export function AuthScreen({ signedOut, onClose }: Props) {
           </p>
         )}
 
-        <button className="primary-btn" type="submit" disabled={busy}>
-          {busy ? (signup ? "Creating account…" : "Signing in…") : signup ? "Create Account" : "Sign In"}
+        <button className="primary-btn" type="submit" disabled={!!busy}>
+          {busy === "form" ? (signup ? "Creating account…" : "Signing in…") : signup ? "Create Account" : "Sign In"}
         </button>
 
         {allowSignups && (
