@@ -366,6 +366,7 @@ export function App() {
   // Set while rendering (not in an effect), so the open note's editor, rendered below, sees it too.
   const context = {
     note: selected,
+    notes: allNotes,
     targets,
     folder: folder ?? null,
     folders,

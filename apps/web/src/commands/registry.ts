@@ -49,6 +49,8 @@ export interface CommandContext {
   editor: Editor | null;
   /** The open note. */
   note: LocalNote | null;
+  /** Every note (Trash too), for linking to one. */
+  notes: LocalNote[];
   /** What note commands act on: the selected notes when there are several, otherwise the open note. */
   targets: LocalNote[];
   /** The open folder, when a folder (not Everything, Flagged…) is showing. */
@@ -179,7 +181,21 @@ export function run(id: string, arg?: unknown, ctx = currentContext()): boolean 
  * Keys a browser tab keeps for itself (or that people expect it to: ⌘D bookmarks). In a tab, a
  * command uses its next binding instead, and isn't bound to these at all.
  */
-const TAKEN_BY_BROWSER = new Set(["Mod-t", "Mod-Shift-t", "Mod-n", "Mod-Shift-n", "Mod-w", "Mod-Shift-w", "Mod-q", "Mod-l", "Mod-d", "Mod-,"]);
+const TAKEN_BY_BROWSER = new Set([
+  "Mod-t",
+  "Mod-Shift-t",
+  "Mod-n",
+  "Mod-Shift-n",
+  "Mod-w",
+  "Mod-Shift-w",
+  "Mod-q",
+  "Mod-l",
+  "Mod-d",
+  "Mod-,",
+  // Next and previous tab.
+  "Mod-Alt-ArrowLeft",
+  "Mod-Alt-ArrowRight",
+]);
 const usable = (k: string) => !inBrowserTab || !TAKEN_BY_BROWSER.has(k);
 
 /** The binding to show for this command on this platform, e.g. "Mod-Shift-t". */

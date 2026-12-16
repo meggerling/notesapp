@@ -10,4 +10,7 @@ export { INK_NAMES, titleOfNote } from "./app";
 
 // For the end-to-end checks (e2e/commands.spec.mjs), in development builds only.
 import { commands, currentContext, keyConflicts, primaryKey, run, singleKeys } from "./registry";
-if (import.meta.env.DEV) Object.assign(window, { __quill: { commands, currentContext, keyConflicts, primaryKey, run, singleKeys } });
+import { htmlToMarkdown, markdownToHtml } from "@quill/shared";
+if (import.meta.env.DEV) {
+  Object.assign(window, { __quill: { commands, currentContext, keyConflicts, primaryKey, run, singleKeys, htmlToMarkdown, markdownToHtml } });
+}

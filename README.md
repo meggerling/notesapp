@@ -99,7 +99,9 @@ when you first connect.
 The server exposes an MCP endpoint with these tools:
 `search`, `fetch` (ChatGPT deep-research shape), `list_folders`, `list_notes`, `search_notes`, `get_note`,
 `create_note`, `update_note` (append or replace), `delete_note`, `create_folder`.
-Content goes in and out as Markdown (headings, lists, `- [ ]` checklists, bold/italic).
+Content goes in and out as Markdown: headings, bullets, numbered lists, `- [ ]` checklists, flags (🔴 🟡 🟢),
+quotes, code blocks, `---` dividers, links, **bold**, *italic*, ~~strike~~, `==highlight==`, `<u>underline</u>`
+and `` `code` ``. A note read with `get_note` can be edited and sent back with `replace` without losing anything.
 
 Each account creates its own private connector link in the app under **Settings → Claude & ChatGPT**
 (assistants can't type a password, so they use this link instead). The link is shown once; you can

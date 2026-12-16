@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { type Assistant, type Note, composeBody, htmlToText, markdownToHtml, newId, noteSnippet, noteTitle } from "@quill/shared";
+import { type Assistant, type Note, appendMarkdown, composeBody, htmlToMarkdown, htmlToText, newId, noteSnippet, noteTitle } from "@quill/shared";
 import type { NotesDB } from "./db.ts";
 
 /** Notes outside any folder. */
@@ -145,14 +145,18 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     "get_note",
     {
       title: "Read note",
-      description: "Read a note's full content as plain text (checklists shown as '- [ ]' / '- [x]').",
+      description:
+        "Read a note as Markdown: the title as a '# ' heading, then **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
+        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, lists, and '- [ ]' / '- [x]' " +
+        "checklists with 🔴 🟡 🟢 flags. To change it, edit this Markdown and send all of it back with " +
+        "update_note mode 'replace': everything written this way is kept.",
       inputSchema: { id: z.string() },
       annotations: { readOnlyHint: true },
     },
     async ({ id }) => {
       const n = db.getNote(userId, id);
       if (!n) return fail(`Note ${id} not found`);
-      return json({ ...summary(n), trashed: n.trashedAt !== null, content: htmlToText(n.body), url: noteUrl(n.id) });
+      return json({ ...summary(n), trashed: n.trashedAt !== null, content: htmlToMarkdown(n.body), url: noteUrl(n.id) });
     },
   );
 
@@ -160,8 +164,9 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     "create_note",
     {
       title: "Create note",
-      description: "Create a new note. Content is Markdown; supports headings, lists and '- [ ] ' checklists. " +
-        "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢.",
+      description: "Create a new note. Content is Markdown: headings, **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
+        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, lists and '- [ ] ' checklists. " +
+        "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢. Indent by two spaces to nest.",
       inputSchema: {
         title: z.string().describe("Note title (shown as the first line)"),
         content: z.string().default("").describe("Note body in Markdown"),
@@ -194,8 +199,9 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     {
       title: "Update note",
       description:
-        "Change a note. mode 'append' adds Markdown to the end (good for adding items to a list); " +
-        "'replace' rewrites the whole note with the given title and content. Can also move, pin or unpin it.",
+        "Change a note. mode 'append' adds Markdown to the end (items continue a list the note ends with); " +
+        "'replace' rewrites the whole note with the given title and content (Markdown as get_note returns it; " +
+        "a leading '# ' title line is fine). Can also move, pin or unpin it.",
       inputSchema: {
         id: z.string(),
         mode: z.enum(["append", "replace"]).default("append"),
@@ -212,7 +218,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       if (mode === "replace" && (content !== undefined || title !== undefined)) {
         next.body = composeBody(title ?? noteTitle(n.body), content ?? "");
       } else if (content) {
-        next.body = n.body + markdownToHtml(content);
+        next.body = appendMarkdown(n.body, content);
       }
       if (next.body !== n.body) next.editedBy = assistant;
       if (folder !== undefined) {
@@ -222,7 +228,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       }
       if (pinned !== undefined) next.pinned = pinned;
       db.putNote(userId, next);
-      return json({ updated: summary(next), content: htmlToText(next.body) });
+      return json({ updated: summary(next), content: htmlToMarkdown(next.body) });
     },
   );
 

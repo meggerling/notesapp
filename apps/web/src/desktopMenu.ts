@@ -35,11 +35,23 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "format.heading",
       "format.subheading",
       "format.body",
+      "format.mono",
+      "block.turnInto",
       "-",
       "format.bold",
       "format.italic",
+      "format.underline",
       "format.strike",
+      "format.highlight",
+      "format.code",
       "format.quote",
+      "-",
+      "format.link",
+      "insert.noteLink",
+      "insert.divider",
+      "insert.date",
+      "-",
+      { submenu: "Sections", items: ["section.collapse", "section.expand", "-", "section.collapseAll", "section.expandAll"] },
       "-",
       "list.bullets",
       "list.numbered",
@@ -134,9 +146,11 @@ function build(ctx: CommandContext): MenuModel {
       id === "-"
         ? { separator: true }
         : typeof id === "object"
-          ? { label: id.submenu, enabled: !!ctx.editor, submenu: items(id.items) }
+          ? submenu(id.submenu, items(id.items))
           : entry(command(id), ctx),
     );
+  // Open when anything in it can be done (Find ▸ Search All Notes works with no note open).
+  const submenu = (label: string, sub: MenuEntry[]): MenuEntry => ({ label, submenu: sub, enabled: sub.some((e) => "enabled" in e && e.enabled) });
   return {
     app: [entry(command("app.settings"), ctx)],
     menus: [
@@ -145,6 +159,8 @@ function build(ctx: CommandContext): MenuModel {
         items: [
           { id: "undo", label: "Undo", accelerator: "CmdOrCtrl+Z", enabled: true },
           { id: "redo", label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", enabled: true },
+          { separator: true },
+          ...items([{ submenu: "Find", items: ["find.show", "find.replace", "find.next", "find.previous", "-", "app.search"] }, "block.duplicate", "block.delete"]),
         ],
       },
       ...LAYOUT.map((m) => ({ label: m.label, items: items(m.items) })),

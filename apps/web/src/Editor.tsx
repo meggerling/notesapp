@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EditorContent, getHTMLFromFragment, useEditor, useEditorState, type Editor as TEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import { Placeholder } from "@tiptap/extensions";
-import { ASSISTANT_NAMES, folderInk } from "@quill/shared";
+import Highlight from "@tiptap/extension-highlight";
+import Typography from "@tiptap/extension-typography";
+import type { Slice } from "@tiptap/pm/model";
+import { ASSISTANT_NAMES, folderInk, htmlToMarkdown } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { justCreated, saveNoteBody } from "./actions";
 import * as I from "./icons";
@@ -31,6 +34,14 @@ import { Menu, MenuGroup, MenuItem, Tip } from "./ui";
 import { NoteMenuItems } from "./menus";
 import { setEditorFocus } from "./panes";
 import { haptic } from "./haptics";
+import { Sections } from "./sections";
+import { FindInNote } from "./findInNote";
+import { SlashMenu } from "./slash";
+import { editorUi, useEditorUi } from "./editorUi";
+import { BlockMenu, FindBar, FormatPanel, LinkPopover, SelectionToolbar, SlashMenuView, usePopup } from "./EditorPopovers";
+import { blockAtPos, duplicateAt } from "./blocks";
+import { openLink } from "./links";
+import { isMac } from "./platform";
 
 interface MenuState {
   pos: number;
@@ -74,7 +85,33 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
+      StarterKit.configure({
+        heading: { levels: [1, 2, 3] },
+        // A click puts the cursor in a link (its popover has Open); ⌘-click opens it.
+        link: { openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https" },
+      }),
+      // Its own ⇧⌘H would be Heading: ⇧⌘E (commands/editor.ts) instead.
+      Highlight.extend({ addKeyboardShortcuts: () => ({}) }),
+      // Smart punctuation: curly quotes, — and …, arrows. Not (c) → © and the like.
+      Typography.configure({
+        copyright: false,
+        trademark: false,
+        servicemark: false,
+        registeredTrademark: false,
+        oneHalf: false,
+        oneQuarter: false,
+        threeQuarters: false,
+        plusMinus: false,
+        notEqual: false,
+        laquo: false,
+        raquo: false,
+        multiplication: false,
+        superscriptTwo: false,
+        superscriptThree: false,
+      }),
+      Sections.configure({ noteId: note.id }),
+      FindInNote,
+      SlashMenu,
       TaskList,
       TaskItem.configure({ nested: true }),
       ListTools.configure({
@@ -91,6 +128,29 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
     ],
     content: note.body,
     editable: !trashed,
+    editorProps: {
+      // ⌘-click (or any click in a note that can't be edited) opens a link.
+      handleClick: (view, _pos, event) => {
+        const a = (event.target as HTMLElement).closest?.("a[href]");
+        if (!a || !view.dom.contains(a)) return false;
+        if (view.editable && !(isMac ? event.metaKey : event.ctrlKey)) return false;
+        event.preventDefault();
+        openLink(a.getAttribute("href")!);
+        return true;
+      },
+      // Copied text, for apps that only take plain text: a few words as they are, several lines (a
+      // list, a heading and its paragraphs) as Markdown, so lists and checkboxes survive.
+      clipboardTextSerializer: (slice: Slice) => {
+        let blocks = 0;
+        slice.content.descendants((n) => {
+          if (n.isTextblock) blocks++;
+          return !n.isTextblock;
+        });
+        if (blocks <= 1) return slice.content.textBetween(0, slice.content.size, "\n\n", "\n");
+        const schema = slice.content.firstChild!.type.schema;
+        return htmlToMarkdown(getHTMLFromFragment(slice.content, schema));
+      },
+    },
     // A new note opens with the cursor at its end. Not TipTap's autofocus: on phones that focuses the
     // page part-way through its own transaction, whose focus event then makes the transaction fail.
     onCreate: ({ editor }) => {
@@ -147,6 +207,10 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
   }, [editor, note.body]);
 
   useEffect(() => editor?.setEditable(!trashed, false), [editor, trashed]);
+
+  // Popovers belong to this note: leaving it closes them.
+  const ui = useEditorUi();
+  useEffect(() => () => editorUi.set({ panel: false, linkEditing: false, slash: null }), []);
 
   // Editing commands (keys, ⌘K, the format bar) act on this editor while it's open, and Return in
   // the note list (or → from it) puts the cursor back where it was.
@@ -249,6 +313,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
           </div>
         )}
       </header>
+      {editor && <FindBar editor={editor} />}
       <div className="editor-scroll" ref={scrollRef}>
         {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}
         <EditorContent editor={editor} className={"note-editor" + (live ? " live" : "")} />
@@ -262,11 +327,21 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
           />
         )}
       </div>
-      {editor && !trashed && <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />}
-      {editor && menu && <ItemMenu editor={editor} {...menu} onClose={closeMenu} />}
+      {editor && !trashed && <FormatCapsule editor={editor} faded={typing && !ui.panel} onFlagMenu={setMenu} />}
+      {editor && !trashed && ui.panel && <FormatPanel editor={editor} />}
+      {editor && !trashed && <SelectionToolbar editor={editor} hidden={!!menu} />}
+      {editor && <LinkPopover editor={editor} hidden={!!menu} />}
+      <SlashMenuView />
+      {editor &&
+        menu &&
+        (findItem(editor.state.doc, 0, menu.pos) ? (
+          <ItemMenu editor={editor} {...menu} onClose={closeMenu} />
+        ) : (
+          blockAtPos(editor.state.doc, menu.pos) && <BlockMenu editor={editor} {...menu} onClose={closeMenu} />
+        ))}
       {noteMenu && (
         <Menu anchor={noteMenu} onClose={() => setNoteMenu(null)} label="Note options" width={248}>
-          <NoteMenuItems />
+          <NoteMenuItems inEditor />
         </Menu>
       )}
       {moveMenu && (
@@ -391,6 +466,7 @@ function NoteFooter({ note }: { note: LocalNote }) {
 
 /** The format bar's buttons, by command id. */
 const CAPSULE = [
+  "format.panel",
   "format.title",
   "format.heading",
   "format.bold",
@@ -445,6 +521,7 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
   return (
     <div className={"capsule" + (faded ? " faded" : "")} role="toolbar" aria-label="Formatting">
       <div ref={track} className={"cap-track" + (more.start ? " more-start" : "") + (more.end ? " more-end" : "")}>
+      {btn("format.panel", <span className="glyph aa">Aa</span>)}
       {/* Phones: a new note starts with a title, and ⇧⌘T works with a keyboard. */}
       {btn("format.title", <span className="glyph serif">T</span>, "hide-narrow")}
       {btn("format.heading", <span className="glyph serif sm">H</span>, "hide-narrow")}
@@ -515,36 +592,7 @@ const KIND_ICONS: Record<ListKind, (p: React.SVGProps<SVGSVGElement>) => React.R
  * the focus, or the keyboard would close.)
  */
 function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [style, setStyle] = useState<React.CSSProperties>({ left: anchor.left, top: anchor.bottom + 4, visibility: "hidden" });
-
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    // Defer so the click that opened the menu doesn't close it.
-    const t = setTimeout(() => document.addEventListener("pointerdown", down));
-    document.addEventListener("keydown", esc);
-    editor.on("update", onClose);
-    return () => {
-      clearTimeout(t);
-      document.removeEventListener("pointerdown", down);
-      document.removeEventListener("keydown", esc);
-      editor.off("update", onClose);
-    };
-  }, [editor, onClose]);
-
-  // Below the handle if it fits, otherwise above it; always on screen.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const { width, height } = el.getBoundingClientRect();
-    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
-    const below = anchor.bottom + 4 + height <= window.innerHeight - 8;
-    const top = below ? anchor.bottom + 4 : Math.max(8, anchor.top - 4 - height);
-    setStyle({ left, top });
-  }, [anchor]);
+  const { ref, style } = usePopup(anchor, onClose, editor);
 
   const node = editor.state.doc.nodeAt(pos);
   const item = node ? findItem(editor.state.doc, 0, pos) : null;
@@ -562,7 +610,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
   const ch = () => editor.chain().focus();
 
   return (
-    <div className="item-menu" ref={ref} style={style} role="menu" aria-label="Item options">
+    <div className="item-menu editor-popup" ref={ref} style={style} role="menu" aria-label="Item options">
       <div className="flag-row">
         {FLAGS.map(({ p, label }) => (
           <button
@@ -622,6 +670,17 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         onClick={act(() => ch().moveListItem("bottom", pos).run())}
       >
         Move to Bottom <kbd className="hide-touch">{keysOf("list.move.bottom")}</kbd>
+      </button>
+      <button
+        role="menuitem"
+        data-command="block.duplicate"
+        onClick={act(() =>
+          ch()
+            .command(({ tr }) => duplicateAt(tr, pos))
+            .run(),
+        )}
+      >
+        Duplicate Item
       </button>
       <button
         role="menuitem"

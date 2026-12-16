@@ -2504,3 +2504,513 @@ i.glyph {
 .item-menu .menu-sep {
   margin: 4px 6px;
 }
+
+/* ---------- Phase 4: formats ------------------------------------------------- */
+.tiptap mark {
+  background: var(--highlight);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.tiptap a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+.tiptap pre {
+  background: var(--hover);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 4;
+}
+.tiptap pre code {
+  background: none;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
+}
+.tiptap code {
+  font-family: var(--mono);
+}
+/* A divider: a hairline with room round it to hover, click and drag. */
+.tiptap hr {
+  border: 0;
+  height: 17px;
+  margin: 4px 0;
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+  cursor: default;
+}
+.tiptap hr.ProseMirror-selectednode {
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 100% 2px;
+}
+.tiptap > .li-dragging {
+  opacity: 0.45;
+}
+.glyph.hl {
+  background: var(--highlight);
+  padding: 1px 3px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+.glyph.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.glyph.aa {
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.glyph.xs {
+  font-size: 12px;
+}
+u.glyph {
+  text-underline-offset: 2px;
+}
+
+/* ---------- Collapsible sections ---------------------------------------------- */
+.tiptap h1,
+.tiptap h2,
+.tiptap h3 {
+  position: relative;
+}
+.fold-chev {
+  position: absolute;
+  left: -24px;
+  top: 0;
+  width: 20px;
+  height: 1.2em;
+  height: 1lh;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, transform 0.18s;
+  user-select: none;
+}
+.fold-chev svg {
+  transition: transform 0.18s;
+}
+.fold-chev.folded svg {
+  transform: rotate(-90deg);
+}
+.tiptap :is(h1, h2, h3):hover > .fold-chev,
+.fold-chev.folded {
+  opacity: 0.85;
+}
+.fold-chev:hover {
+  opacity: 1;
+  background: var(--hover);
+  color: var(--text);
+}
+.tiptap > .fold-hidden {
+  display: none !important;
+}
+@media (pointer: coarse) {
+  .fold-chev {
+    left: -19px;
+    width: 18px;
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fold-chev,
+  .fold-chev svg {
+    transition: none;
+  }
+}
+
+/* ---------- Find in note ---------------------------------------------------- */
+.tiptap .find-match {
+  background: var(--find);
+  border-radius: 2px;
+}
+.tiptap .find-match.current {
+  background: var(--find-current);
+  box-shadow: 0 0 0 1px var(--find-current);
+}
+.find-bar {
+  flex: none;
+  padding: 6px clamp(12px, 3vw, 24px);
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.find-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--muted);
+}
+.find-field:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.find-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.find-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.find-count {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.find-toggle svg {
+  transform: rotate(-90deg);
+  transition: transform 0.15s;
+}
+.find-toggle.on svg {
+  transform: none;
+}
+.find-toggle-space {
+  flex: none;
+  width: 32px;
+}
+@media (pointer: coarse) {
+  .find-toggle-space {
+    width: 44px;
+  }
+  .find-field {
+    height: 38px;
+  }
+}
+
+/* ---------- Popups over the note: slash menu, link, selection toolbar ----------- */
+.slash-menu {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  width: 264px;
+  max-height: min(340px, 46vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: var(--shadow-2);
+  padding: 6px;
+}
+.slash-head {
+  padding: 8px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.slash-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.slash-row.on {
+  background: var(--wash);
+}
+.slash-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--text);
+}
+.slash-row.on .slash-icon {
+  border-color: transparent;
+  color: var(--accent);
+}
+.slash-glyph {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+.slash-glyph.g-title,
+.slash-glyph.g-heading,
+.slash-glyph.g-subheading,
+.slash-glyph.g-quote {
+  font-family: var(--serif);
+  font-size: 16px;
+}
+.slash-glyph.g-subheading {
+  font-size: 12px;
+}
+.slash-glyph.g-mono {
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.slash-title {
+  flex: 1;
+  min-width: 0;
+}
+.slash-row kbd,
+.item-menu kbd {
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (pointer: coarse) {
+  .slash-row {
+    padding: 8px;
+  }
+}
+
+.link-popover {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: min(440px, calc(100vw - 16px));
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.link-popover.editing {
+  flex-wrap: wrap;
+  padding: 6px;
+  gap: 6px;
+}
+.link-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 300px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.link-open:hover {
+  background: var(--hover);
+}
+.link-open span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-popover input {
+  width: min(280px, calc(100vw - 110px));
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.link-popover input:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.link-popover input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.link-error {
+  flex-basis: 100%;
+  margin: 0 4px 2px;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.sel-toolbar.held {
+  display: none !important;
+}
+.sel-toolbar {
+  z-index: var(--z-dropdown);
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.sel-toolbar .cap-btn {
+  border-radius: 8px;
+}
+.sel-turn-open {
+  gap: 3px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  display: inline-flex;
+}
+.sel-turn-open svg {
+  width: 12px;
+  height: 12px;
+}
+.sel-turn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 380px;
+}
+.sel-turn-btn {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.sel-turn-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.sel-turn-btn.active {
+  color: var(--accent);
+  background: var(--wash);
+}
+
+/* Turn Into in the block menu: nine kinds over two rows. */
+.kind-row.wrap {
+  flex-wrap: wrap;
+}
+.kind-row.wrap .kind-btn {
+  flex: 1 0 18%;
+}
+
+/* ---------- The Aa panel ------------------------------------------------------ */
+.format-panel {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: calc(18px + 48px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(480px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  animation: panel-in 0.16s ease-out;
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .format-panel {
+    animation: none;
+  }
+}
+.fp-styles {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fp-style {
+  flex: none;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.fp-style:hover {
+  background: var(--hover);
+}
+.fp-style.active {
+  border-color: var(--accent);
+  background: var(--wash);
+  color: var(--accent);
+}
+.fp-style.s-title {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 18px;
+}
+.fp-style.s-heading {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 16px;
+}
+.fp-style.s-subheading {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 14px;
+}
+.fp-style.s-mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.fp-row {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.fp-row .cap-btn {
+  flex: 1;
+  border-radius: 8px;
+}
+.fp-row .cap-btn.active {
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+@media (max-width: 767px) {
+  /* A sheet just above the format bar, which sits above the keyboard. */
+  .format-panel {
+    position: fixed;
+    width: calc(100% - 16px);
+    bottom: calc(10px + 52px + max(var(--kb), env(safe-area-inset-bottom)));
+  }
+}

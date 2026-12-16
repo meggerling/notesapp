@@ -43,6 +43,10 @@
   --shadow-1: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 1px 3px rgba(15, 20, 50, 0.1);
   --shadow-2: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 8px 28px rgba(15, 20, 50, 0.15);
   --shadow-3: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 14px 40px rgba(15, 20, 50, 0.16);
+  /* Highlighted text, and the matches of Find in Note. */
+  --highlight: #fff1a6;
+  --find: #ffe066;
+  --find-current: #ffb238;
   color-scheme: light;
 }
 
@@ -58,6 +62,9 @@
     --line: #252b3d;
     --accent: #8c9eff;
     --on-accent: #10131f;
+    --highlight: rgba(250, 204, 21, 0.26);
+    --find: rgba(250, 204, 21, 0.34);
+    --find-current: rgba(255, 159, 28, 0.7);
     --wash: rgba(140, 158, 255, 0.15);
     --hover: rgba(255, 255, 255, 0.06);
     --danger: #ff6b57;
@@ -145,6 +152,7 @@
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   /* Titles. Fraunces when it's installed or bundled; good system serifs otherwise. */
   --serif: "Fraunces", "Iowan Old Style", "Charter", "Georgia", serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Apple's text styles: weight size/line-height family. */
   --type-title: 700 28px/1.2 var(--serif);

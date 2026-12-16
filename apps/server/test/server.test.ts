@@ -307,7 +307,7 @@ describe("MCP", () => {
     assert.equal(made.created.folder, "Recipes");
     await client.callTool({ name: "update_note", arguments: { id: made.created.id, content: "- [ ] buttermilk" } });
     const read = parse(await client.callTool({ name: "get_note", arguments: { id: made.created.id } }));
-    assert.equal(read.content, "Pancakes\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
+    assert.equal(read.content, "# Pancakes\n\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
 
     const found = parse(await client.callTool({ name: "search", arguments: { query: "buttermilk eggs" } }));
     assert.equal(found.results[0].url, `http://notes.test/#/note/${made.created.id}`);

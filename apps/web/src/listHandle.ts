@@ -12,6 +12,7 @@ import { liftListItem, sinkListItem } from "@tiptap/pm/schema-list";
 import type { EditorView } from "@tiptap/pm/view";
 import { findItem, groupRange, handleKey, itemPosOf, ITEM_TYPES, moveTo, type ListToolsOptions } from "./listTools";
 import { haptic } from "./haptics";
+import { blockAtPos, cursorBlock } from "./blocks";
 
 const touchScreen = window.matchMedia("(pointer: coarse)");
 /** Distance from an item's top to the middle of its first line of text. */
@@ -31,7 +32,17 @@ export function pickUpItem(view: EditorView): boolean {
 }
 
 /** What an item is called when telling a screen reader about it. */
-const nameOf = (text: string | undefined) => (text?.trim() ? `"${text.trim().slice(0, 60)}"` : "Empty item");
+const nameOf = (text: string | undefined) => (text?.trim() ? `"${text.trim().slice(0, 60)}"` : "Empty line");
+
+const isItem = (el: HTMLElement) => el.tagName === "LI";
+
+/** Distance from a block's top to the middle of its first line. */
+function firstLineMiddle(el: HTMLElement): number {
+  if (el.tagName === "HR") return el.getBoundingClientRect().height / 2;
+  const cs = getComputedStyle(el);
+  const lh = parseFloat(cs.lineHeight);
+  return parseFloat(cs.paddingTop) + (Number.isFinite(lh) ? lh : parseFloat(cs.fontSize) * 1.2) / 2;
+}
 
 export class HandleView {
   private handle = document.createElement("button");
@@ -133,8 +144,12 @@ export class HandleView {
   // ---- Placing the grip ----
 
   private onHover = (e: MouseEvent) => {
-    const li = (e.target as HTMLElement).closest?.("li");
-    const next = li && this.view.dom.contains(li) ? (li as HTMLElement) : null;
+    const t = e.target as HTMLElement;
+    const li = t.closest?.("li");
+    let next = li && this.view.dom.contains(li) ? (li as HTMLElement) : null;
+    // Outside a list: the paragraph, heading, quote, code block or divider (with a mouse only: a phone
+    // has no margin to put the grip in).
+    if (!next && !touchScreen.matches) next = this.blockEl(t);
     if (next !== this.hoverLi) {
       this.hoverLi = next;
       if (!this.drag && !this.kb) this.place();
@@ -146,6 +161,24 @@ export class HandleView {
     if (!this.drag && !this.kb) this.place();
   };
 
+  /** The top-level block (not a list) an element is in. */
+  private blockEl(el: HTMLElement | null): HTMLElement | null {
+    while (el && el.parentElement !== this.view.dom) el = el.parentElement;
+    // (Whether it's really one of the note's blocks is checked when the grip is placed.)
+    return !el || el.tagName === "UL" || el.tagName === "OL" ? null : el;
+  }
+
+  /** Where the item or block an element shows is in the document. */
+  private unitPos(el: HTMLElement): number | null {
+    if (isItem(el)) return itemPosOf(this.view, el);
+    let pos = 0;
+    for (let i = 0; i < this.view.state.doc.childCount; i++) {
+      if (this.view.nodeDOM(pos) === el) return pos;
+      pos += this.view.state.doc.child(i).nodeSize;
+    }
+    return null;
+  }
+
   /** Puts the grip on `held`, or else on the item the keyboard, the mouse or the cursor is on. */
   private place(held?: { li: HTMLElement; pos: number }) {
     const { state } = this.view;
@@ -154,11 +187,11 @@ export class HandleView {
     if (!target && this.view.editable) {
       // While the grip has keyboard focus it stays with its item.
       if (focused && this.current?.li.isConnected) {
-        const pos = itemPosOf(this.view, this.current.li);
+        const pos = this.unitPos(this.current.li);
         if (pos !== null) target = { li: this.current.li, pos };
       }
       if (!target && this.hoverLi && this.hoverLi.isConnected) {
-        const pos = itemPosOf(this.view, this.hoverLi);
+        const pos = this.unitPos(this.hoverLi);
         if (pos !== null) target = { li: this.hoverLi, pos };
       }
       if (!target && (this.view.hasFocus() || focused)) {
@@ -173,19 +206,40 @@ export class HandleView {
       return;
     }
     const c = this.container.getBoundingClientRect();
-    const list = target.li.parentElement!.getBoundingClientRect();
     const li = target.li.getBoundingClientRect();
-    // With a mouse it sits in the margin left of the list. A phone has no such margin (it would be at
-    // the screen edge, where swipes go), so there it sits in the item's own indent, over its bullet.
-    const left = touchScreen.matches ? Math.max(EDGE, li.left - this.handle.offsetWidth - 2) : list.left - 22;
-    this.handle.style.left = `${left - c.left}px`;
-    this.handle.style.top = `${li.top - c.top + FIRST_LINE_MIDDLE - this.handle.offsetHeight / 2}px`;
+    if (isItem(target.li)) {
+      const list = target.li.parentElement!.getBoundingClientRect();
+      // With a mouse it sits in the margin left of the list. A phone has no such margin (it would be at
+      // the screen edge, where swipes go), so there it sits in the item's own indent, over its bullet.
+      const left = touchScreen.matches ? Math.max(EDGE, li.left - this.handle.offsetWidth - 2) : list.left - 22;
+      this.handle.style.left = `${left - c.left}px`;
+      this.handle.style.top = `${li.top - c.top + FIRST_LINE_MIDDLE - this.handle.offsetHeight / 2}px`;
+    } else {
+      // Left of the block, and left of a heading's fold chevron.
+      const gutter = target.li.querySelector(":scope > .fold-chev") ? 42 : 22;
+      this.handle.style.left = `${li.left - gutter - c.left}px`;
+      this.handle.style.top = `${li.top - c.top + firstLineMiddle(target.li) - this.handle.offsetHeight / 2}px`;
+    }
     this.handle.classList.add("visible");
   }
 
   /** The items this one may be dropped among: siblings in the same flag/checked group. */
   private dragContext() {
     if (!this.current) return null;
+    if (!isItem(this.current.li)) {
+      // A top-level block moves among all the note's blocks.
+      const doc = this.view.state.doc;
+      const b = blockAtPos(doc, this.current.pos);
+      if (!b) return null;
+      const lis: HTMLElement[] = [];
+      let p = 0;
+      doc.forEach((n) => {
+        lis.push(this.view.nodeDOM(p) as HTMLElement);
+        p += n.nodeSize;
+      });
+      const item = { pos: b.pos, node: b.node, listPos: -1, list: doc, index: b.index };
+      return { item, lo: 0, hi: doc.childCount - 1, lis, listEl: this.view.dom };
+    }
     const item = findItem(this.view.state.doc, 0, this.current.pos);
     if (!item) return null;
     const [lo, hi] = groupRange(item.list, item.index, this.opts.sinkChecked());
@@ -280,13 +334,17 @@ export class HandleView {
 
   // ---- Moving with the keyboard ----
 
+  private noun = () => (this.current && !isItem(this.current.li) ? "block" : "item");
+  /** An item's own first line, or a block's text. */
+  private textOf = (node: import("@tiptap/pm/model").Node) => (node.type.name === "listItem" || node.type.name === "taskItem" ? node.firstChild?.textContent : node.textContent);
+
   /** Puts the grip on the item holding the cursor, focuses it and picks the item up. */
   pickUpAtCursor(): boolean {
     const { state } = this.view;
-    const item = findItem(state.doc, state.selection.from);
-    const li = item && (this.view.nodeDOM(item.pos) as HTMLElement | null);
-    if (!item || !li) return false;
-    this.current = { li, pos: item.pos };
+    const unit = findItem(state.doc, state.selection.from) ?? cursorBlock(state);
+    const li = unit && (this.view.nodeDOM(unit.pos) as HTMLElement | null);
+    if (!unit || !li) return false;
+    this.current = { li, pos: unit.pos };
     this.handle.focus({ preventScroll: true });
     this.place();
     return this.pickUp();
@@ -329,7 +387,7 @@ export class HandleView {
     this.view.dispatch(this.view.state.tr.setMeta(handleKey, { dragPos: ctx.item.pos }));
     haptic.lift();
     this.announce(
-      `Picked up ${nameOf(ctx.item.node.firstChild?.textContent)}, item ${ctx.item.index + 1} of ${ctx.lis.length}. ` +
+      `Picked up ${nameOf(this.textOf(ctx.item.node))}, ${this.noun()} ${ctx.item.index + 1} of ${ctx.lis.length}. ` +
         "Use the up and down arrow keys to move it, Space to drop it, or Escape to put it back.",
     );
     return true;
@@ -340,7 +398,8 @@ export class HandleView {
     if (!ctx || !this.kb) return;
     const target = Math.max(ctx.lo, Math.min(ctx.hi, this.kb.target + by));
     if (target === this.kb.target) {
-      this.announce(by < 0 ? "It can't go higher: flagged and checked items keep to their own part of the list." : "It can't go lower.");
+      const why = this.noun() === "item" && ctx.lo > 0 ? ": flagged and checked items keep to their own part of the list" : "";
+      this.announce(by < 0 ? `It can't go higher${why}.` : "It can't go lower.");
       return;
     }
     this.kb.target = target;
@@ -350,7 +409,7 @@ export class HandleView {
       const r = ctx.lis[target].getBoundingClientRect();
       this.showLine(ctx.listEl, target < ctx.item.index ? r.top : r.bottom);
     }
-    this.announce(`Item ${target + 1} of ${ctx.lis.length}.`);
+    this.announce(`${this.noun() === "item" ? "Item" : "Block"} ${target + 1} of ${ctx.lis.length}.`);
   }
 
   private drop() {
@@ -364,7 +423,7 @@ export class HandleView {
     this.view.dispatch(tr);
     if (!ctx || target === undefined) return;
     // Keep the grip on the item in its new place, so it can be moved again.
-    const list = this.view.state.doc.nodeAt(ctx.item.listPos);
+    const list = ctx.item.listPos < 0 ? this.view.state.doc : this.view.state.doc.nodeAt(ctx.item.listPos);
     if (list) {
       let pos = ctx.item.listPos + 1;
       for (let i = 0; i < target; i++) pos += list.child(i).nodeSize;
@@ -372,7 +431,7 @@ export class HandleView {
       if (li) this.current = { li, pos };
     }
     this.place();
-    this.announce(`Dropped ${nameOf(ctx.item.node.firstChild?.textContent)}, now item ${target + 1} of ${ctx.lis.length}.`);
+    this.announce(`Dropped ${nameOf(this.textOf(ctx.item.node))}, now ${this.noun()} ${target + 1} of ${ctx.lis.length}.`);
   }
 
   private cancelPick() {
@@ -382,7 +441,7 @@ export class HandleView {
     this.line.classList.remove("visible");
     this.view.dispatch(this.view.state.tr.setMeta(handleKey, { dragPos: null }));
     this.place();
-    if (ctx) this.announce(`${nameOf(ctx.item.node.firstChild?.textContent)} is back in its place.`);
+    if (ctx) this.announce(`${nameOf(this.textOf(ctx.item.node))} is back in its place.`);
   }
 
   // ---- Touch: long-press a checkbox to drag ----

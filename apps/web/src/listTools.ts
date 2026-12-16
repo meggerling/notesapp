@@ -233,7 +233,8 @@ function keepers(order: number[]): Set<number> {
  * selection stays inside the item it was in. False if nothing had to move.
  */
 export function reorderList(tr: Transaction, listPos: number, order: number[]): boolean {
-  const list = tr.doc.nodeAt(listPos)!;
+  // listPos -1 is the document itself: its blocks are reordered the same way.
+  const list = listPos < 0 ? tr.doc : tr.doc.nodeAt(listPos)!;
   const items = children(list);
   const keep = keepers(order);
   if (keep.size === items.length) return false;
@@ -526,7 +527,9 @@ function foldRow(index: number, count: number, folded: boolean) {
 // ---------- Pasting ---------------------------------------------------------
 
 /** A line that starts like Markdown: a bullet, number, checkbox or heading. */
-const MARKDOWN_LINE = /^\s*(?:[-*+•]\s+|\d+[.)]\s+|#{1,3}\s+|\[[ xX]?\]\s+)/;
+const MARKDOWN_LINE = /^\s*(?:[-*+•]\s+|\d+[.)]\s+|#{1,6}\s+|\[[ xX]?\]\s+|>\s?|```|~~~|---\s*$)/;
+/** Bold, code, a link, highlight or strikethrough written as Markdown. */
+const MARKDOWN_INLINE = /\*\*\S[^*]*\*\*|`[^`\n]+`|\[[^\]\n]+\]\((?:https?:|mailto:)[^)\s]+\)|==\S[^=\n]*==|~~\S[^~\n]*~~/;
 /** Clipboard HTML with structure of its own (a web page's list, a Word document): pasted as it is. */
 const RICH_HTML = /<(?:li|ul|ol|h[1-6]|table|blockquote|pre)\b/i;
 
@@ -606,7 +609,7 @@ function paste(view: EditorView, event: ClipboardEvent): boolean {
     return true;
   }
 
-  if (!item && lines.some((l) => MARKDOWN_LINE.test(l))) {
+  if (!item && lines.some((l) => MARKDOWN_LINE.test(l) || MARKDOWN_INLINE.test(l))) {
     view.pasteHTML(markdownToHtml(text));
     return true;
   }

@@ -8,6 +8,7 @@ import { CommandItem } from "./CommandButton";
 import { INK_NAMES, currentContext, isEnabled, command, run } from "./commands";
 import { MenuCheckboxItem, MenuChoice, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSubmenu } from "./ui";
 import { SORT_NAMES, type SortBy } from "./viewPrefs";
+import { headings } from "./sections";
 import * as I from "./icons";
 
 const icon = (Icon: typeof I.Pin) => <Icon width={16} height={16} />;
@@ -38,8 +39,10 @@ function MoveSubmenu() {
 }
 
 /** What you can do to a note (or the selected notes): the editor's ••• button and right-click on a note. */
-export function NoteMenuItems() {
+export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
   const ctx = currentContext();
+  // In the note's own ••• menu (not a right-click in the list): Find, and folding when it has sections.
+  const sections = inEditor && !!ctx.editor && headings(ctx.editor.state.doc).some((h) => h.end > h.index + 1);
   if (ctx.targets.length && ctx.targets.every((n) => n.trashedAt !== null)) {
     return (
       <>
@@ -55,6 +58,14 @@ export function NoteMenuItems() {
       <CommandItem id="note.pin" />
       <MoveSubmenu />
       <CommandItem id="note.duplicate" />
+      {inEditor && (
+        <>
+          <MenuSeparator />
+          <CommandItem id="find.show" />
+          {sections && <CommandItem id="section.collapseAll" />}
+          {sections && <CommandItem id="section.expandAll" />}
+        </>
+      )}
       <MenuSeparator />
       {ctx.signedIn && <CommandItem id="note.copyLink" />}
       <CommandItem id="note.copyMarkdown" />

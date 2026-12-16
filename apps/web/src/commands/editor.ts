@@ -25,6 +25,24 @@ import {
   type Priority,
 } from "../listTools";
 import { pickUpItem } from "../listHandle";
+import { noteTitle } from "@quill/shared";
+import {
+  BLOCK_KINDS,
+  BLOCK_KIND_NAMES,
+  cursorBlock,
+  cursorKind,
+  deleteBlockAt,
+  duplicateAt,
+  kindOf,
+  moveBlockAt,
+  todayText,
+  turnBlockInto,
+  type BlockKind,
+} from "../blocks";
+import { foldedAt, headings, sectionAt } from "../sections";
+import { getFind } from "../findInNote";
+import { editorUi, popoverOpen } from "../editorUi";
+import { noteHref, openLink } from "../links";
 import { checklistItems, currentItemType, toggleChecked } from "../editorKeys";
 import { haptic } from "../haptics";
 import { isMac } from "../platform";
@@ -92,17 +110,65 @@ function flag(p: Priority, title: string, key: string): Command {
 }
 
 function move(dir: MoveDir, title: string, keys: string[]): Command {
+  const plain = title.replace(" Item", "");
+  /** The paragraph, heading… holding the cursor, when it can move that way (outside a list). */
+  const block = (ctx: CommandContext) => {
+    const b = ctx.editor && !inItem(ctx) ? cursorBlock(ctx.editor.state) : null;
+    return b && moveBlockAt(null, ctx.editor!.state, b.pos, dir) ? b : null;
+  };
   return {
     id: `list.move.${dir}`,
-    title,
+    title: (ctx) => (inItem(ctx) || !ctx.editor ? title : plain),
+    name: title,
     group: "List",
     keys,
     editor: true,
-    when: inItem,
+    keywords: "reorder paragraph block line",
     // Inside a list, the keys always belong to the list, even at the end of a group.
-    run: (ctx) => void ed(ctx).commands.moveListItem(dir),
+    when: (ctx) => inItem(ctx) || !!block(ctx),
+    run: (ctx) => {
+      if (inItem(ctx)) return void ed(ctx).commands.moveListItem(dir);
+      const b = block(ctx)!;
+      chain(ctx)
+        .command(({ tr, state }) => moveBlockAt(tr, state, b.pos, dir))
+        .scrollIntoView()
+        .run();
+    },
   };
 }
+
+/** What a block command calls the thing it acts on: "Item", "Paragraph", "Heading"… */
+function unitName(ctx: CommandContext): string {
+  if (inItem(ctx)) return "Item";
+  const b = ctx.editor && cursorBlock(ctx.editor.state);
+  if (!b) return "Paragraph";
+  if (b.node.type.name === "horizontalRule") return "Divider";
+  const kind = kindOf(b.node);
+  return kind === "title" || kind === "heading" || kind === "subheading"
+    ? "Heading"
+    : kind === "mono"
+      ? "Code Block"
+      : kind === "quote"
+        ? "Quote"
+        : kind === "bullets" || kind === "numbered" || kind === "checklist"
+          ? "List"
+          : "Paragraph";
+}
+
+/** The position of the list item holding the cursor, or else of its top-level block. */
+const unitPos = (ctx: CommandContext): number | null => {
+  if (!ctx.editor) return null;
+  const item = findItem(ctx.editor.state.doc, ctx.editor.state.selection.from);
+  return item ? item.pos : (cursorBlock(ctx.editor.state)?.pos ?? null);
+};
+
+/** Text selected within one paragraph or item: what a link can go on. (Across blocks, ⌘K is the command bar.) */
+const textSelected = (ctx: CommandContext) => {
+  const sel = ctx.editor?.state.selection;
+  return !!sel && !sel.empty && sel.$from.sameParent(sel.$to) && sel.$from.parent.isTextblock && !sel.$from.parent.type.spec.code;
+};
+const inLink = (ctx: CommandContext) => !!ctx.editor?.isActive("link");
+const linkHref = (ctx: CommandContext) => (ctx.editor?.getAttributes("link").href as string | undefined) ?? "";
 
 export const editorCommands: Command[] = [
   // Text styles
@@ -113,7 +179,239 @@ export const editorCommands: Command[] = [
   style("format.bold", "Bold", ["Mod-b"], (e) => e.isActive("bold"), (ctx) => void chain(ctx).toggleBold().run()),
   style("format.italic", "Italic", ["Mod-i"], (e) => e.isActive("italic"), (ctx) => void chain(ctx).toggleItalic().run()),
   style("format.strike", "Strikethrough", ["Mod-Shift-s"], (e) => e.isActive("strike"), (ctx) => void chain(ctx).toggleStrike().run()),
+  style("format.underline", "Underline", ["Mod-u"], (e) => e.isActive("underline"), (ctx) => void chain(ctx).toggleUnderline().run()),
+  style("format.highlight", "Highlight", ["Mod-Shift-e"], (e) => e.isActive("highlight"), (ctx) => void chain(ctx).toggleHighlight().run()),
+  style("format.code", "Inline Code", ["Mod-e"], (e) => e.isActive("code"), (ctx) => void chain(ctx).toggleCode().run()),
+  style("format.mono", "Monostyled", ["Mod-Shift-m"], (e) => e.isActive("codeBlock"), (ctx) => void chain(ctx).toggleCodeBlock().run()),
   style("format.quote", "Block Quote", ["Mod-'"], (e) => e.isActive("blockquote"), (ctx) => void chain(ctx).toggleBlockquote().run()),
+  {
+    id: "format.panel",
+    title: "Text Styles…",
+    group: "Format",
+    editor: true,
+    keywords: "aa format font style panel heading bold",
+    when: hasEditor,
+    checked: () => editorUi.get().panel,
+    run: () => editorUi.set({ panel: !editorUi.get().panel }),
+  },
+  {
+    id: "block.turnInto",
+    title: "Turn Into…",
+    group: "Format",
+    editor: true,
+    keywords: "convert change title heading body monostyled code quote list",
+    when: (ctx) => !!ctx.editor && !inItem(ctx) && !!cursorKind(ctx.editor.state),
+    variants: (ctx) => {
+      const now = ctx.editor ? cursorKind(ctx.editor.state) : null;
+      return BLOCK_KINDS.filter((k) => k !== now).map((k) => ({ arg: k, title: `Turn into ${BLOCK_KIND_NAMES[k]}` }));
+    },
+    run: (ctx, arg) => (arg ? void turnBlockInto(ed(ctx), arg as BlockKind) : ctx.app.commandBar({ command: "block.turnInto" })),
+  },
+
+  // Links
+  {
+    id: "format.link",
+    title: (ctx) => (inLink(ctx) ? "Edit Link…" : "Add Link…"),
+    name: "Add Link…",
+    group: "Format",
+    // ⌘K with text selected (or in a link); otherwise ⌘K is still the command bar.
+    keys: ["Mod-k"],
+    editor: true,
+    keywords: "url href hyperlink web address",
+    when: (ctx) => textSelected(ctx) || inLink(ctx),
+    run: () => editorUi.set({ linkEditing: true, panel: false }),
+  },
+  {
+    id: "link.open",
+    title: "Open Link",
+    group: "Format",
+    editor: true,
+    keywords: "url follow visit browser",
+    when: inLink,
+    run: (ctx) => openLink(linkHref(ctx)),
+  },
+  {
+    id: "link.remove",
+    title: "Remove Link",
+    group: "Format",
+    editor: true,
+    keywords: "url unlink",
+    when: inLink,
+    run: (ctx) => void chain(ctx).extendMarkRange("link").unsetLink().run(),
+  },
+  {
+    id: "insert.noteLink",
+    title: "Link to Note…",
+    group: "Format",
+    editor: true,
+    keywords: "insert note link reference page wiki",
+    when: hasEditor,
+    variants: (ctx) =>
+      ctx.notes
+        .filter((n) => n.trashedAt === null && n.id !== ctx.note?.id)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map((n) => ({ arg: n.id, title: noteTitle(n.body) || "Untitled", keywords: "link" })),
+    run: (ctx, arg) => {
+      if (typeof arg !== "string") return ctx.app.commandBar({ command: "insert.noteLink" });
+      const n = ctx.notes.find((x) => x.id === arg);
+      const href = noteHref(arg);
+      // Over selected text, links it; otherwise puts in the note's title, linked.
+      if (textSelected(ctx)) return void chain(ctx).setLink({ href }).run();
+      const text = (n && noteTitle(n.body)) || "Untitled";
+      chain(ctx)
+        .insertContent([
+          { type: "text", text, marks: [{ type: "link", attrs: { href } }] },
+          { type: "text", text: " " },
+        ])
+        .run();
+    },
+  },
+
+  // Insert
+  {
+    id: "insert.divider",
+    title: "Insert Divider",
+    group: "Format",
+    // ⌘L where the app gets it; a browser tab keeps ⌘L, so there type --- on a line of its own.
+    keys: ["Mod-l"],
+    editor: true,
+    keywords: "hr horizontal rule line separator ---",
+    when: (ctx) => !!ctx.editor && !inItem(ctx) && !ctx.editor.isActive("codeBlock"),
+    run: (ctx) => void chain(ctx).setHorizontalRule().run(),
+  },
+  {
+    id: "insert.date",
+    title: "Insert Today’s Date",
+    group: "Format",
+    editor: true,
+    keywords: "date today now day",
+    when: hasEditor,
+    run: (ctx) => void chain(ctx).insertContent(todayText()).run(),
+  },
+
+  // Blocks: the paragraph, heading, quote… or list item holding the cursor
+  {
+    id: "block.duplicate",
+    title: (ctx) => `Duplicate ${unitName(ctx)}`,
+    name: "Duplicate Paragraph or Item",
+    group: "Edit",
+    editor: true,
+    keywords: "copy clone repeat paragraph block item line",
+    when: (ctx) => unitPos(ctx) !== null,
+    run: (ctx) => {
+      const pos = unitPos(ctx)!;
+      chain(ctx)
+        .command(({ tr }) => duplicateAt(tr, pos))
+        .scrollIntoView()
+        .run();
+    },
+  },
+  {
+    id: "block.delete",
+    title: (ctx) => `Delete ${unitName(ctx)}`,
+    name: "Delete Paragraph",
+    group: "Edit",
+    // ⇧⌘K deletes a list item in a list (list.delete), and the paragraph or heading elsewhere.
+    keys: ["Mod-Shift-k"],
+    editor: true,
+    keywords: "remove paragraph block line heading",
+    when: (ctx) => !!ctx.editor && !inItem(ctx) && !!cursorBlock(ctx.editor.state),
+    run: (ctx) => {
+      const b = cursorBlock(ctx.editor!.state)!;
+      if (chain(ctx).command(({ tr }) => deleteBlockAt(tr, b.pos)).run()) haptic.warning();
+    },
+  },
+
+  // Sections
+  {
+    id: "section.collapse",
+    title: "Collapse Section",
+    group: "Format",
+    keys: ["Mod-Alt-ArrowLeft"],
+    editor: true,
+    keywords: "fold hide heading",
+    when: (ctx) => {
+      const h = ctx.editor && sectionAt(ctx.editor.state);
+      return !!h && !foldedAt(ctx.editor!.state).includes(h.pos);
+    },
+    run: (ctx) => void chain(ctx).toggleSection().run(),
+  },
+  {
+    id: "section.expand",
+    title: "Expand Section",
+    group: "Format",
+    keys: ["Mod-Alt-ArrowRight"],
+    editor: true,
+    keywords: "unfold show heading",
+    when: (ctx) => {
+      const h = ctx.editor && sectionAt(ctx.editor.state);
+      return !!h && foldedAt(ctx.editor!.state).includes(h.pos);
+    },
+    run: (ctx) => void chain(ctx).toggleSection().run(),
+  },
+  {
+    id: "section.collapseAll",
+    title: "Collapse All Sections",
+    group: "Format",
+    editor: true,
+    keywords: "fold hide headings outline",
+    when: (ctx) => !!ctx.editor && headings(ctx.editor.state.doc).some((h) => h.end > h.index + 1 && !foldedAt(ctx.editor!.state).includes(h.pos)),
+    run: (ctx) => void chain(ctx).foldAllSections(true).run(),
+  },
+  {
+    id: "section.expandAll",
+    title: "Expand All Sections",
+    group: "Format",
+    editor: true,
+    keywords: "unfold show headings outline",
+    when: (ctx) => !!ctx.editor && foldedAt(ctx.editor.state).length > 0,
+    run: (ctx) => void chain(ctx).foldAllSections(false).run(),
+  },
+
+  // Find in the note (app keys: they work with the focus in the find bar too)
+  {
+    id: "find.show",
+    title: "Find in Note…",
+    group: "Edit",
+    keys: ["Mod-f"],
+    whileTyping: true,
+    keywords: "search find text in this note",
+    when: hasEditor,
+    run: (ctx) => {
+      const e = ed(ctx);
+      const { from, to, empty } = e.state.selection;
+      const text = empty ? "" : e.state.doc.textBetween(from, to, "\n");
+      // Selected text (a word or a phrase) is what to look for.
+      e.commands.openFind(text && text.length <= 120 && !text.includes("\n") ? { query: text } : {});
+    },
+  },
+  {
+    id: "find.replace",
+    title: "Find and Replace…",
+    group: "Edit",
+    whileTyping: true,
+    keywords: "search replace change text in this note",
+    when: hasEditor,
+    run: (ctx) => void ed(ctx).commands.openFind({ replacing: true }),
+  },
+  {
+    id: "find.next",
+    title: "Find Next",
+    group: "Edit",
+    keys: ["Mod-g"],
+    whileTyping: true,
+    when: (ctx) => !!ctx.editor && getFind(ctx.editor.state).matches.length > 0,
+    run: (ctx) => void ed(ctx).commands.findStep(1),
+  },
+  {
+    id: "find.previous",
+    title: "Find Previous",
+    group: "Edit",
+    keys: ["Mod-Shift-g"],
+    whileTyping: true,
+    when: (ctx) => !!ctx.editor && getFind(ctx.editor.state).matches.length > 0,
+    run: (ctx) => void ed(ctx).commands.findStep(-1),
+  },
 
   // Lists
   listStyle("list.bullets", "bullets", "Bulleted List", "Mod-Shift-7", I.ListIcon, (e) => e.chain().focus().toggleBulletList().run()),
@@ -218,8 +516,8 @@ export const editorCommands: Command[] = [
     title: "Move Item with Arrow Keys",
     group: "List",
     editor: true,
-    keywords: "pick up drag reorder keyboard",
-    when: inItem,
+    keywords: "pick up drag reorder keyboard paragraph block",
+    when: (ctx) => inItem(ctx) || (!!ctx.editor && !!cursorBlock(ctx.editor.state)),
     run: (ctx) => pickUpItem(ed(ctx).view),
   },
   flag("red", "Red Flag", "Mod-Alt-1"),
@@ -280,7 +578,7 @@ export const editorCommands: Command[] = [
     palette: false,
     // Wide screens only (on a phone the list isn't beside the note), and not while a list item's menu
     // is open: Escape closes that first.
-    when: () => !isMobile() && !document.querySelector(".item-menu"),
+    when: () => !isMobile() && !popoverOpen(),
     run: () => {
       if (!focusPane("list")) return false;
     },

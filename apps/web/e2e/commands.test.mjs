@@ -21,9 +21,6 @@ const VIA_COMMAND_BAR = {
   "app.goToNote": "clicking a note in the list is the mouse version",
   "nav.back": "the Mac app's Go menu; in a browser, the toolbar has no Back",
   "nav.forward": "the Mac app's Go menu; in a browser, the toolbar has no Forward",
-  "format.subheading": "the Mac app's Format menu (a style picker is Phase 3)",
-  "format.body": "the Mac app's Format menu (a style picker is Phase 3)",
-  "format.quote": "the Mac app's Format menu (a style picker is Phase 3)",
 };
 /** Commands whose controls only show when signed in (the test runs signed out), and where they are. */
 const SIGNED_IN = {
@@ -142,6 +139,65 @@ async function tourDesktop(page, seen) {
   await page.waitForSelector(".item-menu");
   await collect(page, seen);
   await page.keyboard.press("Escape");
+
+  // A note with a link and sections: the Aa panel, the slash menu, the find bar, the link's card, the
+  // selection toolbar, a paragraph's and a heading's grip menus, the fold chevrons, and the note's •••.
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, '<h1>Guide</h1><p>Read <a href="https://example.com/">the docs</a> first.</p><h2>Setup</h2><p>Install it.</p><h2>Use</h2><p>Run it.</p>');
+  });
+  await row(page, "Guide").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  await editor.locator("p", { hasText: "Install it." }).click();
+  await page.locator('[data-command="format.panel"]').click();
+  await page.waitForSelector(".format-panel");
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".format-panel"));
+
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  await page.waitForSelector(".slash-menu");
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".slash-menu"));
+
+  await page.keyboard.press(`${mod}+f`);
+  await page.locator(".find-bar input").fill("it");
+  await page.getByRole("button", { name: "Show Replace" }).click();
+  await collect(page, seen);
+  await page.locator(".find-bar .text-btn", { hasText: "Done" }).click();
+  await page.waitForFunction(() => !document.querySelector(".find-bar"));
+
+  await editor.locator("a", { hasText: "the docs" }).click();
+  await page.waitForSelector(".link-popover");
+  await collect(page, seen);
+
+  await editor.locator("p", { hasText: "Run it." }).dblclick();
+  await page.waitForSelector(".sel-toolbar", { state: "visible" });
+  await collect(page, seen);
+
+  await editor.locator("p", { hasText: "Run it." }).hover();
+  await page.locator(".li-handle").click();
+  await page.waitForSelector('[aria-label="Block options"]');
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+
+  const use = editor.locator("h2", { hasText: "Use" });
+  await editor.locator("p", { hasText: "Install it." }).click();
+  await use.hover();
+  await use.locator(".fold-chev").click();
+  await page.waitForSelector(".fold-chev.folded");
+  await collect(page, seen);
+  await use.hover();
+  await page.locator(".li-handle").click();
+  await page.waitForSelector('[aria-label="Block options"]');
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await collect(page, seen);
+  await closeMenus(page);
 
   // Several notes selected.
   await row(page, "Ideas").click();
@@ -577,6 +633,42 @@ test("on a phone: swipe to indent and outdent, long-press a checkbox to drag", a
   assert.deepEqual(await names(page), ["Hardware", "Post office", "Bank", "Pharmacy"]);
   assert.equal(await page.locator('.editor-pane li[data-checked="true"]').count(), 0, "holding a checkbox doesn't tick it");
 
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("every format survives a round trip through Markdown, as the MCP tools send it", async () => {
+  const { context, page, errors } = await openApp();
+  await row(page, "Ideas").click();
+  const result = await page.evaluate(() => {
+    const q = window.__quill;
+    const e = q.currentContext().editor;
+    const flag = 'data-priority="red"';
+    e.commands.setContent(
+      [
+        "<h1>Trip</h1>",
+        '<p>Pack <strong>light</strong>, <em>really</em> <s>heavy</s> <code>x*y</code> <u>under</u> <mark>bright</mark> and <a href="https://example.com/a_b">a <strong>link</strong></a>.</p>',
+        "<p></p><p>Line one<br>line two</p>",
+        "<p>1. not a list, # not a heading, 5 * 3 = 15, snake_case, C:\\path, [x](y), ==no==</p>",
+        "<h2>Days</h2><h3>Day one</h3>",
+        "<blockquote><p>Said &amp; done</p><ul><li><p>in quote</p></li></ul></blockquote>",
+        '<pre><code class="language-js">const a = `b`;\nif (a) { x(); }</code></pre><hr>',
+        `<ol start="3"><li><p>Three</p><p>second para</p></li><li><p>Four</p><ul><li ${flag}><p>sub</p></li></ul></li></ol>`,
+        `<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Passport</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true" ${flag}><p>Charger</p></li></ul></li></ul>`,
+        "<ul><li><p>[ ] not a box</p></li><li><p>🔴 not a flag</p></li></ul>",
+        '<p>See <a href="http://localhost/#/note/abc-123">Other note</a> — done…</p>',
+      ].join(""),
+      { emitUpdate: false },
+    );
+    const before = JSON.stringify(e.getJSON());
+    const md = q.htmlToMarkdown(e.getHTML());
+    e.commands.setContent(q.markdownToHtml(md), { emitUpdate: false });
+    return { before, after: JSON.stringify(e.getJSON()), md, again: q.htmlToMarkdown(e.getHTML()) };
+  });
+  assert.equal(result.after, result.before, "the note reads back the same");
+  assert.equal(result.again, result.md, "and its Markdown doesn't change");
+  for (const bit of ["**light**", "*really*", "~~heavy~~", "`x*y`", "<u>under</u>", "==bright==", "[a **link**](https://example.com/a_b)", "> Said & done", "```js", "---", "3. Three", "- [ ] Passport", "  - [x] 🔴 Charger", "snake_case"])
+    assert.ok(result.md.includes(bit), `Markdown has ${bit}`);
   assert.deepEqual(errors, []);
   await context.close();
 });

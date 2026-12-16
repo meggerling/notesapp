@@ -759,7 +759,63 @@ The original list:
 - **Done when:** a 20-item shopping list can be pasted, flagged, reordered, checked off and cleaned up entirely by
   keyboard on Mac and entirely by touch on iPhone, with no item ever teleporting.
 
-### Phase 4 — Editor (≈ 2 weeks)
+### Phase 4 — Editor (≈ 2 weeks) — done Dec 16, 2026
+
+What shipped, and where it differs from the list below:
+
+- **Aa panel:** the Aa button at the start of the format bar opens Title, Heading, Subheading, Body and
+  Monostyled; B I U S, highlight and inline code; bullets, numbers, checklist, quote, outdent and indent. A
+  popover over the bar on a Mac, a sheet above it on a phone (the styles scroll sideways). It stays open while
+  you use it; Escape or a click elsewhere closes it without leaving the note.
+- **Slash menu:** `/` at the start of a line or after a space, not in code. Text Styles, Lists, Insert (divider,
+  today's date, link, link to note) and Actions (duplicate, move up/down, move note to…, delete), with Recent
+  first. Filters by name and alias (`/todo`, `/task`, `/hr`, `/h2`…), ↑↓ Tab Return, Escape. In a list it offers
+  the other list kinds and the actions, not paragraph styles.
+- **Selection toolbar** (Macs and PCs only; phones have the Aa panel): B I U S, highlight, code, link and a Turn
+  Into list. It hides under a grip menu and while a link is being edited.
+- **Grip for every block:** paragraphs, headings, quotes, code blocks and dividers get the list grip with a mouse.
+  Drag to move; click for Turn Into, Duplicate, Move Up/Down, Move with Arrow Keys, Collapse/Expand Section (on
+  a heading) and Delete. ⌥⌘↑/↓, ⇧⌘K and the arrow-key pick-up work on blocks as well as items.
+- **New formats:** numbered lists (keep their start number), quote, divider, code block (keeps its language),
+  underline, highlight, inline code, links. Keys: ⌘U, ⇧⌘E highlight, ⌘E code, ⇧⌘M Monostyled, ⌘L divider
+  (typing `---` works everywhere), ⇧⌘K delete a block.
+- **Links:** ⌘K adds or edits a link when text inside one paragraph is selected or the cursor is in a link;
+  otherwise ⌘K is still the command bar (a selection across blocks, like two list items, opens the bar). Pasting
+  a URL over a selection links it; typed URLs link themselves. With the cursor in a link a small card shows its
+  address with Open, Edit and Remove. ⌘-click opens a link; in a read-only note (the Trash) a plain click does.
+  Only http(s), mailto and tel are kept.
+- **Link to Note** (slash menu, ⌘K, Format menu) inserts the other note's title linked to its address
+  (`…/#/note/<id>`), which opens in Quill. This is a first part of §6.4's note links: there's no `[[`
+  autocomplete or "Linked from" yet, and links are stored as ordinary links, not `data-note-id` (§10).
+- **Smart punctuation:** curly quotes and apostrophes, `--` → —, `...` → …, `->` → →. ©, ™, fractions and the
+  like stay off.
+- **Collapsible sections:** a chevron beside every Title, Heading and Subheading with something under it. Also
+  ⌥⌘← / ⌥⌘→ (in the Mac app; Chrome keeps those keys for its tabs), the heading's grip menu, Collapse/Expand All
+  Sections in the note's ••• menu, and Format ▸ Sections on the Mac. Per note and per device, kept across sync
+  updates by matching headings by their text. Moving the cursor into a folded section opens it.
+- **Find in note:** ⌘F (selected text is what it looks for), ⌘G / ⇧⌘G or Return / ⇧Return, all matches
+  highlighted with the current one stronger, "2 of 9". Replace and Replace All in a second row. Escape closes it
+  and leaves the match selected. Matches don't span paragraphs. Also in the note's ••• menu and Edit ▸ Find on
+  the Mac.
+- **Markdown, one converter for everything** (`packages/shared/src/markdown.ts`), used by the MCP tools, Copy
+  as Markdown and paste:
+  - `get_note` now returns Markdown, not plain text, so an assistant can edit and send it back with `replace`
+    without losing formatting. `update_note` returns Markdown too; `append` joins new list items onto a list of
+    the same kind at the end of the note. `create_note` with a `# Title` line doesn't add the title twice.
+  - Output escapes only what would read back wrong: `snake_case` and `5 * 3` stay as they are; `1\. not a
+    list`, `\[ ] not a box` and a flag emoji that isn't a flag are escaped.
+  - Copying more than one block puts Markdown on the clipboard as its plain text (rich apps still get HTML);
+    copying within one paragraph gives plain text. Paste recognises Markdown headings, quotes, fences, rules,
+    `**bold**`, `` `code` ``, links, `==highlight==` and `~~strike~~`.
+- **Tests:** a round trip of every format in `apps/server/test/shared.test.ts` (and that the Markdown doesn't
+  change on a second trip), plus the same in the real editor in `npm run e2e` (now 8 tests). The command tour
+  visits the Aa panel, slash menu, find bar, link card, selection toolbar, block and heading menus and the
+  chevrons; Subheading, Body and Quote now have mouse paths, so their exceptions are gone.
+- **Checked in the browser:** each feature above by hand, the phone layout of the Aa sheet, no console errors.
+  **Not checked:** the iPhone simulator or a device (Aa sheet above the keyboard, slash menu and link card on
+  touch), and the Mac app's new Find and Sections menus.
+
+The original list:
 
 - Aa format panel, slash menu, selection toolbar, block handle for all blocks.
 - Numbered lists, quote, divider, code block, highlight, links, smart punctuation; collapsible sections; find in
@@ -844,7 +900,7 @@ edits will silently strip them:
 | Links | `<a href>` (StarterKit Link) | `[text](url)` | none |
 | Collapsible sections | collapse state is per-device UI state, not synced | — | none |
 | Search text cache | new local Dexie field `text` (lowercased plain text) | — | none (Dexie schema v3) |
-| Note links | `<a data-note-id="…">` | `[[Note title]]` (resolved by title on write) | none |
+| Note links | Phase 4: an ordinary `<a href="…/#/note/<id>">`. Planned: `<a data-note-id="…">` | Phase 4: `[Title](…/#/note/<id>)`. Planned: `[[Note title]]` (resolved by title on write) | none |
 | Tags | parsed from `#tag` text | `#tag` as-is | none; optional tag index for an MCP `list_tags` |
 | Dates on checklist items | `data-due="2026-12-20"` on `<li>` | `📅 2026-12-20` suffix | none |
 | Folder order, color, icon, nesting | new `Folder` fields `sortOrder`, `color`, `icon`, `parentId` | `list_folders` returns them | DB migration + sync fields |

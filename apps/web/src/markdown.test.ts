@@ -5,7 +5,8 @@ import { htmlToMarkdown } from "@quill/shared";
 test("headings, paragraphs and inline styles", () => {
   assert.equal(
     htmlToMarkdown("<h1>Trip</h1><p>Pack <strong>light</strong>, <em>really</em> <s>heavy</s> <code>x</code></p><p></p><h2>Days</h2>"),
-    "# Trip\n\nPack **light**, *really* ~~heavy~~ `x`\n\n## Days",
+    // The empty paragraph is a blank line in the note, so it's kept as an extra one.
+    "# Trip\n\nPack **light**, *really* ~~heavy~~ `x`\n\n\n\n## Days",
   );
 });
 
