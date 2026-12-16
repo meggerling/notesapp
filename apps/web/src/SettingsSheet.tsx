@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { settings } from "./settings";
+import { isNative, settings } from "./settings";
+import { ensureNotificationPermission } from "./notifications";
 import { Sheet, SheetHeader, confirmDialog } from "./ui";
 import { keysOf, run } from "./commands";
 import {
@@ -111,6 +112,37 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
           Show All Shortcuts <kbd className="hide-touch">{keysOf("app.shortcuts")}</kbd>
         </button>
       </section>
+
+      {signedIn && isNative && (
+        <section className="sheet-section">
+          <h3>Notifications</h3>
+          <label className="switch-row">
+            <span>
+              Notes Changed on Other Devices
+              <small>
+                Show a notification when a note changes on another device or in Claude or ChatGPT. Notes stay in sync
+                either way.
+              </small>
+            </span>
+            <input
+              type="checkbox"
+              checked={s.changeAlerts}
+              onChange={async (e) => {
+                const on = e.target.checked;
+                if (on && !(await ensureNotificationPermission())) {
+                  void confirmDialog({
+                    title: "Notifications are off",
+                    message: "Turn on notifications for Quill Notes in the iPhone's Settings app first.",
+                    confirmLabel: "OK",
+                  });
+                  return;
+                }
+                settings.set({ changeAlerts: on });
+              }}
+            />
+          </label>
+        </section>
+      )}
 
       {signedIn && <ConnectorSection />}
     </Sheet>

@@ -841,3 +841,49 @@ test("on a phone: pull the list down to sync", async () => {
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("a note's reminder: a preset, a time of your own, and removing it", async () => {
+  const { page, errors } = await openApp();
+  const remindAt = () =>
+    page.evaluate(async () => {
+      const { db } = await import("/src/db.ts");
+      return (await db.notes.toArray()).find((n) => n.body.includes("Ideas"))?.remindAt ?? null;
+    });
+  await row(page, "Ideas").click();
+  const bell = page.locator('.editor-pane .toolbar button[aria-label="Add reminder"]');
+
+  // A preset, picked from the keyboard: the menu's arrow keys work.
+  await bell.click();
+  await page.waitForFunction(() => document.activeElement?.matches('.menu[aria-label="Reminder"]'));
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".reminder-chip")?.textContent?.includes("Remind me"));
+  assert.ok((await remindAt()) > Date.now(), "set in the future");
+
+  // A time of your own: its field comes in focused, typing in it doesn't move around the menu, and Set
+  // closes the menu.
+  await page.locator(".reminder-chip").click();
+  await page.getByRole("menuitem", { name: "Pick a Date & Time…" }).click();
+  const field = page.locator('.menu input[type="datetime-local"]');
+  await field.waitFor();
+  assert.ok(await field.evaluate((el) => el === document.activeElement), "the field is focused");
+  const at = new Date(Date.now() + 3 * 86400_000);
+  at.setHours(14, 30, 0, 0);
+  await field.fill(new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
+  await page.locator('.menu .reminder-custom button[type="submit"]').click();
+  await page.waitForSelector('.menu[aria-label="Reminder"]', { state: "detached" });
+  await page.waitForFunction(async (t) => {
+    const { db } = await import("/src/db.ts");
+    return (await db.notes.toArray()).some((n) => n.remindAt === t);
+  }, at.getTime());
+
+  // Remove it: the chip goes, and the bell says "Add reminder" again.
+  await page.locator('.editor-pane .toolbar button[aria-haspopup="menu"].active').first().click();
+  await page.getByRole("menuitem", { name: "Remove Reminder" }).click();
+  await page.waitForSelector(".reminder-chip", { state: "detached" });
+  assert.equal(await remindAt(), null);
+  await bell.waitFor();
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});

@@ -78,6 +78,8 @@ export function bodyFromSearch(text: string): string {
 /** The user edited the text on this device: it's theirs now, not an assistant's. */
 export const saveNoteBody = (id: string, body: string) => patchNote(id, { body, editedBy: null });
 export const setPinned = (id: string, pinned: boolean) => undoablePatch(id, { pinned });
+/** Reminder time in ms, or null to remove it. Each iPhone schedules it locally (see notifications.ts). */
+export const setReminder = (id: string, remindAt: number | null) => patchNote(id, { remindAt });
 export const moveNote = (id: string, folderId: string | null) => undoablePatch(id, { folderId });
 export const trashNote = (id: string) => undoablePatch(id, { trashedAt: Date.now(), pinned: false });
 export const restoreNote = (id: string) => undoablePatch(id, { trashedAt: null });

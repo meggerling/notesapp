@@ -83,6 +83,7 @@ async function resolveRejected(serverNotes: Note[], sent: LocalNote[]) {
           id: newId(),
           body: markConflicted(local.body),
           pinned: false,
+          remindAt: null, // the original keeps the reminder; don't fire it twice
           createdAt: t,
           updatedAt: t,
           dirty: 1,

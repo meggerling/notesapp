@@ -140,17 +140,23 @@ export function MenuItem(props: {
   disabled?: boolean;
   /** The registry command it runs (for tests that check every command can be reached). */
   command?: string;
+  /** A note at the right, e.g. when a reminder preset is for. */
+  meta?: ReactNode;
+  /** Picking it leaves the menu open (it changes what the menu shows). */
+  keepOpen?: boolean;
 }) {
   return (
     <Base.Item
       className={"menu-item" + (props.danger ? " danger" : "")}
       onClick={props.onClick}
+      closeOnClick={!props.keepOpen}
       disabled={props.disabled}
       aria-current={props.checked || undefined}
       data-command={props.command}
     >
       {props.icon}
       <span className="menu-label">{props.children}</span>
+      {props.meta && <span className="menu-meta">{props.meta}</span>}
       {props.keys && <kbd className="hide-touch">{props.keys}</kbd>}
       {props.checked && <I.Check className="menu-check" width={16} height={16} />}
     </Base.Item>

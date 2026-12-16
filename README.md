@@ -146,6 +146,43 @@ The bundle id is `com.meggerling.notes` (set in `apps/web/capacitor.config.ts` a
 The sign-in screen also lets you change the server. iOS only allows plain `http` for local-network
 addresses (App Transport Security).
 
+## Reminders & push notifications
+
+- **Reminders.** Tap the bell in a note to set a reminder (later today, tomorrow morning, next week, or
+  any time). The time is synced with the note, and each iPhone schedules its own local notification
+  for it, so reminders fire with no connection. Tapping a reminder opens the note. Claude and ChatGPT
+  can set them too (`reminder` on `create_note` / `update_note`). Reminders set on the web appear on
+  your iPhone; the web app itself doesn't show notifications.
+- **Staying in sync.** When a device (or Claude/ChatGPT) changes a note, the server sends a silent push
+  to your *other* iPhones so they sync in the background. Edits are batched: a push goes out once
+  writes pause for 3 s (at most 15 s after the first), so typing doesn't send dozens.
+  **Settings → Notifications → Notes Changed on Other Devices** (off by default) also shows a visible
+  notification naming the note.
+- Push tokens are tied to the session that registered them, so signing out, a revoked or expired
+  session (e.g. after a password change) and deleting the account all remove them.
+
+Push needs an **APNs authentication key** on the server; without one, everything else (including
+reminders) still works. To set it up:
+
+1. In the Apple Developer site: **Certificates, Identifiers & Profiles → Keys → +**, tick **Apple Push
+   Notifications service (APNs)**, and download the `.p8` file (you can only download it once). Note the
+   **Key ID**. Never commit the key.
+2. Give the server these environment variables:
+
+| Env var | Example | |
+|---|---|---|
+| `APNS_KEY_ID` | `ABC123DEFG` | Key ID of the `.p8` key |
+| `APNS_TEAM_ID` | `VB3R8K9HGL` | Your Apple Developer team ID |
+| `APNS_KEY_PATH` | `/etc/secrets/AuthKey.p8` | Path to the `.p8` file (on Render: a **Secret File**) |
+| `APNS_KEY` | `-----BEGIN PRIVATE KEY-----\n…` | Alternative to `APNS_KEY_PATH`: the key's text; `\n` is read as a line break |
+| `APNS_BUNDLE_ID` | `com.meggerling.notes` | Default shown |
+| `APNS_ENV` | `production` | `production` for TestFlight/App Store builds (default); `sandbox` for builds run from Xcode |
+
+On start the server logs `Push: APNs production (…)` or `Push: off`. A server talks to one APNs
+environment: point a test server at `sandbox` to try push with an app run from Xcode. A device whose
+token belongs to the other environment is dropped when APNs rejects it, and registers again the next
+time the app starts.
+
 ## Mac app
 
 ```bash
@@ -187,6 +224,7 @@ Then open the site and create your account.
 | `QUILL_TOKEN` | unset | Legacy shared token, still accepted on `/mcp` as the first account |
 | `RESEND_API_KEY`, `MAIL_FROM` | unset | Turn on email: verification codes and "Forgot password?". Without them, a local server prints emails to its log and a hosted one (Render, or `NODE_ENV=production`) leaves email off |
 | `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants |
+| `APNS_*` | unset | Push notifications; see [Reminders & push notifications](#reminders--push-notifications) |
 
 ## Tests
 

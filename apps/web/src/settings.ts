@@ -18,6 +18,8 @@ export interface Settings {
   sinkChecked: boolean;
   /** Letter keys (N, /, ?, G then E…) work as shortcuts when you aren't typing. */
   singleKeys: boolean;
+  /** iPhone: show a notification when a note changes on another device (it syncs either way). */
+  changeAlerts: boolean;
 }
 
 const KEY = "quill.settings";
@@ -47,6 +49,7 @@ function read(): Settings {
     localOnly: !!s.localOnly,
     sinkChecked: s.sinkChecked ?? true,
     singleKeys: s.singleKeys ?? true,
+    changeAlerts: !!s.changeAlerts,
   };
 }
 

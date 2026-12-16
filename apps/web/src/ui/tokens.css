@@ -135,7 +135,7 @@
 /* ---------- Type, space, shape, layers, motion ---------------------------------- */
 :root {
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  /* Titles. Fraunces when it's installed or bundled; good system serifs otherwise. */
+  /* Titles: Fraunces (bundled, in styles.css), with good system serifs for anything it doesn't cover. */
   --serif: "Fraunces", "Iowan Old Style", "Charter", "Georgia", serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
