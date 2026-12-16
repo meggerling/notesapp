@@ -6,13 +6,15 @@ import TaskItem from "@tiptap/extension-task-item";
 import { Placeholder } from "@tiptap/extensions";
 import { ASSISTANT_NAMES, folderInk } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
-import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPinned, trashNote } from "./actions";
+import { justCreated, saveNoteBody } from "./actions";
 import * as I from "./icons";
 import { ListTools, currentItemPriority, type Priority } from "./listTools";
-import { EditorKeys, KEYS, currentItemType, withKeys } from "./editorKeys";
+import { EditorKeys, currentItemType } from "./editorKeys";
+import { command, currentContext, isEnabled, keysOf, run, setActiveEditor } from "./commands";
+import { CommandButton, type ButtonState } from "./CommandButton";
 import { settings } from "./settings";
 import { statsOf } from "./NoteList";
-import { Menu, confirmDialog, toast } from "./ui";
+import { Menu, MenuGroup, MenuItem, Tip } from "./ui";
 
 interface MenuState {
   pos: number;
@@ -35,10 +37,9 @@ interface Props {
   backLabel: string;
   reveal: Reveal | null;
   onBack: () => void;
-  onDeleted: () => void;
 }
 
-export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: Props) {
+export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
   const trashed = note.trashedAt !== null;
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -122,6 +123,13 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
 
   useEffect(() => editor?.setEditable(!trashed, false), [editor, trashed]);
 
+  // Editing commands (keys, ⌘K, the format bar) act on this editor while it's open.
+  useEffect(() => {
+    if (!editor) return;
+    setActiveEditor(editor);
+    return () => setActiveEditor(null);
+  }, [editor]);
+
   // Opened from the Flagged view: scroll to the item, put the cursor in it and light it up briefly.
   useEffect(() => {
     if (!editor || !reveal) return;
@@ -161,61 +169,43 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
         <span className="toolbar-spacer" />
         {trashed ? (
           <div className="toolbar-group">
-            <button className="text-btn" onClick={() => void restoreNote(note.id)}>
+            <button className="text-btn" onClick={() => run("note.restore")}>
               <I.Restore /> Recover
             </button>
-            <button
-              className="text-btn danger"
-              onClick={async () => {
-                const ok = await confirmDialog({
-                  title: "Delete this note forever?",
-                  message: "It will be removed from all your devices. This can't be undone.",
-                  confirmLabel: "Delete",
-                  destructive: true,
-                });
-                if (ok) {
-                  void deleteForever(note.id);
-                  onDeleted();
-                }
-              }}
-            >
+            <button className="text-btn danger" onClick={() => run("note.deleteForever")}>
               Delete
             </button>
           </div>
         ) : (
           <div className="toolbar-group">
-            <button
-              className="move-btn"
-              aria-haspopup="menu"
-              aria-label={`Folder: ${current?.name ?? "Unfiled"}. Move to another folder`}
-              title="Move to folder"
-              onClick={(e) => setMoveMenu(e.currentTarget.getBoundingClientRect())}
-            >
-              <i className={"dot" + (current ? "" : " hollow")} data-ink={current ? folderInk(current) : undefined} />
-              <span>{current?.name ?? "Unfiled"}</span>
-              <I.Chevron width={14} height={14} />
-            </button>
-            <button
-              className={"icon-btn" + (note.pinned ? " active" : "")}
-              onClick={() => void setPinned(note.id, !note.pinned)}
-              aria-label={note.pinned ? "Unpin" : "Pin"}
-              aria-pressed={note.pinned}
-              title={note.pinned ? "Unpin" : "Pin"}
-            >
-              <I.Pin />
-            </button>
-            <button
-              className="icon-btn"
-              onClick={async () => {
-                const undo = await trashNote(note.id);
-                onDeleted();
-                toast("Moved to the Trash", undo);
-              }}
-              aria-label="Move to Trash"
-              title="Move to Trash"
-            >
-              <I.Trash />
-            </button>
+            <Tip label="Move to Folder" side="bottom">
+              <button
+                className="move-btn"
+                aria-haspopup="menu"
+                aria-expanded={!!moveMenu}
+                aria-label={`Folder: ${current?.name ?? "Unfiled"}. Move to another folder`}
+                onClick={(e) => setMoveMenu(e.currentTarget.getBoundingClientRect())}
+              >
+                <i className={"dot" + (current ? "" : " hollow")} data-ink={current ? folderInk(current) : undefined} />
+                <span>{current?.name ?? "Unfiled"}</span>
+                <I.Chevron width={14} height={14} />
+              </button>
+            </Tip>
+            <Tip label={note.pinned ? "Unpin Note" : "Pin Note"} side="bottom">
+              <button
+                className={"icon-btn" + (note.pinned ? " active" : "")}
+                onClick={() => run("note.pin")}
+                aria-label={note.pinned ? "Unpin" : "Pin"}
+                aria-pressed={note.pinned}
+              >
+                <I.Pin />
+              </button>
+            </Tip>
+            <Tip label="Move to Trash" side="bottom">
+              <button className="icon-btn" onClick={() => run("note.trash")} aria-label="Move to Trash">
+                <I.Trash />
+              </button>
+            </Tip>
           </div>
         )}
       </header>
@@ -236,29 +226,21 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
       {editor && menu && <ItemMenu editor={editor} {...menu} onClose={closeMenu} />}
       {moveMenu && (
         <Menu anchor={moveMenu} onClose={() => setMoveMenu(null)} label="Move to folder" width={232}>
-          <div className="menu-caption">Move to</div>
-          {[null, ...folders].map((f) => {
-            const id = f?.id ?? null;
-            const here = id === note.folderId;
-            return (
-              <button
-                key={id ?? "unfiled"}
-                role="menuitem"
-                className="menu-item"
-                aria-current={here || undefined}
-                onClick={async () => {
-                  setMoveMenu(null);
-                  if (here) return;
-                  const undo = await moveNote(note.id, id);
-                  toast(`Moved to ${f?.name ?? "Unfiled"}`, undo);
-                }}
-              >
-                <i className={"dot" + (f ? "" : " hollow")} data-ink={f ? folderInk(f) : undefined} />
-                <span className="menu-label">{f?.name ?? "Unfiled"}</span>
-                {here && <I.Check className="menu-check" width={16} height={16} />}
-              </button>
-            );
-          })}
+          <MenuGroup label="Move to">
+            {[null, ...folders].map((f) => {
+              const id = f?.id ?? null;
+              return (
+                <MenuItem
+                  key={id ?? "unfiled"}
+                  icon={<i className={"dot" + (f ? "" : " hollow")} data-ink={f ? folderInk(f) : undefined} />}
+                  checked={id === note.folderId}
+                  onClick={() => run("note.moveTo", id)}
+                >
+                  {f?.name ?? "Unfiled"}
+                </MenuItem>
+              );
+            })}
+          </MenuGroup>
         </Menu>
       )}
     </section>
@@ -320,29 +302,35 @@ function NoteFooter({ note }: { note: LocalNote }) {
 
 // ---------- Format capsule ---------------------------------------------------
 
+/** The format bar's buttons, by command id. */
+const CAPSULE = [
+  "format.title",
+  "format.heading",
+  "format.bold",
+  "format.italic",
+  "format.strike",
+  "list.bullets",
+  "list.numbered",
+  "list.checklist",
+  "list.outdent",
+  "list.indent",
+  "text.undo",
+  "text.redo",
+];
+
 function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: boolean; onFlagMenu: (m: MenuState) => void }) {
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => {
-      const item = currentItemType(e.state);
-      return {
-        title: e.isActive("heading", { level: 1 }),
-        heading: e.isActive("heading", { level: 2 }),
-        bold: e.isActive("bold"),
-        italic: e.isActive("italic"),
-        strike: e.isActive("strike"),
-        bullets: e.isActive("bulletList"),
-        numbered: e.isActive("orderedList"),
-        tasks: e.isActive("taskList"),
-        priority: currentItemPriority(e.state),
-        item,
-        canIndent: !!item && e.can().sinkListItem(item),
-        canUndo: e.can().undo(),
-        canRedo: e.can().redo(),
-      };
+      const ctx = { ...currentContext(), editor: e };
+      const buttons: Record<string, ButtonState> = {};
+      for (const id of CAPSULE) {
+        const c = command(id);
+        buttons[id] = { on: c.checked?.(ctx), enabled: isEnabled(c, ctx) };
+      }
+      return { buttons, priority: currentItemPriority(e.state), item: currentItemType(e.state) };
     },
   });
-  const c = () => editor.chain().focus();
   // On a phone the buttons can be wider than the screen: fade the edge that has more to scroll to.
   const track = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState({ start: false, end: false });
@@ -360,73 +348,67 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
       ro.disconnect();
     };
   }, [s.item, s.priority === undefined]);
-  const btn = (label: string, keys: string | undefined, on: boolean | null, run: () => void, child: React.ReactNode, cls = "", disabled = false) => (
-    <button
-      className={`cap-btn ${cls}${on ? " active" : ""}`}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={run}
-      disabled={disabled}
-      aria-label={label}
-      title={withKeys(label, keys)}
-      aria-pressed={on ?? undefined}
-    >
+  const btn = (id: string, child: React.ReactNode, cls?: string) => (
+    <CommandButton id={id} state={s.buttons[id]} className={cls}>
       {child}
-    </button>
+    </CommandButton>
   );
   return (
     <div className={"capsule" + (faded ? " faded" : "")} role="toolbar" aria-label="Formatting">
       <div ref={track} className={"cap-track" + (more.start ? " more-start" : "") + (more.end ? " more-end" : "")}>
       {/* Phones: a new note starts with a title, and ⇧⌘T works with a keyboard. */}
-      {btn("Title", KEYS.title, s.title, () => c().toggleHeading({ level: 1 }).run(), <span className="glyph serif">T</span>, "hide-narrow")}
-      {btn("Heading", KEYS.heading, s.heading, () => c().toggleHeading({ level: 2 }).run(), <span className="glyph serif sm">H</span>, "hide-narrow")}
-      {btn("Bold", KEYS.bold, s.bold, () => c().toggleBold().run(), <b className="glyph">B</b>)}
-      {btn("Italic", KEYS.italic, s.italic, () => c().toggleItalic().run(), <i className="glyph">I</i>)}
-      {btn("Strikethrough", KEYS.strike, s.strike, () => c().toggleStrike().run(), <s className="glyph">S</s>, "hide-narrow")}
+      {btn("format.title", <span className="glyph serif">T</span>, "hide-narrow")}
+      {btn("format.heading", <span className="glyph serif sm">H</span>, "hide-narrow")}
+      {btn("format.bold", <b className="glyph">B</b>)}
+      {btn("format.italic", <i className="glyph">I</i>)}
+      {btn("format.strike", <s className="glyph">S</s>, "hide-narrow")}
       <span className="cap-sep" aria-hidden="true" />
-      {btn("Bulleted list", KEYS.bullets, s.bullets, () => c().toggleBulletList().run(), <I.ListIcon />)}
-      {btn("Numbered list", KEYS.numbered, s.numbered, () => c().toggleOrderedList().run(), <I.NumberedList />)}
-      {btn("Checklist", KEYS.checklist, s.tasks, () => c().toggleTaskList().run(), <I.Checklist />)}
+      {btn("list.bullets", <I.ListIcon />)}
+      {btn("list.numbered", <I.NumberedList />)}
+      {btn("list.checklist", <I.Checklist />)}
       {s.priority !== undefined && (
-        <button
-          className={"cap-btn flag-btn" + (s.priority ? ` flag-${s.priority}` : "")}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => {
-            const pos = editor.state.selection.$from;
-            for (let d = pos.depth; d > 0; d--) {
-              if (["listItem", "taskItem"].includes(pos.node(d).type.name)) {
-                onFlagMenu({ pos: pos.before(d), anchor: e.currentTarget.getBoundingClientRect() });
-                return;
+        <Tip label="Flag Item" keys={[keysOf("list.flag.red"), keysOf("list.flag.yellow"), keysOf("list.flag.green")].join(" ")}>
+          <button
+            className={"cap-btn flag-btn" + (s.priority ? ` flag-${s.priority}` : "")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              const pos = editor.state.selection.$from;
+              for (let d = pos.depth; d > 0; d--) {
+                if (["listItem", "taskItem"].includes(pos.node(d).type.name)) {
+                  onFlagMenu({ pos: pos.before(d), anchor: e.currentTarget.getBoundingClientRect() });
+                  return;
+                }
               }
-            }
-          }}
-          aria-label="Flag item"
-          aria-haspopup="menu"
-          title={withKeys("Flag item", `${KEYS.red} / ${KEYS.yellow} / ${KEYS.green}`)}
-        >
-          <I.Flag />
-        </button>
+            }}
+            aria-label="Flag item"
+            aria-haspopup="menu"
+          >
+            <I.Flag />
+          </button>
+        </Tip>
       )}
       {s.item && (
         <>
           <span className="cap-sep" aria-hidden="true" />
-          {btn("Outdent", KEYS.outdent, null, () => c().liftListItem(s.item!).run(), <I.Outdent />)}
-          {btn("Indent", KEYS.indent, null, () => c().sinkListItem(s.item!).run(), <I.Indent />, "", !s.canIndent)}
+          {btn("list.outdent", <I.Outdent />)}
+          {btn("list.indent", <I.Indent />)}
         </>
       )}
       {/* Phones and tablets have no ⌘Z; desktops do, and have Edit menus. */}
       <span className="cap-sep touch-only" aria-hidden="true" />
-      {btn("Undo", KEYS.undo, null, () => c().undo().run(), <I.Undo />, "touch-only", !s.canUndo)}
-      {btn("Redo", KEYS.redo, null, () => c().redo().run(), <I.Redo />, "touch-only", !s.canRedo)}
+      {btn("text.undo", <I.Undo />, "touch-only")}
+      {btn("text.redo", <I.Redo />, "touch-only")}
       </div>
     </div>
   );
 }
 
-const FLAGS: { p: Priority; label: string; keys: string }[] = [
-  { p: "red", label: "Red", keys: KEYS.red },
-  { p: "yellow", label: "Yellow", keys: KEYS.yellow },
-  { p: "green", label: "Green", keys: KEYS.green },
+const FLAGS: { p: Priority; label: string }[] = [
+  { p: "red", label: "Red" },
+  { p: "yellow", label: "Yellow" },
+  { p: "green", label: "Green" },
 ];
+const withKeys = (label: string, keys?: string) => (keys ? `${label} (${keys})` : label);
 
 /** Options for one list item: flag colour, move to top/bottom, delete. */
 function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
@@ -463,14 +445,14 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
   return (
     <div className="item-menu" ref={ref} style={style} role="menu">
       <div className="flag-row">
-        {FLAGS.map(({ p, label, keys }) => (
+        {FLAGS.map(({ p, label }) => (
           <button
             key={p}
             className={`flag-swatch flag-${p}` + (priority === p ? " on" : "")}
             onClick={run(() => editor.chain().focus().setItemPriority(priority === p ? null : p, pos).run())}
             aria-label={`${label} flag`}
             aria-pressed={priority === p}
-            title={withKeys(`${label} flag`, keys)}
+            title={withKeys(`${label} flag`, keysOf(`list.flag.${p}`))}
           >
             <I.Flag width={16} height={16} />
           </button>
@@ -480,7 +462,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           disabled={!priority}
           onClick={run(() => editor.chain().focus().setItemPriority(null, pos).run())}
           aria-label="Clear flag"
-          title={withKeys("Clear flag", KEYS.clearFlag)}
+          title={withKeys("Clear flag", keysOf("list.flag.clear"))}
         >
           ✕
         </button>
@@ -490,21 +472,21 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         disabled={!editor.can().moveListItem("top", pos)}
         onClick={run(() => editor.chain().focus().moveListItem("top", pos).run())}
       >
-        Move to Top <kbd className="hide-touch">{KEYS.moveTop}</kbd>
+        Move to Top <kbd className="hide-touch">{keysOf("list.move.top")}</kbd>
       </button>
       <button
         role="menuitem"
         disabled={!editor.can().moveListItem("bottom", pos)}
         onClick={run(() => editor.chain().focus().moveListItem("bottom", pos).run())}
       >
-        Move to Bottom <kbd className="hide-touch">{KEYS.moveBottom}</kbd>
+        Move to Bottom <kbd className="hide-touch">{keysOf("list.move.bottom")}</kbd>
       </button>
       <button role="menuitem" className="danger" onClick={run(() => editor.chain().focus().deleteListItem(pos).run())}>
-        Delete Item <kbd className="hide-touch">{KEYS.deleteItem}</kbd>
+        Delete Item <kbd className="hide-touch">{keysOf("list.delete")}</kbd>
       </button>
       <p className="menu-hint">
         Drag the handle to reorder ·{" "}
-        <span className="hide-touch">{KEYS.moveUp.slice(0, -1)}↑/↓ moves one place · </span>type <code>!!!</code>,{" "}
+        <span className="hide-touch">{keysOf("list.move.up")?.slice(0, -1)}↑/↓ moves one place · </span>type <code>!!!</code>,{" "}
         <code>!!</code> or <code>!</code> at the start of an item to flag it
       </p>
     </div>

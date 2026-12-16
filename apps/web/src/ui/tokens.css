@@ -1,0 +1,201 @@
+/*
+ * Quill's design tokens: ultramarine ink on white paper (Paper), or on blue-black (Midnight), with a
+ * deep-ink cover. Every colour pair used for text or controls is checked by tokens.test.ts.
+ * See docs/ux-plan.md §4.3–4.4.
+ */
+
+/* ---------- Colour: Paper ---------------------------------------------------- */
+:root {
+  --paper: #ffffff; /* the editor, the open note's row, cards */
+  --desk: #f4f3ef; /* the note list */
+  --cover: #18214d; /* the sidebar: dark in both modes, like a notebook cover */
+  --surface: #ffffff; /* sheets, menus, dialogs */
+  --text: #171b2c;
+  --muted: #6a6e7c;
+  --line: #e5e4de;
+  --accent: #2d47d6; /* ultramarine: 7:1 on paper */
+  --on-accent: #ffffff;
+  --wash: #e9ecfb;
+  --hover: rgba(23, 27, 44, 0.05);
+  --danger: #c8361f;
+  --ok: #23935f;
+  --ok-text: #1c7a4e; /* 4.8:1 on desk (the sign-in screen) */
+  --flag-red: #e0442f; /* vermilion */
+  --flag-yellow: #b97c06; /* saffron */
+  --flag-green: #23935f; /* jade */
+  /* Folder inks. All pass 4.5:1 on paper and desk. */
+  --ink-ultramarine: #2d47d6;
+  --ink-oxblood: #9b2c3a;
+  --ink-teal: #0c717a;
+  --ink-plum: #7a3f98;
+  --ink-moss: #4d7a2e;
+  --ink-sepia: #8a5a2b;
+  --ink-slate: #4a5568;
+  --ink-rose: #b4235a;
+  --toast-bg: #171b2c;
+  --toast-text: #ffffff;
+  --toast-action: #8c9eff;
+  /* Keyboard focus: always visible, at least 3:1 against what it sits on. */
+  --focus-ring: #2d47d6;
+  /* Secondary text on the selected note row. */
+  --selection-text-muted: #6a6e7c;
+  --backdrop: rgba(10, 13, 26, 0.32);
+  --shadow-1: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 1px 3px rgba(15, 20, 50, 0.1);
+  --shadow-2: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 8px 28px rgba(15, 20, 50, 0.15);
+  --shadow-3: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 14px 40px rgba(15, 20, 50, 0.16);
+  color-scheme: light;
+}
+
+/* ---------- Colour: Midnight ------------------------------------------------- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #161a27;
+    --desk: #10131f;
+    --cover: #0a0d1a;
+    --surface: #1c2131;
+    --text: #eceae3;
+    --muted: #8d92a5;
+    --line: #252b3d;
+    --accent: #8c9eff;
+    --on-accent: #10131f;
+    --wash: rgba(140, 158, 255, 0.15);
+    --hover: rgba(255, 255, 255, 0.06);
+    --danger: #ff6b57;
+    --ok: #4cc98a;
+    --ok-text: #4cc98a;
+    --flag-red: #ff6b57;
+    --flag-yellow: #f4b740;
+    --flag-green: #4cc98a;
+    --ink-ultramarine: #8c9eff;
+    --ink-oxblood: #f07a88;
+    --ink-teal: #4fc3cc;
+    --ink-plum: #c795e6;
+    --ink-moss: #92c76b;
+    --ink-sepia: #dda56e;
+    --ink-slate: #a7b0c2;
+    --ink-rose: #f27aa6;
+    --toast-bg: #eceae3;
+    --toast-text: #171b2c;
+    --toast-action: #2d47d6;
+    --focus-ring: #8c9eff;
+    --selection-text-muted: #8d92a5;
+    --backdrop: rgba(0, 0, 0, 0.5);
+    --shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 28px rgba(0, 0, 0, 0.45);
+    --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 14px 40px rgba(0, 0, 0, 0.5);
+    color-scheme: dark;
+  }
+}
+
+/* The sidebar is the cover: dark in both modes, so its tokens are re-pointed to read on it. */
+.sidebar {
+  --text: #e8ebf7;
+  --muted: #98a1c6;
+  --hover: rgba(255, 255, 255, 0.06);
+  --line: rgba(255, 255, 255, 0.09);
+  --accent: #8c9eff;
+  --ink-ultramarine: #8c9eff;
+  --ink-oxblood: #f07a88;
+  --ink-teal: #4fc3cc;
+  --ink-plum: #c795e6;
+  --ink-moss: #92c76b;
+  --ink-sepia: #dda56e;
+  --ink-slate: #a7b0c2;
+  --ink-rose: #f27aa6;
+  --select: rgba(255, 255, 255, 0.11);
+  --on-accent: #10131f;
+  --focus-ring: #8c9eff;
+}
+/*
+ * On iPhone in light mode, the status bar's dark text would sit on the cover, and the app can't
+ * change it without a native plugin, so the folders screen stays light there.
+ */
+@media (max-width: 767px) and (prefers-color-scheme: light) {
+  html.native .sidebar {
+    --text: #171b2c;
+    --muted: #6a6e7c;
+    --hover: rgba(23, 27, 44, 0.05);
+    --line: #e5e4de;
+    --accent: #2d47d6;
+    --ink-ultramarine: #2d47d6;
+    --ink-oxblood: #9b2c3a;
+    --ink-teal: #0c717a;
+    --ink-plum: #7a3f98;
+    --ink-moss: #4d7a2e;
+    --ink-sepia: #8a5a2b;
+    --ink-slate: #4a5568;
+    --ink-rose: #b4235a;
+    --select: var(--wash);
+    --on-accent: #ffffff;
+    --focus-ring: #2d47d6;
+  }
+}
+
+/* The open folder's ink becomes the accent: checkboxes, the caret, buttons. */
+.app[data-ink="oxblood"] { --accent: var(--ink-oxblood); --wash: color-mix(in srgb, var(--ink-oxblood) 13%, var(--paper)); }
+.app[data-ink="teal"] { --accent: var(--ink-teal); --wash: color-mix(in srgb, var(--ink-teal) 13%, var(--paper)); }
+.app[data-ink="plum"] { --accent: var(--ink-plum); --wash: color-mix(in srgb, var(--ink-plum) 13%, var(--paper)); }
+.app[data-ink="moss"] { --accent: var(--ink-moss); --wash: color-mix(in srgb, var(--ink-moss) 13%, var(--paper)); }
+.app[data-ink="sepia"] { --accent: var(--ink-sepia); --wash: color-mix(in srgb, var(--ink-sepia) 13%, var(--paper)); }
+.app[data-ink="slate"] { --accent: var(--ink-slate); --wash: color-mix(in srgb, var(--ink-slate) 13%, var(--paper)); }
+.app[data-ink="rose"] { --accent: var(--ink-rose); --wash: color-mix(in srgb, var(--ink-rose) 13%, var(--paper)); }
+
+/* ---------- Type, space, shape, layers, motion ---------------------------------- */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  /* Titles. Fraunces when it's installed or bundled; good system serifs otherwise. */
+  --serif: "Fraunces", "Iowan Old Style", "Charter", "Georgia", serif;
+
+  /* Apple's text styles: weight size/line-height family. */
+  --type-title: 700 28px/1.2 var(--serif);
+  --type-heading: 650 21px/1.3 var(--font);
+  --type-subheading: 650 17px/1.35 var(--font);
+  --type-body: 400 16px/1.55 var(--font);
+  --type-list-title: 650 15px/1.3 var(--font);
+  --type-callout: 400 14px/1.4 var(--font);
+  --type-footnote: 400 13px/1.35 var(--font);
+  --type-caption: 500 12px/1.3 var(--font);
+
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 20px;
+  --space-7: 24px;
+  --space-8: 32px;
+
+  --radius-sm: 6px; /* chips, kbd */
+  --radius-md: 8px; /* buttons, menu items */
+  --radius-lg: 10px; /* rows, inputs */
+  --radius-xl: 14px; /* menus, popovers, toasts */
+  --radius-2xl: 20px; /* sheets, dialogs */
+  --radius-full: 999px;
+
+  /* Layers, lowest first. A menu opened inside a sheet still shows above it. */
+  --z-sticky: 10;
+  --z-sheet: 40;
+  --z-dropdown: 50;
+  --z-dialog: 70;
+  --z-toast: 80;
+  --z-tooltip: 90;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-slow: 250ms;
+  --dur-sheet: 450ms;
+  /* How far popups grow from as they open; reduced motion turns this off and keeps the fade. */
+  --pop-scale: 0.96;
+  --pop-shift: 8px;
+
+  --kb: 0px; /* height of the on-screen keyboard (set from script) */
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --pop-scale: 1;
+    --pop-shift: 0px;
+  }
+}

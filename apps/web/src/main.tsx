@@ -1,10 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { UIProvider } from "./ui";
 import { App as CapApp } from "@capacitor/app";
 import { startSyncLoop, syncNow } from "./sync";
 import { purgeOldTrash } from "./actions";
 import { isNative } from "./settings";
+import "./ui/tokens.css";
 import "./styles.css";
 
 if (isNative) {
@@ -24,6 +26,8 @@ startSyncLoop();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <UIProvider>
+      <App />
+    </UIProvider>
   </StrictMode>,
 );

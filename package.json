@@ -12,7 +12,7 @@
     "dev": "npm run dev -w @quill/server & npm run dev -w @quill/web",
     "build": "npm run build -w @quill/web",
     "start": "npm run start -w @quill/server",
-    "test": "npm test -w @quill/server",
+    "test": "npm test -w @quill/server && npm test -w @quill/web",
     "typecheck": "tsc -p apps/server && tsc -p apps/web",
     "ios": "npm run build:ios -w @quill/web && npm run cap:sync -w @quill/web",
     "ios:open": "npm run ios && npm run cap:open -w @quill/web",

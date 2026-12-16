@@ -13,8 +13,8 @@ function now() {
   return last;
 }
 
-/** Reverses an action, for the Undo button on a toast. */
-export type Undo = () => Promise<void>;
+/** Reverses an action, for ⌘Z and the Undo button on a toast (see undo.ts). False: nothing left to undo. */
+export type Undo = () => Promise<boolean | void>;
 
 async function patchNote(id: string, patch: Partial<LocalNote>) {
   await db.notes.update(id, { ...patch, updatedAt: now(), dirty: 1 });
@@ -25,11 +25,13 @@ async function patchNote(id: string, patch: Partial<LocalNote>) {
 async function undoablePatch(id: string, patch: Partial<LocalNote>): Promise<Undo> {
   const before = await db.notes.get(id);
   await patchNote(id, patch);
-  if (!before) return async () => {};
+  if (!before) return async () => false;
   const restore = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof LocalNote]])) as Partial<LocalNote>;
   return async () => {
     const cur = await db.notes.get(id);
-    if (cur && !cur.deleted) await patchNote(id, restore);
+    // Deleted for good since (Empty Trash, or on another device): there's nothing to put back.
+    if (!cur || cur.deleted) return false;
+    await patchNote(id, restore);
   };
 }
 
@@ -75,7 +77,7 @@ export function bodyFromSearch(text: string): string {
 
 /** The user edited the text on this device: it's theirs now, not an assistant's. */
 export const saveNoteBody = (id: string, body: string) => patchNote(id, { body, editedBy: null });
-export const setPinned = (id: string, pinned: boolean) => patchNote(id, { pinned });
+export const setPinned = (id: string, pinned: boolean) => undoablePatch(id, { pinned });
 export const moveNote = (id: string, folderId: string | null) => undoablePatch(id, { folderId });
 export const trashNote = (id: string) => undoablePatch(id, { trashedAt: Date.now(), pinned: false });
 export const restoreNote = (id: string) => patchNote(id, { trashedAt: null });

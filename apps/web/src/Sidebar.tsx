@@ -5,6 +5,7 @@ import { db, type LocalFolder } from "./db";
 import { createFolder } from "./actions";
 import { syncNow, syncStatus, type SyncState } from "./sync";
 import * as I from "./icons";
+import { Tip } from "./ui";
 
 export type Scope = string;
 
@@ -26,9 +27,11 @@ export function Sidebar(props: {
   onScope: (s: Scope) => void;
   onSettings: () => void;
   onSignIn: () => void;
+  /** Naming a new folder (the New Folder command starts it). */
+  naming: boolean;
+  onNaming: (naming: boolean) => void;
 }) {
-  const { scope, folders, counts, onScope } = props;
-  const [naming, setNaming] = useState(false);
+  const { scope, folders, counts, onScope, naming, onNaming: setNaming } = props;
 
   const item = (key: Scope, label: string, glyph: ReactNode, count: ReactNode) => (
     <li key={key}>
@@ -52,9 +55,11 @@ export function Sidebar(props: {
           <I.NibMark className="brand-mark" width={26} height={26} />
           Quill
         </h1>
-        <button className="icon-btn" aria-label="New folder" title="New folder" onClick={() => setNaming(true)}>
-          <I.FolderPlus />
-        </button>
+        <Tip label="New Folder">
+          <button className="icon-btn" aria-label="New folder" onClick={() => setNaming(true)}>
+            <I.FolderPlus />
+          </button>
+        </Tip>
       </header>
       <ul className="folder-list">
         {item("all", "Everything", <I.Pages width={18} height={18} />, count(counts.all))}
@@ -92,9 +97,11 @@ export function Sidebar(props: {
       </ul>
       <footer className="sidebar-footer">
         <SyncDrop onSignIn={props.onSignIn} />
-        <button className="icon-btn" onClick={props.onSettings} aria-label="Settings" title="Settings">
-          <I.Gear />
-        </button>
+        <Tip label="Settings">
+          <button className="icon-btn" onClick={props.onSettings} aria-label="Settings">
+            <I.Gear />
+          </button>
+        </Tip>
       </footer>
     </nav>
   );

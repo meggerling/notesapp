@@ -225,7 +225,8 @@ UI/surface pair ≥ 3:1 in Paper and Midnight, so contrast can't regress.
 `--radius-xl` 14 (menus, popovers), `--radius-2xl` 20 (sheets, dialogs), `--radius-full`.
 **Elevation:** `--shadow-1` (hairline + 1 px, rows on drag), `--shadow-2` (menus, popovers),
 `--shadow-3` (sheets, dialogs, palette).
-**Layers:** `--z-sticky 10`, `--z-dropdown 50`, `--z-sheet 60`, `--z-dialog 70`, `--z-toast 80`, `--z-tooltip 90`.
+**Layers:** `--z-sticky 10`, `--z-sheet 40`, `--z-dropdown 50`, `--z-dialog 70`, `--z-toast 80`, `--z-tooltip 90`.
+Sheets sit below dropdowns (changed in Phase 1) so a menu opened inside a sheet shows above it.
 **Touch targets:** `@media (pointer: coarse)` raises every interactive element to ≥ 44 × 44 px (hit area can
 extend past the visual).
 
@@ -585,8 +586,8 @@ ordering, not commitments.
 ### Phase 0 — Quick wins (≈ 2–3 days) — done Dec 15, 2026
 
 Small, visible fixes that don't need the new architecture. (Contrast, own dialogs and the format capsule above the
-keyboard already shipped with the redesign.) All editor keys now live in `apps/web/src/editorKeys.ts`, with their
-labels in `KEYS`. Checked in the iOS Simulator (Safari and the Capacitor app): the capsule sits above the keyboard
+keyboard already shipped with the redesign.) The editor keys first lived in `apps/web/src/editorKeys.ts`; Phase 1
+moved them into the command registry (`apps/web/src/commands/editor.ts`). Checked in the iOS Simulator (Safari and the Capacitor app): the capsule sits above the keyboard
 without `@capacitor/keyboard`, so step 5 needed no plugin. Still worth a look on a physical iPhone.
 
 1. Fix the keyboard conflicts: remove TipTap's ⌥⌘0–3 heading/body keys (flags keep ⌥⌘1/2/3/0), move item moves to
@@ -599,7 +600,34 @@ without `@capacitor/keyboard`, so step 5 needed no plugin. Still worth a look on
 5. Check the capsule on a physical iPhone with the keyboard open; if `visualViewport` isn't enough inside the
    app, add `@capacitor/keyboard@8` and drive `--kb` from `keyboardWillShow`.
 
-### Phase 1 — Foundations (≈ 1.5 weeks)
+### Phase 1 — Foundations (≈ 1.5 weeks) — done Dec 15, 2026
+
+What shipped, and where it differs from the list below:
+
+- `src/ui/tokens.css` holds every token; `npm test` runs `src/ui/tokens.test.ts`, which checks text pairs at
+  4.5:1 and UI pairs at 3:1 in Paper, Midnight, the sidebar cover and the iPhone's light folders screen. It caught
+  one failure: `--ok-text` on `--desk` (4.2:1), now `#1c7a4e` (4.8:1). One `--focus-ring` replaces the per-element
+  accent rings (accents vary by folder ink; the ring doesn't).
+- `src/ui/` is Base UI underneath with the same API: `toast()` (Toast; Undo also goes on the app undo stack),
+  `confirmDialog()` (AlertDialog; focus starts on Cancel for destructive actions), `Menu` (Menu, with `MenuItem`,
+  `MenuGroup`, `MenuRadioGroup` for folder inks, `MenuSeparator`) and a new `Tip` tooltip that shows a command's
+  shortcut. Popups scale and fade from their anchor; reduced motion keeps only the fade.
+- `src/commands/`: one registry (43 commands) that the keys, ⌘K bar, format bar (`CommandButton`), toolbar and
+  menus read. Editor commands are bound in the editor's keymap ahead of TipTap's; app commands through tinykeys.
+  ⌘K now also lists editing commands once you type, and New Folder is a command.
+- `src/undo.ts`: ⌘Z outside the editor undoes the last move, trash, folder delete or pin, after its toast has
+  gone. An undo whose note was since deleted says so instead of claiming success.
+- **Deferred to the phase that first uses them:** Motion (Phase 5), lucide-react (as icons are needed),
+  `ContextMenu` (Phase 2, note list), `Popover` and `Sheet` (Phase 4/5).
+- **Kept custom:** the list item menu. Base UI menus take focus, which would close the iPhone keyboard while
+  you're editing a list.
+- **Checked in the iPhone app (simulator), with three touch fixes Base UI needed:** a tap outside a menu now
+  closes it (iOS only sends the `mousedown` Base UI waits for to elements that look clickable, so its backdrop,
+  `[data-base-ui-inert]`, gets `cursor: pointer` on touch screens; recheck when upgrading Base UI); the toast's
+  Undo works on the first tap (the hover a tap fakes no longer expands the toasts, which made iOS drop the
+  click); tooltips are left out on touch screens. Button hover colours no longer stick after a tap.
+
+The original list:
 
 - Move the redesign's token blocks into `src/ui/tokens.css`; add focus, typography, spacing, radius, elevation,
   layer and motion tokens (§4.3–4.4) and the contrast test.

@@ -3,7 +3,7 @@
  *  - Flag items red / yellow / green (stored as data-priority on the <li>).
  *  - Flagged items are kept at the top of their list (red, then yellow, then green),
  *    and optionally checked items sink to the bottom.
- *  - Commands to move an item up/down or to the top/bottom of its group (keys: editorKeys.ts).
+ *  - Commands to move an item up/down or to the top/bottom of its group (keys: commands/editor.ts).
  *  - A drag handle beside each item: drag to reorder, click/tap for the item menu.
  */
 import { Extension, InputRule } from "@tiptap/react";

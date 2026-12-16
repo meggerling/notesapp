@@ -1,33 +1,60 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { htmlToText, noteTitle } from "@quill/shared";
 import type { LocalNote } from "./db";
+import { commands, currentContext, isEnabled, keysOf, run, titleOf, titleOfNote, type Command } from "./commands";
 import * as I from "./icons";
-
-export interface Command {
-  id: string;
-  label: string;
-  icon: ReactNode;
-  /** Extra words it matches, e.g. "go" for views. */
-  keywords?: string;
-  hint?: ReactNode;
-  run: () => void;
-}
 
 interface Row {
   key: string;
   group: string;
   label: string;
+  /** Which note an action applies to. */
+  detail?: string;
   icon: ReactNode;
-  hint?: ReactNode;
+  hint?: string;
+  keywords?: string;
   run: () => void;
 }
 
-/** ⌘K: jump to a note or folder, or run an action, from the keyboard. */
-export function CommandBar(props: { commands: Command[]; notes: LocalNote[]; onOpenNote: (id: string) => void; onClose: () => void }) {
+/** Group headings, in the order they're listed. */
+const GROUPS: Record<Command["group"], string> = {
+  Note: "Note",
+  Go: "Go to",
+  Folder: "Folder",
+  Format: "Format",
+  List: "List",
+  Edit: "Edit",
+  App: "Quill",
+};
+const ORDER = Object.keys(GROUPS);
+
+/** ⌘K: jump to a note or folder, or run any command, from the keyboard. */
+export function CommandBar(props: { notes: LocalNote[]; onOpenNote: (id: string) => void; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+
+  // What's possible right now, as the bar opens: the open note, the folder, the cursor.
+  const actions = useMemo<Row[]>(() => {
+    const ctx = currentContext();
+    const noteName = titleOfNote(ctx);
+    const rows: Row[] = [];
+    for (const c of [...commands()].sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group))) {
+      if (c.palette === false || !isEnabled(c, ctx)) continue;
+      const Icon = c.icon;
+      const icon = Icon ? <Icon width={16} height={16} /> : <span className="cmd-blank" />;
+      const base = { group: GROUPS[c.group], detail: c.group === "Note" && noteName ? noteName : undefined, keywords: `${c.keywords ?? ""} ${c.editor ? "editor" : ""}` };
+      if (c.variants) {
+        for (const v of c.variants(ctx)) {
+          rows.push({ ...base, key: `${c.id}:${String(v.arg)}`, label: v.title, icon: v.icon ?? icon, keywords: `${base.keywords} ${v.keywords ?? ""}`, run: () => void run(c.id, v.arg) });
+        }
+      } else {
+        rows.push({ ...base, key: c.id, label: titleOf(c, ctx), icon, hint: keysOf(c.id), run: () => void run(c.id) });
+      }
+    }
+    return rows;
+  }, []);
 
   const rows = useMemo<Row[]>(() => {
     const match = (hay: string) => terms.every((t) => hay.toLowerCase().includes(t));
@@ -45,19 +72,22 @@ export function CommandBar(props: { commands: Command[]; notes: LocalNote[]; onO
         icon: <I.Pages width={16} height={16} />,
         run: () => props.onOpenNote(n.id),
       }));
-    const commands = props.commands
-      .filter((c) => !terms.length || match(c.label + " " + (c.keywords ?? "")))
-      .map((c) => ({ key: c.id, group: "Actions", label: c.label, icon: c.icon, hint: c.hint, run: c.run }));
-    return terms.length ? [...commands.slice(0, 8), ...notes] : [...notes, ...commands];
+    if (!terms.length) {
+      // Formatting is a long list: it shows once you type.
+      const editorGroups = new Set([GROUPS.Format, GROUPS.List]);
+      return [...notes, ...actions.filter((r) => !editorGroups.has(r.group))];
+    }
+    const found = actions.filter((r) => match(`${r.label} ${r.group} ${r.keywords ?? ""}`)).slice(0, 12);
+    return [...found, ...notes];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, props.notes, props.commands]);
+  }, [query, props.notes, actions]);
 
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  const run = (r: Row | undefined) => {
+  const choose = (r: Row | undefined) => {
     if (!r) return;
     props.onClose();
     r.run();
@@ -81,7 +111,7 @@ export function CommandBar(props: { commands: Command[]; notes: LocalNote[]; onO
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") setActive((a) => Math.min(a + 1, rows.length - 1));
               else if (e.key === "ArrowUp") setActive((a) => Math.max(a - 1, 0));
-              else if (e.key === "Enter") run(rows[active]);
+              else if (e.key === "Enter") choose(rows[active]);
               else if (e.key === "Escape") props.onClose();
               else return;
               e.preventDefault();
@@ -103,11 +133,14 @@ export function CommandBar(props: { commands: Command[]; notes: LocalNote[]; onO
                   aria-selected={i === active}
                   className={"cmd-row" + (i === active ? " active" : "")}
                   onMouseMove={() => setActive(i)}
-                  onClick={() => run(r)}
+                  onClick={() => choose(r)}
                 >
                   <span className="cmd-icon">{r.icon}</span>
-                  <span className="cmd-label">{r.label}</span>
-                  {r.hint && <span className="hint">{r.hint}</span>}
+                  <span className="cmd-label">
+                    {r.label}
+                    {r.detail && <span className="cmd-detail"> · {r.detail}</span>}
+                  </span>
+                  {r.hint && <kbd className="hint">{r.hint}</kbd>}
                 </div>
               </div>
             );

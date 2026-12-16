@@ -2,20 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useLiveQuery } from "dexie-react-hooks";
 import { FOLDER_INKS, folderInk, htmlToText, noteTitle } from "@quill/shared";
 import { db, type LocalFolder, type LocalNote } from "./db";
-import {
-  bodyFromSearch,
-  createNote,
-  deleteFolder,
-  discardEmptyNotes,
-  discardIfEmpty,
-  emptyTrash,
-  moveNote,
-  renameFolder,
-  setFolderColor,
-  setPinned,
-  type FlaggedItem,
-} from "./actions";
-import { syncNow, syncStatus } from "./sync";
+import { bodyFromSearch, createNote, discardEmptyNotes, discardIfEmpty, renameFolder, type FlaggedItem } from "./actions";
+import { syncStatus } from "./sync";
 import { settings } from "./settings";
 import { isUnread, markSeen, seenStore } from "./seen";
 import { Editor, type Reveal } from "./Editor";
@@ -24,8 +12,9 @@ import { AuthScreen } from "./AuthScreen";
 import { Sidebar, type Counts, type Scope } from "./Sidebar";
 import { NoteList, openFlags, statsOf } from "./NoteList";
 import { FlaggedView } from "./FlaggedView";
-import { CommandBar, type Command } from "./CommandBar";
-import { Menu, Overlays, confirmDialog, keyLabel, toast, useKeyboardInset } from "./ui";
+import { CommandBar } from "./CommandBar";
+import { INK_NAMES, bindAppKeys, keysOf, run, setAppContext, type AppActions } from "./commands";
+import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, Overlays, Tip, toast, useKeyboardInset } from "./ui";
 import * as I from "./icons";
 
 /** "all" (Everything) | "notes" (Unfiled) | "flagged" | "assistants" | "trash" | a folder id */
@@ -34,7 +23,6 @@ const isFolder = (s: Scope) => !SMART.has(s);
 type View = "folders" | "list" | "note";
 
 const isMobile = () => window.matchMedia("(max-width: 767px)").matches;
-const NEW_NOTE_KEYS = keyLabel("⌥⌘N", "Ctrl+Alt+N");
 
 export function App() {
   const [scope, setScope] = useState<Scope>("all");
@@ -46,6 +34,7 @@ export function App() {
   const [showCommands, setShowCommands] = useState(false);
   const [folderMenu, setFolderMenu] = useState<DOMRect | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [namingFolder, setNamingFolder] = useState(false);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const account = useSyncExternalStore(settings.subscribe, settings.get);
@@ -216,80 +205,40 @@ export function App() {
         ? `${counts.unread} unread of ${visible.length}`
         : `${visible.length} ${visible.length === 1 ? "note" : "notes"}`;
 
-  // ---- keyboard: ⌘K commands, ⌥⌘N new note ----
-  const newNoteRef = useRef(newNote);
-  newNoteRef.current = newNote;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = navigator.platform.includes("Mac") ? e.metaKey : e.ctrlKey;
-      if (!mod || e.shiftKey) return;
-      if (e.code === "KeyK" && !e.altKey) {
-        e.preventDefault();
-        setShowCommands((v) => !v);
-      } else if (e.code === "KeyN" && e.altKey) {
-        e.preventDefault();
-        void newNoteRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  const showAssistants = !!account.token || counts.assistants > 0;
 
-  const commands = useMemo<Command[]>(() => {
-    const list: Command[] = [
-      { id: "new", label: folder ? `New note in ${folder.name}` : "New note", icon: <I.Compose width={16} height={16} />, hint: NEW_NOTE_KEYS, run: () => void newNoteRef.current() },
-    ];
-    if (selected && selected.trashedAt === null) {
-      const title = noteTitle(selected.body);
-      list.push({
-        id: "pin",
-        label: `${selected.pinned ? "Unpin" : "Pin"} “${title}”`,
-        icon: <I.Pin width={16} height={16} />,
-        run: () => void setPinned(selected.id, !selected.pinned),
-      });
-      for (const f of [null, ...folders]) {
-        if ((f?.id ?? null) === selected.folderId) continue;
-        list.push({
-          id: "move:" + (f?.id ?? "unfiled"),
-          label: `Move “${title}” to ${f?.name ?? "Unfiled"}`,
-          icon: <i className={"dot" + (f ? "" : " hollow")} data-ink={f ? folderInk(f) : undefined} />,
-          run: async () => {
-            const undo = await moveNote(selected.id, f?.id ?? null);
-            toast(`Moved to ${f?.name ?? "Unfiled"}`, undo);
-          },
-        });
-      }
-    }
-    const views: [Scope, string, React.ReactNode][] = [
-      ["all", "Everything", <I.Pages width={16} height={16} />],
-      ["flagged", "Flagged", <I.Flag width={16} height={16} />],
-      ["assistants", "From assistants", <I.Spark width={16} height={16} />],
-      ["notes", "Unfiled", <i className="dot hollow" />],
-      ...folders.map((f): [Scope, string, React.ReactNode] => [f.id, f.name, <i className="dot" data-ink={folderInk(f)} />]),
-      ["trash", "Trash", <I.Trash width={16} height={16} />],
-    ];
-    for (const [s, name, icon] of views) {
-      list.push({ id: "go:" + s, label: `Go to ${name}`, keywords: "open folder view", icon, run: () => goTo(s) });
-    }
-    if (account.token) {
-      list.push(
-        { id: "sync", label: "Sync now", icon: <I.Sync width={16} height={16} />, run: () => void syncNow() },
-        {
-          id: "offline",
-          label: account.offline ? "Turn off Work Offline" : "Work Offline",
-          keywords: "pause sync online",
-          icon: <I.Sync width={16} height={16} />,
-          run: () => settings.set({ offline: !account.offline }),
-        },
-      );
-    }
-    list.push({ id: "settings", label: "Settings", icon: <I.Gear width={16} height={16} />, run: () => setShowSettings(true) });
-    return list;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folder, folders, selected, account.token, account.offline]);
+  // ---- Commands: they act on what's open now. Keys are bound once, from the registry. ----
+  const actions: AppActions = {
+    newNote,
+    goTo,
+    openSettings: () => setShowSettings(true),
+    openSignIn: () => setShowAuth(true),
+    toggleCommandBar: () => setShowCommands((v) => !v),
+    renameFolder: () => setRenaming(true),
+    newFolder: () => {
+      setNamingFolder(true);
+      setView("folders");
+    },
+    closeNote: () => {
+      setSelectedId(null);
+      setView("list");
+    },
+  };
+  // Set while rendering (not in an effect), so the open note's editor, rendered below, sees it too.
+  setAppContext({
+    note: selected,
+    folder: folder ?? null,
+    folders,
+    scope,
+    showAssistants,
+    signedIn: !!account.token,
+    offline: !!account.offline,
+    app: actions,
+  });
+  useEffect(() => bindAppKeys(), []);
+  const newNoteKeys = keysOf("note.new");
 
   const ink = folder ? folderInk(folder) : undefined;
-  const showAssistants = !!account.token || counts.assistants > 0;
 
   return (
     <div className="app" data-view={view} data-ink={ink}>
@@ -301,6 +250,8 @@ export function App() {
         onScope={goTo}
         onSettings={() => setShowSettings(true)}
         onSignIn={() => setShowAuth(true)}
+        naming={namingFolder}
+        onNaming={setNamingFolder}
       />
 
       <section className="list-pane" aria-label={scopeName}>
@@ -324,37 +275,30 @@ export function App() {
           </div>
           <div className="toolbar-group">
             {folder && (
-              <button
-                className="icon-btn"
-                aria-label="Folder options"
-                title="Folder options"
-                aria-haspopup="menu"
-                onClick={(e) => setFolderMenu(e.currentTarget.getBoundingClientRect())}
-              >
-                <I.More />
-              </button>
+              <Tip label="Folder Options">
+                <button
+                  className="icon-btn"
+                  aria-label="Folder options"
+                  aria-haspopup="menu"
+                  aria-expanded={!!folderMenu}
+                  onClick={(e) => setFolderMenu(e.currentTarget.getBoundingClientRect())}
+                >
+                  <I.More />
+                </button>
+              </Tip>
             )}
             {scope === "trash" ? (
               counts.trash > 0 && (
-                <button
-                  className="text-btn danger"
-                  onClick={async () => {
-                    const ok = await confirmDialog({
-                      title: "Empty the Trash?",
-                      message: `${counts.trash} ${counts.trash === 1 ? "note" : "notes"} will be deleted permanently, on all your devices. This can't be undone.`,
-                      confirmLabel: "Empty Trash",
-                      destructive: true,
-                    });
-                    if (ok) void emptyTrash();
-                  }}
-                >
+                <button className="text-btn danger" onClick={() => run("trash.empty")}>
                   Empty
                 </button>
               )
             ) : (
-              <button className="icon-btn accent" onClick={newNote} aria-label="New note" title={`New note (${NEW_NOTE_KEYS})`}>
-                <I.Compose />
-              </button>
+              <Tip label={folder ? `New Note in ${folder.name}` : "New Note"} keys={newNoteKeys}>
+                <button className="icon-btn accent" onClick={() => run("note.new")} aria-label="New note">
+                  <I.Compose />
+                </button>
+              </Tip>
             )}
           </div>
         </header>
@@ -376,7 +320,7 @@ export function App() {
               else if (titleMatch) select(titleMatch.id);
             }}
           />
-          {!q && <kbd title="Commands">{keyLabel("⌘K", "Ctrl K")}</kbd>}
+          {!q && <kbd title="Commands">{keysOf("app.commands")}</kbd>}
         </label>
         {canStart && scope !== "flagged" && (
           <button className="start-row" onClick={() => void startFromSearch(true)}>
@@ -413,35 +357,21 @@ export function App() {
             setView("list");
             if (isMobile()) setSelectedId(null);
           }}
-          onDeleted={() => {
-            setSelectedId(null);
-            setView("list");
-          }}
         />
       ) : (
         <section className="editor-pane empty">
           <p className="muted">
             {visible.length ? "Pick a note" : "Nothing here yet"}
             <span className="hide-touch">
-              {visible.length ? ", or press" : ". Press"} {NEW_NOTE_KEYS} to start one.
+              {visible.length ? ", or press" : ". Press"} {newNoteKeys} to start one.
             </span>
           </p>
         </section>
       )}
 
-      {folderMenu && folder && (
-        <FolderMenu
-          folder={folder}
-          anchor={folderMenu}
-          onClose={() => setFolderMenu(null)}
-          onRename={() => setRenaming(true)}
-          onDeleted={() => goTo("all")}
-          onRestored={() => goTo(folder.id)}
-        />
-      )}
+      {folderMenu && folder && <FolderMenu folder={folder} anchor={folderMenu} onClose={() => setFolderMenu(null)} />}
       {showCommands && (
         <CommandBar
-          commands={commands}
           notes={allNotes}
           onOpenNote={(id) => {
             const n = allNotes.find((x) => x.id === id);
@@ -504,73 +434,22 @@ function RenameField({ name, onDone }: { name: string; onDone: (name: string) =>
   );
 }
 
-const INK_NAMES: Record<string, string> = {
-  ultramarine: "Ultramarine",
-  oxblood: "Oxblood",
-  teal: "Teal",
-  plum: "Plum",
-  moss: "Moss",
-  sepia: "Sepia",
-  slate: "Slate",
-  rose: "Rose",
-};
-
-function FolderMenu(props: {
-  folder: LocalFolder;
-  anchor: DOMRect;
-  onClose: () => void;
-  onRename: () => void;
-  onDeleted: () => void;
-  onRestored: () => void;
-}) {
-  const { folder, onClose } = props;
-  const current = folderInk(folder);
+function FolderMenu(props: { folder: LocalFolder; anchor: DOMRect; onClose: () => void }) {
+  const { folder } = props;
   return (
-    <Menu anchor={props.anchor} onClose={onClose} label={`${folder.name} options`} width={248}>
-      <button
-        role="menuitem"
-        className="menu-item"
-        onClick={() => {
-          onClose();
-          props.onRename();
-        }}
-      >
-        <I.Pencil width={16} height={16} /> Rename
-      </button>
-      <div className="menu-caption">Ink</div>
-      <div className="ink-row" role="group" aria-label="Folder ink">
+    <Menu anchor={props.anchor} onClose={props.onClose} label={`${folder.name} options`} width={248}>
+      <MenuItem icon={<I.Pencil width={16} height={16} />} onClick={() => run("folder.rename")}>
+        Rename
+      </MenuItem>
+      <MenuRadioGroup label="Ink" className="ink-row" value={folderInk(folder)} onChange={(ink) => run("folder.ink", ink)}>
         {FOLDER_INKS.map((ink) => (
-          <button
-            key={ink}
-            role="menuitemradio"
-            aria-checked={ink === current}
-            aria-label={INK_NAMES[ink]}
-            title={INK_NAMES[ink]}
-            className="ink-swatch"
-            data-ink={ink}
-            onClick={() => void setFolderColor(folder.id, ink)}
-          />
+          <MenuRadioItem key={ink} value={ink} label={INK_NAMES[ink]} className="ink-swatch" data-ink={ink} />
         ))}
-      </div>
-      <div className="menu-sep" />
-      <button
-        role="menuitem"
-        className="menu-item danger"
-        onClick={async () => {
-          onClose();
-          const { moved, undo } = await deleteFolder(folder.id);
-          props.onDeleted();
-          toast(
-            moved ? `Deleted “${folder.name}”. ${moved} ${moved === 1 ? "note" : "notes"} moved to the Trash.` : `Deleted “${folder.name}”`,
-            async () => {
-              await undo();
-              props.onRestored();
-            },
-          );
-        }}
-      >
-        <I.Trash width={16} height={16} /> Delete folder
-      </button>
+      </MenuRadioGroup>
+      <MenuSeparator />
+      <MenuItem danger icon={<I.Trash width={16} height={16} />} onClick={() => run("folder.delete")}>
+        Delete Folder
+      </MenuItem>
     </Menu>
   );
 }
