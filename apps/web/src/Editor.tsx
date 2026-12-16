@@ -9,7 +9,7 @@ import type { LocalFolder, LocalNote } from "./db";
 import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPinned, setReminder, trashNote } from "./actions";
 import * as I from "./icons";
 import { ListTools, currentItemPriority, type MoveDir, type Priority } from "./listTools";
-import { BlockTools, Highlight, blockSpan, indexAtPos, isHighlighted } from "./blockTools";
+import { BlockTools, Highlight, allHighlighted, blockSpan, indexAtPos, isHighlighted, selectedLines } from "./blockTools";
 import { isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { statsOf } from "./NoteList";
@@ -261,7 +261,9 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
       {editor && !trashed && <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />}
       {editor &&
         menu &&
-        (["listItem", "taskItem"].includes(editor.state.doc.nodeAt(menu.pos)?.type.name ?? "") ? (
+        (menuLines(editor, menu.pos).length > 1 ? (
+          <SelectionMenu editor={editor} {...menu} lines={menuLines(editor, menu.pos)} onClose={closeMenu} />
+        ) : ["listItem", "taskItem"].includes(editor.state.doc.nodeAt(menu.pos)?.type.name ?? "") ? (
           <ItemMenu editor={editor} {...menu} onClose={closeMenu} />
         ) : (
           <BlockMenu editor={editor} {...menu} onClose={closeMenu} />
@@ -544,6 +546,85 @@ function HighlightButton({ editor, pos, run }: { editor: TEditor; pos: number; r
       </span>
       <kbd>{key("⇧⌘E", "Ctrl+Shift+E")}</kbd>
     </button>
+  );
+}
+
+/**
+ * The lines a menu acts on: every line the selection touches, when it spans several
+ * and the menu was opened on one of them (otherwise just the one line, so empty here).
+ */
+function menuLines(editor: TEditor, pos: number): number[] {
+  const { state } = editor;
+  const lines = selectedLines(state);
+  const node = state.doc.nodeAt(pos);
+  if (!node || lines.length < 2) return [];
+  const { from, to } = state.selection;
+  return pos < to && pos + node.nodeSize > from ? lines : [];
+}
+
+/** Options for a selection across several lines: flag or highlight them all. */
+function SelectionMenu({
+  editor,
+  anchor,
+  lines,
+  onClose,
+}: MenuState & { editor: TEditor; lines: number[]; onClose: () => void }) {
+  const { ref, style } = useFloatingMenu(editor, anchor, onClose, 220);
+  const doc = editor.state.doc;
+  const items = lines.filter((p) => ["listItem", "taskItem"].includes(doc.nodeAt(p)?.type.name ?? ""));
+  const flags = items.map((p) => (doc.nodeAt(p)!.attrs.priority as Priority | null) ?? null);
+  const shared = flags.length > 0 && flags.every((f) => f === flags[0]) ? flags[0] : undefined;
+  const on = allHighlighted(doc, lines);
+  const run = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
+  const what = items.length === lines.length ? `${lines.length} items` : `${lines.length} lines`;
+
+  return (
+    <div className="item-menu" ref={ref} style={style} role="menu" aria-label={`Options for ${what}`}>
+      <div className="menu-caption">{what} selected</div>
+      {items.length > 0 && (
+        <div className="flag-row">
+          {FLAGS.map(({ p, label, keys }) => (
+            <button
+              key={p}
+              className={`flag-swatch flag-${p}` + (shared === p ? " on" : "")}
+              onClick={run(() => editor.chain().focus().setItemsPriority(shared === p ? null : p, items).run())}
+              aria-label={`${label} flag on ${items.length} items`}
+              aria-pressed={shared === p}
+              title={`${label} flag (${keys})`}
+            >
+              <I.Flag width={16} height={16} />
+            </button>
+          ))}
+          <button
+            className="flag-swatch flag-none"
+            disabled={flags.every((f) => !f)}
+            onClick={run(() => editor.chain().focus().setItemsPriority(null, items).run())}
+            aria-label="Clear flags"
+            title={`Clear flags (${key("⌥⌘0", "Ctrl+Alt+0")})`}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+      <button
+        role="menuitemcheckbox"
+        aria-checked={on}
+        disabled={!editor.can().toggleLinesHighlight(lines)}
+        onClick={run(() => editor.chain().focus().toggleLinesHighlight(lines).run())}
+      >
+        <span className="menu-with-swatch">
+          <i className={"highlight-swatch" + (on ? " on" : "")} aria-hidden="true" />
+          {on ? "Remove Highlight" : "Highlight All"}
+        </span>
+      </button>
+      <p className="menu-hint">
+        Drag the handle to move them together.
+        {items.length > 0 && items.length < lines.length ? " Flags apply to the list items." : ""}
+      </p>
+    </div>
   );
 }
 
