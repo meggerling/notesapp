@@ -6,6 +6,10 @@ import { settings } from "./settings";
 import { focusPane, nextRow } from "./panes";
 import { ContextMenu } from "./ui";
 import type { ViewPrefs } from "./viewPrefs";
+import { haptic } from "./haptics";
+import { byTouch } from "./motion";
+import { useRowMotion } from "./rowMotion";
+import { RowActions, useRowSwipe, type SwipeAction } from "./rowSwipe";
 import * as I from "./icons";
 
 const statsCache = new Map<string, { body: string; stats: NoteStats }>();
@@ -70,12 +74,30 @@ interface ListProps {
   onClearPicked: () => void;
   /** Right-click or long-press on a note: select it (unless it's one of the selection). */
   onContext: (id: string) => void;
+  /** The note a long-press menu is open for (on a phone, where that doesn't open it). */
+  menuFor: string | null;
+  onMenuClose: () => void;
   menu: ReactNode;
+  /** What's listed (folder, search), so a different list doesn't animate from the last one. */
+  listKey: string;
+  /** Rows can be swiped for Pin, Move and Delete (touch screens, not in the Trash). */
+  swipe: boolean;
+  onSwipeAction: (id: string, action: SwipeAction) => void;
 }
 
 interface RowProps extends ListProps {
   n: LocalNote;
   tabStop: boolean;
+}
+
+/** A row's list item, with the swipe buttons under it while it's swiped. */
+function RowShell({ n, swiped, onChoose, children }: { n: LocalNote; swiped: "lead" | "trail" | null; onChoose: (a: SwipeAction) => void; children: ReactNode }) {
+  return (
+    <li role="none" className={swiped ? "swiping" : undefined}>
+      {swiped && <RowActions side={swiped} pinned={n.pinned} onChoose={onChoose} />}
+      {children}
+    </li>
+  );
 }
 
 export function NoteList(props: ListProps) {
@@ -86,6 +108,9 @@ export function NoteList(props: ListProps) {
   const [cursor, setCursor] = useState<string | null>(null);
   const has = (id: string | null) => !!id && notes.some((n) => n.id === id);
   const stop = has(cursor) ? cursor : has(props.openId) ? props.openId : (notes[0]?.id ?? null);
+
+  useRowMotion(ref, notes.map((n) => n.id).join(" "), props.listKey);
+  const { swiped, choose } = useRowSwipe(ref, props.swipe, props.onSwipeAction);
 
   const pinned = notes.filter((n) => n.pinned);
   const rest = notes.filter((n) => !n.pinned);
@@ -193,9 +218,9 @@ export function NoteList(props: ListProps) {
           )}
           <ul role="none">
             {g.notes.map((n) => (
-              <li key={n.id} role="none">
+              <RowShell key={n.id} n={n} swiped={swiped?.id === n.id ? swiped.side : null} onChoose={(a) => choose(n.id, a)}>
                 <NoteRow {...rowProps(n)} time={dateOf(n)} />
-              </li>
+              </RowShell>
             ))}
           </ul>
         </section>
@@ -208,11 +233,11 @@ export function NoteList(props: ListProps) {
       trigger={list}
       label="Note"
       width={248}
-      onOpen={(target) => {
-        const id = target.closest<HTMLElement>('[role="option"]')?.dataset.noteId;
-        if (!id) return false;
+      onClose={props.onMenuClose}
+      itemAt={(target) => target.closest<HTMLElement>('[role="option"]')?.dataset.noteId ?? null}
+      onOpen={(id) => {
         props.onContext(id);
-        return true;
+        if (byTouch()) haptic.lift();
       }}
       menu={props.menu}
     />
@@ -241,7 +266,7 @@ function NoteRow({ n, time, ...props }: RowProps & { time: number }) {
   const { picked, ...option } = optionProps({ n, ...props });
   const open = n.id === props.openId && !props.picked.size;
   return (
-    <button className={"note-item" + (open ? " selected" : picked ? " picked" : "")} {...option}>
+    <button className={"note-item" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
       <span className="note-title">{noteTitle(n.body)}</span>
       <span className="note-meta">
@@ -259,7 +284,7 @@ function NoteCard({ n, ...props }: RowProps) {
   const { picked, ...option } = optionProps({ n, ...props });
   const open = n.id === props.openId && !props.picked.size;
   return (
-    <button className={"note-card" + (open ? " selected" : picked ? " picked" : "")} {...option}>
+    <button className={"note-card" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
       <span className="note-title">{noteTitle(n.body)}</span>
       <span className="card-snippet">{snippet(n.body, 120) || "Just a title, so far"}</span>

@@ -823,7 +823,76 @@ The original list:
 - Extend `markdownToHtml`/`htmlToText` in `packages/shared` and their tests for every new node and mark (§10).
 - **Done when:** every new format survives a round trip through the MCP tools (Claude edits a note and nothing is lost).
 
-### Phase 5 — iPhone feel and motion pass (≈ 2 weeks)
+### Phase 5 — iPhone feel and motion pass (≈ 2 weeks) — done Dec 16, 2026 (simulator; not yet on a device)
+
+What shipped, and where it differs from the list below:
+
+- **Screens slide like a navigation stack** (`stack.ts`): opening a folder or a note slides the new screen in
+  from the right over 450 ms on iOS's curve, the one under it moving back 30% under a light shade; going back
+  reverses it. Back (the button, a swipe, a note that was moved or deleted) slides first and changes screens
+  when the slide ends, so the note stays drawn while it leaves.
+- **Swipe back from the left edge** (20 px, as in UIKit) on every screen, following the finger. Let go past a
+  third of the way, or flick, and it goes back; otherwise it springs back. The iOS web view's own back swipe is
+  off, so it doesn't fight with this. A swipe from anywhere else (a list item's indent swipe, a row's swipe
+  actions) is left alone.
+- **Large titles:** on a phone the folder's name is a 32 pt title at the top of the list that scrolls away with
+  it; a small one fades into the bar once it's gone, over a hairline. Renaming a folder still happens in the bar.
+- **Bottom bar:** search and a round compose button sit at the bottom of the list, in reach of a thumb; the
+  folders screen has a compose button beside Settings too (the note goes in the folder highlighted there). The compose button at
+  the top is for wide screens only now. The note count stays under the large title rather than in the bottom
+  bar, where Apple Notes puts it: the bar already holds search.
+- **Swipe actions on note rows** (`rowSwipe.tsx`): right shows Pin (Unpin), left shows Move and Delete. Let go
+  past half the buttons and they stay open; swipe most of the way across (55%) to pin or delete at once, with a
+  haptic tick where that starts (Delete then takes the whole row). A tap elsewhere or scrolling closes an open
+  row, and that tap doesn't open a note. Touch only, and not in the Trash. Pinned notes on the shelf have no
+  swipe actions; their long-press menu has Unpin.
+- **Long-press menus no longer open the note on a phone:** the row lifts while its menu is open, and the menu
+  acts on that note. (The menu used to be told about every touch, which also opened notes on a long press;
+  `ContextMenu` now asks what's under the finger without side effects and reports when it really opens.)
+- **Pull to sync** (`pullToSync.ts`, when signed in): the sync icon turns as you pull, ticks at 64 px, and
+  spins while it syncs (at least 0.7 s, so you can see it ran). On iOS the list's own bounce does the stretching.
+- **Sheets** (`ui/sheet.tsx`, Base UI Drawer): **Move to Folder** (new: from a row's swipe, the long-press
+  menu, the note's folder pill and the M key, on a phone or by touch; with a mouse or keyboard M still lists the
+  folders in the ⌘K bar) and **Settings**. On a phone they rise from the bottom with a grabber, follow the finger
+  and flick away; on wide screens they're a panel in the middle. The **Aa panel stays its own non-modal panel**:
+  a modal sheet would take focus from the note and close the keyboard.
+- **Haptics (§6.8):** lift when a long-press menu opens, a tick at the swipe and pull thresholds, warning when
+  notes go to the Trash or are deleted for good (and on Empty Trash). The list grip's lift and ticks, success
+  and the editor's warnings were already in.
+- **Status bar follows the screen** (`@capacitor/status-bar`): light text over the dark folders screen and in
+  dark mode, dark text over paper. The light-mode workaround that kept the folders screen pale on iPhone is gone;
+  it now has the same dark cover as everywhere else, running up under the status bar.
+- **Motion (§4.4)** in `motion.ts`:
+  - Note list rows slide to their new places when the order changes (pin, sort, a note edited to the top) and
+    new rows fade in (`rowMotion.ts`, FLIP over 340 ms); only rows on or near the screen move.
+  - Hiding or showing the sidebar on a Mac or PC slides it, and the panes move with it (a View Transition).
+  - Buttons give a little when pressed (scale 0.97, 120 ms).
+  - Changes the keyboard makes (j/k, a key that pins) happen at once.
+  - Menus, dialogs, toasts and tooltips were already animated in Phase 1.
+- **Reduce Motion:** screens fade instead of sliding, sheets fade, rows and the sidebar change at once, presses
+  don't scale; list re-sorts in a note pause and then swap without sliding (as before).
+- **Slow motion for review:** `localStorage["quill.slowMotion"] = "5"` plays every animation five times slower,
+  CSS transitions and View Transitions included. Hidden on purpose.
+- **Not done:** the Capacitor Keyboard plugin (it would change how the editor follows the keyboard; the sheets
+  use Base UI's keyboard inset instead). View Transitions only for the sidebar; other desktop pane changes are
+  instant, which suits keyboard use.
+- **Tests:** `npm run e2e` is now 11 tests. New phone tests: a note slides in over the list and the edge swipe
+  goes back (and a short or off-edge swipe doesn't); swipe to pin, to Move (the sheet) and all the way to delete;
+  a tap closes an open row; long-press opens the menu without opening the note and Move to… acts on that note;
+  pull to sync against a stand-in server. The command tour waits for the Settings sheet and collects the phone's
+  compose button. A contrast test covers the swipe colours.
+- **Fixes found in the simulator:** row hover styles now apply only where there's a pointer (iOS kept the last
+  tapped row grey), and iOS 26's soft edge under the status bar is off (`MainViewController.swift`): it took its
+  tint from the web view's light background and showed as a grey band in dark mode.
+- **Checked in the browser** (desktop and 375 × 812, with slow motion): the push and pop mid-flight, large and
+  small titles, a swiped row, both sheets, the sidebar slide, no console errors. **In the iOS simulator**
+  (iPhone 17, iOS 27.2, light and dark): opening a note, the edge swipe back, a row's swipe actions, the Move
+  sheet and flicking it away, and the status bar's text over the folders screen, the list and dark mode.
+  **Not checked:** a physical iPhone, so the "done when" below (keyboard open and closed, one-handed use, swipe
+  back mid-animation, 60 fps in Safari's timeline during re-sorts) is still to do; pull to sync against the real
+  server; haptics (the simulator has none).
+
+The original list:
 
 - Push/pop transitions with interactive swipe back; large titles that collapse on scroll; bottom toolbar with
   note count and compose button (one-handed reach), as in Apple Notes.

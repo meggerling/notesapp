@@ -39,8 +39,10 @@ export interface AppActions {
   newFolder(): void;
   /** Starts renaming a folder (the open one by default) in place. */
   renameFolder(id?: string): void;
-  /** The selected notes left this view (trashed, moved, deleted): show the next one. */
-  closeNote(): void;
+  /** Notes left this view (trashed, moved, deleted): if the open one went, show the next. */
+  closeNote(ids?: string[]): void;
+  /** Asks which folder to move these notes to: a sheet by touch, the ⌘K bar otherwise. */
+  chooseFolder(ids: string[]): void;
   setView(patch: Partial<ViewPrefs>): void;
 }
 

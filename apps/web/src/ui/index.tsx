@@ -23,6 +23,7 @@ export {
   MenuSubmenu,
 } from "./menu";
 export { Tip } from "./tooltip";
+export { Sheet, SheetHeader, useCloseSheet } from "./sheet";
 export { isMac, keyLabel } from "../platform";
 
 /** Wraps the app: shared tooltip timing. */

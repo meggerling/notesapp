@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Menu as Base } from "@base-ui/react/menu";
 import { ContextMenu as BaseContext } from "@base-ui/react/context-menu";
 import * as I from "../icons";
@@ -43,22 +43,29 @@ export function Menu(props: {
 
 /**
  * A menu that opens where you right-click (or long-press, on a touch screen) inside `trigger`, which
- * is rendered as is with the menu's handlers added. `onOpen` gets the element that was pressed and
- * says whether there's a menu for it; `menu` is rendered while it's open.
+ * is rendered as is with the menu's handlers added. `itemAt` says what the pressed element is (a
+ * note's id, say), or null where there's no menu; it's asked on every touch, so it only looks.
+ * `onOpen` runs with that item once the menu really opens; `menu` is rendered while it's open.
  */
-export function ContextMenu(props: {
+export function ContextMenu<T>(props: {
   trigger: ReactElement;
   label: string;
   width?: number;
-  onOpen: (target: Element) => boolean;
+  itemAt: (target: Element) => T | null;
+  onOpen: (item: T) => void;
   onClose?: () => void;
   menu: ReactNode;
 }) {
+  const pressed = useRef<T | null>(null);
   const check = (e: { target: EventTarget; preventBaseUIHandler(): void }) => {
-    if (!(e.target instanceof Element) || !props.onOpen(e.target)) e.preventBaseUIHandler();
+    pressed.current = e.target instanceof Element ? props.itemAt(e.target) : null;
+    if (pressed.current === null) e.preventBaseUIHandler();
   };
   return (
-    <BaseContext.Root onOpenChangeComplete={(o) => !o && props.onClose?.()}>
+    <BaseContext.Root
+      onOpenChange={(open) => open && pressed.current !== null && props.onOpen(pressed.current)}
+      onOpenChangeComplete={(o) => !o && props.onClose?.()}
+    >
       <BaseContext.Trigger render={props.trigger} onContextMenu={check} onTouchStart={check} />
       <BaseContext.Portal>
         <BaseContext.Positioner className="menu-positioner" collisionPadding={8}>

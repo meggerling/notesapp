@@ -12,13 +12,13 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Mapping } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
+import { play, reducedMotion } from "./motion";
 
 /** How long moved items stay put, then how long they take to slide (ms). */
 export const HOLD = 700;
 export const SLIDE = 320;
 
 const ITEMS = new Set(["listItem", "taskItem"]);
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 export class ListMotion {
   /** Where each item was on screen before the change now being drawn, by its first paragraph (which moves keep). */
@@ -96,7 +96,7 @@ export class ListMotion {
       const dy = total.get(it.el)! - ((parent && total.get(parent)) ?? 0);
       if (Math.abs(dy) >= 0.5) this.anims.push(this.animate(it.el, dy, hold, Math.abs(dy) === far));
     }
-    this.endsAt = now + hold + (reducedMotion.matches ? 0 : SLIDE);
+    this.endsAt = now + hold + (reducedMotion() ? 0 : SLIDE);
   }
 
   /** Stops every move, leaving items where they really are. */
@@ -108,9 +108,10 @@ export class ListMotion {
   private animate(el: HTMLElement, dy: number, hold: number, lead: boolean): Animation {
     const at = { transform: `translateY(${dy}px)`, zIndex: lead ? 2 : 1 };
     // With reduced motion, items still wait so the change can be seen, then switch places without sliding.
-    if (reducedMotion.matches) return el.animate([at, at], { duration: Math.max(1, hold) });
+    if (reducedMotion()) return play(el, [at, at], { duration: Math.max(1, hold) });
     const duration = hold + SLIDE;
-    return el.animate(
+    return play(
+      el,
       [at, { ...at, offset: hold / duration, easing: "cubic-bezier(0.2, 0, 0, 1)" }, { transform: "none", zIndex: lead ? 2 : 1 }],
       { duration },
     );

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { folderInk, htmlToText, noteTitle } from "@quill/shared";
 import { db, type LocalFolder, type LocalNote } from "./db";
 import { bodyFromSearch, createNote, discardEmptyNotes, discardIfEmpty, renameFolder, type FlaggedItem } from "./actions";
-import { syncStatus } from "./sync";
+import { syncNow, syncStatus } from "./sync";
 import { settings } from "./settings";
 import { isUnread, markSeen, seenStore } from "./seen";
 import { Editor, type Reveal } from "./Editor";
@@ -16,11 +17,17 @@ import { CommandBar } from "./CommandBar";
 import { ShortcutsSheet } from "./ShortcutsSheet";
 import { SelectionSummary } from "./SelectionSummary";
 import { FolderMenuItems, NoteMenuItems, ViewMenuItems } from "./menus";
-import { bindAppKeys, keysOf, run, setAppContext, type AppActions, type BarMode } from "./commands";
+import { bindAppKeys, currentContext, keysOf, run, setAppContext, type AppActions, type BarMode } from "./commands";
 import { syncDesktopMenu } from "./desktopMenu";
 import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
 import { viewPrefs } from "./viewPrefs";
 import { Menu, MenuSeparator, Overlays, Tip, toast, useKeyboardInset } from "./ui";
+import { MoveSheet } from "./MoveSheet";
+import { back as slideBack, edgeSwipe, screenChanged } from "./stack";
+import { byTouch, viewTransition } from "./motion";
+import { usePullToSync } from "./pullToSync";
+import { setStatusBarDark } from "./statusBar";
+import type { SwipeAction } from "./rowSwipe";
 import * as I from "./icons";
 
 /** "all" (Everything) | "notes" (Unfiled) | "flagged" | "assistants" | "trash" | a folder id */
@@ -29,6 +36,11 @@ const isFolder = (s: Scope) => !SMART.has(s);
 type View = "folders" | "list" | "note";
 
 const SIDEBAR_KEY = "quill.sidebarHidden";
+const darkMode = window.matchMedia("(prefers-color-scheme: dark)");
+const onDarkModeChange = (fn: () => void) => {
+  darkMode.addEventListener("change", fn);
+  return () => darkMode.removeEventListener("change", fn);
+};
 const byTitle = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 export function App() {
@@ -52,7 +64,16 @@ export function App() {
   const [renaming, setRenaming] = useState(false);
   const [namingFolder, setNamingFolder] = useState(false);
   const [reveal, setReveal] = useState<Reveal | null>(null);
+  /** On a phone, the note a long-press menu is open for: its commands act on it without opening it. */
+  const [menuNote, setMenuNote] = useState<string | null>(null);
+  /** Notes being moved with the Move to Folder sheet. */
+  const [moving, setMoving] = useState<string[] | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const appRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const largeTitleRef = useRef<HTMLDivElement>(null);
+  const pullRef = useRef<HTMLDivElement>(null);
+  const dark = useSyncExternalStore(onDarkModeChange, () => darkMode.matches);
   const account = useSyncExternalStore(settings.subscribe, settings.get);
   const syncState = useSyncExternalStore(syncStatus.subscribe, syncStatus.get);
   const seen = useSyncExternalStore(seenStore.subscribe, seenStore.get);
@@ -125,7 +146,8 @@ export function App() {
     return new Set(still.length >= 2 ? still : []);
   }, [picked, visible]);
   const multi = pickedSet.size >= 2;
-  const targets = multi ? visible.filter((n) => pickedSet.has(n.id)) : selected ? [selected] : [];
+  const menuTarget = menuNote ? allNotes.find((n) => n.id === menuNote) : undefined;
+  const targets = menuTarget ? [menuTarget] : multi ? visible.filter((n) => pickedSet.has(n.id)) : selected ? [selected] : [];
 
   // On wide screens keep a note open.
   useEffect(() => {
@@ -163,6 +185,42 @@ export function App() {
     },
     [selectedId],
   );
+
+  // ---- Phone screens (stack.ts): a deeper screen slides in over the last, going back slides it away. ----
+  const shownView = useRef(view);
+  useLayoutEffect(() => {
+    const from = shownView.current;
+    shownView.current = view;
+    if (appRef.current && from !== view) screenChanged(appRef.current, from, view);
+  }, [view]);
+
+  /** Goes back to `to`. On a phone the screen slides away first, then `commit` changes it. */
+  const popTo = (to: View, commit: () => void, speed = 0) => {
+    if (appRef.current && isMobile() && view !== to) slideBack(appRef.current, view, to, commit, speed);
+    else commit();
+  };
+  /** Leaves the open note for the list. */
+  const leaveNote = () => {
+    if (selectedId) void discardIfEmpty(selectedId);
+    setView("list");
+    if (isMobile()) setSelectedId(null);
+  };
+  const goBack = (from: View, speed = 0) => {
+    if (from === "note") popTo("list", leaveNote, speed);
+    else if (from === "list") popTo("folders", () => setView("folders"), speed);
+  };
+  // Swipe from the left edge to go back, on a phone.
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const goBackRef = useRef(goBack);
+  goBackRef.current = goBack;
+  useEffect(() => {
+    const app = appRef.current;
+    return app ? edgeSwipe(app, () => viewRef.current, (from, speed) => goBackRef.current(from, speed)) : undefined;
+  }, []);
+
+  // The status bar's text stays readable over the screen under it (the dark cover of the folders).
+  useEffect(() => setStatusBarDark(dark || (isMobile() && view === "folders")), [dark, view]);
 
   // Every note opened goes on the Back/Forward trail, except when Back or Forward opened it.
   useEffect(() => {
@@ -333,11 +391,16 @@ export function App() {
         searchRef.current?.select();
       });
     },
-    toggleSidebar: () =>
-      setSidebarHidden((h) => {
-        localStorage.setItem(SIDEBAR_KEY, h ? "0" : "1");
-        return !h;
-      }),
+    toggleSidebar: () => {
+      const toggle = () =>
+        setSidebarHidden((h) => {
+          localStorage.setItem(SIDEBAR_KEY, h ? "0" : "1");
+          return !h;
+        });
+      // The panes slide to their new places (a view transition; see styles.css).
+      if (isMobile()) toggle();
+      else viewTransition(() => flushSync(toggle));
+    },
     back: () => step(-1),
     forward: () => step(1),
     renameFolder: (id) => {
@@ -349,17 +412,28 @@ export function App() {
       setSidebarHidden(false);
       setView("folders");
     },
-    closeNote: () => {
+    closeNote: (ids) => {
+      const gone = new Set(ids ?? targets.map((n) => n.id));
+      // Only when the open note (or one of the selection) is among the ones that left: a note swiped
+      // away in the list, or deleted from its long-press menu, leaves the open one open.
+      const open = multi ? [...pickedSet] : selectedId ? [selectedId] : [];
+      if (!open.some((id) => gone.has(id))) return;
       // Show the note after the ones that went (or before, at the end of the list), as Apple Notes does.
-      const gone = new Set(targets.map((n) => n.id));
       const order = visible.map((n) => n.id);
       const at = order.findIndex((id) => gone.has(id));
       const next = order.slice(Math.max(at, 0)).find((id) => !gone.has(id)) ?? order.slice(0, Math.max(at, 0)).reverse().find((id) => !gone.has(id));
       setPicked([]);
-      if (isMobile()) {
-        setSelectedId(null);
-        setView("list");
-      } else setSelectedId(next ?? null);
+      if (isMobile())
+        popTo("list", () => {
+          setSelectedId(null);
+          setView("list");
+        });
+      else setSelectedId(next ?? null);
+    },
+    chooseFolder: (ids) => {
+      // By touch, a sheet of folders; with a keyboard or mouse, the ⌘K bar lists them.
+      if (isMobile() || byTouch()) setMoving(ids);
+      else setBar({ command: "note.moveTo" });
     },
     setView: (patch) => viewPrefs.set(scope, patch),
   };
@@ -387,10 +461,35 @@ export function App() {
   const newNoteKeys = keysOf("note.new");
   const showListMenu = !!folder || scope !== "flagged";
 
+  // Pull the list down to sync (when there's an account to sync with).
+  usePullToSync(listScrollRef, pullRef, !!account.token && !account.offline, syncNow);
+
+  // On a phone the list's big title scrolls up under the bar, and a small one shows there instead.
+  useEffect(() => {
+    const root = listScrollRef.current;
+    const title = largeTitleRef.current;
+    const pane = root?.closest(".list-pane");
+    if (!root || !title || !pane) return;
+    const io = new IntersectionObserver(([e]) => pane.toggleAttribute("data-scrolled", !e.isIntersecting), { root, threshold: 0 });
+    io.observe(title);
+    return () => io.disconnect();
+  }, []);
+  // Each folder's list starts at the top.
+  useLayoutEffect(() => {
+    listScrollRef.current?.scrollTo({ top: 0 });
+  }, [scope]);
+
+  /** A note row's swipe actions: Pin, Move and Delete act on that note, open or not. */
+  const swipeAction = (id: string, action: SwipeAction) => {
+    const note = allNotes.find((n) => n.id === id);
+    if (!note) return;
+    run(action === "pin" ? "note.pin" : action === "move" ? "note.moveTo" : "note.trash", undefined, { ...currentContext(), targets: [note] });
+  };
+
   const ink = folder ? folderInk(folder) : undefined;
 
   return (
-    <div className="app" data-view={view} data-ink={ink} data-sidebar={sidebarHidden ? "hidden" : undefined}>
+    <div className="app" ref={appRef} data-view={view} data-ink={ink} data-sidebar={sidebarHidden ? "hidden" : undefined}>
       <Sidebar
         scope={scope}
         folders={folders}
@@ -408,7 +507,7 @@ export function App() {
 
       <section className="list-pane" aria-label={scopeName}>
         <header className="list-header">
-          <button className="icon-btn mobile-only back" onClick={() => setView("folders")} aria-label="Folders">
+          <button className="icon-btn mobile-only back" onClick={() => goBack("list")} aria-label="Folders">
             <I.Back /> <span>Folders</span>
           </button>
           <Tip label={sidebarHidden ? "Show Sidebar" : "Hide Sidebar"} keys={keysOf("view.sidebar")}>
@@ -458,43 +557,50 @@ export function App() {
               )
             ) : (
               <Tip label={folder ? `New Note in ${folder.name}` : "New Note"} keys={newNoteKeys}>
-                <button className="icon-btn accent" onClick={() => run("note.new")} aria-label="New note" data-command="note.new">
+                <button className="icon-btn accent desktop-only" onClick={() => run("note.new")} aria-label="New note" data-command="note.new">
                   <I.Compose />
                 </button>
               </Tip>
             )}
           </div>
         </header>
-        <label className="search">
-          <I.Search />
-          <input
-            ref={searchRef}
-            type="search"
-            data-command="app.search"
-            enterKeyHint={canStart ? "go" : "search"}
-            placeholder={scope === "trash" ? "Search the Trash" : scope === "flagged" ? "Search flagged items" : "Search or start a note"}
-            aria-label={scope === "trash" ? "Search the Trash" : "Search or start a note"}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                // A second Escape (or the first, on an empty field) goes back to the list.
-                if (!query) focusPane("list");
-                setQuery("");
-              }
-              if (e.key === "ArrowDown" && !e.shiftKey && focusPane("list")) e.preventDefault();
-              if (e.key !== "Enter" || !q || scope === "flagged") return;
-              e.preventDefault();
-              if (canStart) void startFromSearch(!(e.metaKey || e.ctrlKey));
-              else if (titleMatch) select(titleMatch.id);
-            }}
-          />
-          {!q && (
-            <button className="kbd-btn hide-touch" onClick={() => run("app.commands")} aria-label="Commands" title="Commands" data-command="app.commands">
-              <kbd>{keysOf("app.commands")}</kbd>
+        <div className="list-bottom">
+          <label className="search">
+            <I.Search />
+            <input
+              ref={searchRef}
+              type="search"
+              data-command="app.search"
+              enterKeyHint={canStart ? "go" : "search"}
+              placeholder={scope === "trash" ? "Search the Trash" : scope === "flagged" ? "Search flagged items" : "Search or start a note"}
+              aria-label={scope === "trash" ? "Search the Trash" : "Search or start a note"}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  // A second Escape (or the first, on an empty field) goes back to the list.
+                  if (!query) focusPane("list");
+                  setQuery("");
+                }
+                if (e.key === "ArrowDown" && !e.shiftKey && focusPane("list")) e.preventDefault();
+                if (e.key !== "Enter" || !q || scope === "flagged") return;
+                e.preventDefault();
+                if (canStart) void startFromSearch(!(e.metaKey || e.ctrlKey));
+                else if (titleMatch) select(titleMatch.id);
+              }}
+            />
+            {!q && (
+              <button className="kbd-btn hide-touch" onClick={() => run("app.commands")} aria-label="Commands" title="Commands" data-command="app.commands">
+                <kbd>{keysOf("app.commands")}</kbd>
+              </button>
+            )}
+          </label>
+          {scope !== "trash" && (
+            <button className="compose-btn mobile-only" onClick={() => run("note.new")} aria-label={folder ? `New note in ${folder.name}` : "New note"} data-command="note.new">
+              <I.Compose />
             </button>
           )}
-        </label>
+        </div>
         {canStart && scope !== "flagged" && (
           <button className="start-row" onClick={() => void startFromSearch(true)}>
             <I.Plus width={16} height={16} />
@@ -506,34 +612,48 @@ export function App() {
             <kbd>↵</kbd>
           </button>
         )}
-        {scope === "flagged" ? (
-          <FlaggedView notes={allNotes.filter((n) => n.trashedAt === null)} folders={folders} terms={terms} onOpen={openFlagged} />
-        ) : visible.length ? (
-          <NoteList
-            notes={visible}
-            label={scopeName}
-            openId={selectedId}
-            picked={pickedSet}
-            view={prefs}
-            onPick={pick}
-            onEnter={(id) => {
-              if (id !== selectedId || pickedSet.size) select(id);
-              if (!isMobile()) id === selectedId ? focusPane("editor") : focusEditorSoon();
-            }}
-            onSelectAll={() => visible.length >= 2 && setPicked(visible.map((n) => n.id))}
-            onClearPicked={clearPicked}
-            onContext={(id) => !pickedSet.has(id) && select(id)}
-            menu={<NoteMenuItems />}
-            showFolder={!folder && scope !== "notes"}
-            folders={folders}
-            seen={seen}
-          />
-        ) : (
-          <div className="note-list">
-            <p className="list-empty">{emptyText(scope, !!q)}</p>
+        <div className="list-scroll" ref={listScrollRef}>
+          <div className="pull-sync" ref={pullRef} aria-hidden="true">
+            <I.Sync />
           </div>
-        )}
-        {scope === "trash" && <p className="list-footnote">Notes are deleted permanently after 30 days.</p>}
+          <div className="large-title" ref={largeTitleRef} aria-hidden="true">
+            <span className="large-title-text">{scopeName}</span>
+            <span className="muted">{countLabel}</span>
+          </div>
+          {scope === "flagged" ? (
+            <FlaggedView notes={allNotes.filter((n) => n.trashedAt === null)} folders={folders} terms={terms} onOpen={openFlagged} />
+          ) : visible.length ? (
+            <NoteList
+              notes={visible}
+              label={scopeName}
+              openId={selectedId}
+              picked={pickedSet}
+              view={prefs}
+              onPick={pick}
+              onEnter={(id) => {
+                if (id !== selectedId || pickedSet.size) select(id);
+                if (!isMobile()) id === selectedId ? focusPane("editor") : focusEditorSoon();
+              }}
+              onSelectAll={() => visible.length >= 2 && setPicked(visible.map((n) => n.id))}
+              onClearPicked={clearPicked}
+              onContext={(id) => (isMobile() ? setMenuNote(id) : !pickedSet.has(id) && select(id))}
+              onMenuClose={() => setMenuNote(null)}
+              menuFor={menuNote}
+              menu={<NoteMenuItems />}
+              listKey={`${scope}|${q}`}
+              swipe={scope !== "trash"}
+              onSwipeAction={swipeAction}
+              showFolder={!folder && scope !== "notes"}
+              folders={folders}
+              seen={seen}
+            />
+          ) : (
+            <div className="note-list">
+              <p className="list-empty">{emptyText(scope, !!q)}</p>
+            </div>
+          )}
+          {scope === "trash" && <p className="list-footnote">Notes are deleted permanently after 30 days.</p>}
+        </div>
       </section>
 
       {multi ? (
@@ -545,11 +665,7 @@ export function App() {
           folders={folders}
           backLabel={scopeName}
           reveal={reveal?.noteId === selected.id ? reveal : null}
-          onBack={() => {
-            void discardIfEmpty(selected.id);
-            setView("list");
-            if (isMobile()) setSelectedId(null);
-          }}
+          onBack={() => goBack("note")}
         />
       ) : (
         <section className="editor-pane empty">
@@ -588,6 +704,7 @@ export function App() {
           onClose={() => setBar(null)}
         />
       )}
+      {moving && <MoveSheet notes={allNotes.filter((n) => moving.includes(n.id))} folders={folders} onClose={() => setMoving(null)} />}
       <ShortcutsSheet open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       {showSettings && (
         <SettingsSheet

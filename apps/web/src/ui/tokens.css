@@ -47,6 +47,11 @@
   --highlight: #fff1a6;
   --find: #ffe066;
   --find-current: #ffb238;
+  /* A note row's swipe actions: white on each, as iOS (the same in both modes). */
+  --swipe-pin: #a35f00;
+  --swipe-move: #2d47d6;
+  --swipe-delete: #c8361f;
+  --on-swipe: #ffffff;
   color-scheme: light;
 }
 
@@ -65,6 +70,10 @@
     --highlight: rgba(250, 204, 21, 0.26);
     --find: rgba(250, 204, 21, 0.34);
     --find-current: rgba(255, 159, 28, 0.7);
+    --swipe-pin: #a35f00;
+    --swipe-move: #2d47d6;
+    --swipe-delete: #c8361f;
+    --on-swipe: #ffffff;
     --wash: rgba(140, 158, 255, 0.15);
     --hover: rgba(255, 255, 255, 0.06);
     --danger: #ff6b57;
@@ -112,30 +121,6 @@
   --select: rgba(255, 255, 255, 0.11);
   --on-accent: #10131f;
   --focus-ring: #8c9eff;
-}
-/*
- * On iPhone in light mode, the status bar's dark text would sit on the cover, and the app can't
- * change it without a native plugin, so the folders screen stays light there.
- */
-@media (max-width: 767px) and (prefers-color-scheme: light) {
-  html.native .sidebar {
-    --text: #171b2c;
-    --muted: #6a6e7c;
-    --hover: rgba(23, 27, 44, 0.05);
-    --line: #e5e4de;
-    --accent: #2d47d6;
-    --ink-ultramarine: #2d47d6;
-    --ink-oxblood: #9b2c3a;
-    --ink-teal: #0c717a;
-    --ink-plum: #7a3f98;
-    --ink-moss: #4d7a2e;
-    --ink-sepia: #8a5a2b;
-    --ink-slate: #4a5568;
-    --ink-rose: #b4235a;
-    --select: var(--wash);
-    --on-accent: #ffffff;
-    --focus-ring: #2d47d6;
-  }
 }
 
 /* The open folder's ink becomes the accent: checkboxes, the caret, buttons. */

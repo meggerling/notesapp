@@ -95,7 +95,6 @@ function ratio(tokens: Tokens, fg: string, bg: string, base = "--paper"): number
 const paper = block(":root");
 const midnight = { ...paper, ...block(":root", "@media (prefers-color-scheme: dark)") };
 const sidebar = block(".sidebar");
-const nativeSidebar = block("html.native .sidebar", "@media (max-width: 767px) and (prefers-color-scheme: light)");
 
 const INKS = ["ultramarine", "oxblood", "teal", "plum", "moss", "sepia", "slate", "rose"].map((i) => `--ink-${i}`);
 const PAGES = ["--paper", "--desk", "--surface"];
@@ -128,6 +127,10 @@ const pagePairs: Pair[] = [
     [f, "--paper", UI],
     [f, "--desk", UI],
   ]),
+  // A swiped note row's Pin, Move and Delete buttons.
+  ["--on-swipe", "--swipe-pin", TEXT],
+  ["--on-swipe", "--swipe-move", TEXT],
+  ["--on-swipe", "--swipe-delete", TEXT],
 ];
 
 const coverPairs: Pair[] = [
@@ -137,14 +140,6 @@ const coverPairs: Pair[] = [
   ["--focus-ring", "--cover", UI],
   ["--text", "--select", TEXT], // the selected folder
   ...INKS.map((ink): Pair => [ink, "--cover", UI]), // folder dots
-];
-
-const nativePairs: Pair[] = [
-  ["--text", "--desk", TEXT],
-  ["--muted", "--desk", TEXT],
-  ["--accent", "--desk", TEXT],
-  ["--focus-ring", "--desk", UI],
-  ["--text", "--select", TEXT],
 ];
 
 function check(name: string, tokens: Tokens, pairs: Pair[], base?: string) {
@@ -161,7 +156,6 @@ check("Paper: page colours", paper, pagePairs);
 check("Midnight: page colours", midnight, pagePairs);
 check("Paper: sidebar cover", { ...paper, ...sidebar }, coverPairs, "--cover");
 check("Midnight: sidebar cover", { ...midnight, ...sidebar }, coverPairs, "--cover");
-check("iPhone, light: folders screen", { ...paper, ...nativeSidebar, "--select": paper["--wash"] }, nativePairs, "--desk");
 
 test("every token block declares the same colours in Paper and Midnight", () => {
   const dark = block(":root", "@media (prefers-color-scheme: dark)");

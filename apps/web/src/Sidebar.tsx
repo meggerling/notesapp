@@ -7,7 +7,7 @@ import { syncNow, syncStatus, type SyncState } from "./sync";
 import * as I from "./icons";
 import { ContextMenu, Tip } from "./ui";
 import { focusPane, isMobile, nextRow } from "./panes";
-import { keysOf } from "./commands";
+import { keysOf, run } from "./commands";
 
 export type Scope = string;
 
@@ -136,21 +136,23 @@ export function Sidebar(props: {
         trigger={tree}
         label="Folder"
         width={248}
-        onOpen={(target) => {
-          const row = target.closest<HTMLElement>("[data-folder]");
-          if (!row) return false;
-          props.onFolderMenu(row.dataset.scope!);
-          return true;
-        }}
+        itemAt={(target) => target.closest<HTMLElement>("[data-folder]")?.dataset.scope ?? null}
+        onOpen={props.onFolderMenu}
         menu={props.folderMenu}
       />
       <footer className="sidebar-footer">
         <SyncDrop onSignIn={props.onSignIn} />
-        <Tip label="Settings" keys={keysOf("app.settings")}>
-          <button className="icon-btn" onClick={props.onSettings} aria-label="Settings" data-command="app.settings">
-            <I.Gear />
+        <span className="toolbar-group">
+          <Tip label="Settings" keys={keysOf("app.settings")}>
+            <button className="icon-btn" onClick={props.onSettings} aria-label="Settings" data-command="app.settings">
+              <I.Gear />
+            </button>
+          </Tip>
+          {/* On a phone, a new note from the folders too, in reach of a thumb (Apple Notes). */}
+          <button className="compose-btn mobile-only" onClick={() => run("note.new")} aria-label="New note" data-command="note.new">
+            <I.Compose />
           </button>
-        </Tip>
+        </span>
       </footer>
     </nav>
   );

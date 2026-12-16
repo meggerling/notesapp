@@ -20,6 +20,7 @@ import { isMobile } from "../panes";
 import { lastUndo, remember, runUndo } from "../undo";
 import { SORT_NAMES, type SortBy } from "../viewPrefs";
 import { confirmDialog, toast } from "../ui";
+import { haptic } from "../haptics";
 import * as I from "../icons";
 import type { Command, CommandContext } from "./registry";
 import type { Scope } from "../Sidebar";
@@ -101,8 +102,8 @@ export const appCommands: Command[] = [
         .filter((f) => !one(ctx) || (f?.id ?? null) !== ctx.targets[0].folderId)
         .map((f) => ({ arg: f?.id ?? null, title: `Move ${noun(ctx)} to ${f?.name ?? "Unfiled"}`, icon: dot(f ? folderInk(f) : undefined) })),
     run: async (ctx, arg) => {
-      // No folder given (the M key, the menu): ask which.
-      if (arg === undefined) return ctx.app.commandBar({ command: "note.moveTo" });
+      // No folder given (the M key, a menu, a swipe): ask which.
+      if (arg === undefined) return ctx.app.chooseFolder(ids(ctx));
       const to = arg as string | null;
       const moving = ctx.targets.filter((n) => n.folderId !== to);
       if (!moving.length) return;
@@ -111,7 +112,7 @@ export const appCommands: Command[] = [
         (id) => moveNote(id, to),
       );
       // Notes moved out of the folder you're looking at leave the list: show the next one.
-      if ((ctx.folder && ctx.folder.id !== to) || (ctx.scope === "notes" && to !== null)) ctx.app.closeNote();
+      if ((ctx.folder && ctx.folder.id !== to) || (ctx.scope === "notes" && to !== null)) ctx.app.closeNote(moving.map((n) => n.id));
       const name = folderName(ctx, to);
       toast(moving.length > 1 ? `Moved ${moving.length} notes to ${name}` : `Moved to ${name}`, undo);
     },
@@ -164,7 +165,8 @@ export const appCommands: Command[] = [
     when: live,
     run: async (ctx) => {
       const undo = await forEach(ids(ctx), trashNote);
-      ctx.app.closeNote();
+      haptic.warning();
+      ctx.app.closeNote(ids(ctx));
       toast(ctx.targets.length > 1 ? `Moved ${ctx.targets.length} notes to the Trash` : "Moved to the Trash", undo);
     },
   },
@@ -178,7 +180,7 @@ export const appCommands: Command[] = [
     when: trashed,
     run: async (ctx) => {
       const undo = await forEach(ids(ctx), restoreNote);
-      ctx.app.closeNote();
+      ctx.app.closeNote(ids(ctx));
       toast(ctx.targets.length > 1 ? `Recovered ${ctx.targets.length} notes` : `Recovered “${noteTitle(ctx.targets[0].body)}”`, undo);
     },
   },
@@ -203,7 +205,8 @@ export const appCommands: Command[] = [
       });
       if (!ok) return;
       for (const id of ids(ctx)) void deleteForever(id);
-      ctx.app.closeNote();
+      haptic.warning();
+      ctx.app.closeNote(ids(ctx));
     },
   },
   {
@@ -221,7 +224,9 @@ export const appCommands: Command[] = [
         confirmLabel: "Empty Trash",
         destructive: true,
       });
-      if (ok) void emptyTrash();
+      if (!ok) return;
+      haptic.warning();
+      void emptyTrash();
     },
   },
 

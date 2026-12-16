@@ -89,6 +89,24 @@ async function collect(page, seen) {
 }
 
 const row = (page, title) => page.locator(`[role="option"][data-title="${title}"]`);
+/** On a phone, waits for a screen to finish sliding in or out (stack.ts). */
+const settled = (page) => page.waitForFunction(() => !document.querySelector(".app > [data-stack]"));
+/** A finger on a phone (CDP touch events): `drag` moves it from one point to another in steps. */
+async function finger(context, page) {
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  return {
+    touch,
+    async drag([x0, y0], [x1, y1], steps = 8, pause = 16) {
+      await touch("touchStart", x0, y0);
+      for (let i = 1; i <= steps; i++) {
+        await touch("touchMove", x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps);
+        await page.waitForTimeout(pause);
+      }
+      await touch("touchEnd");
+    },
+  };
+}
 /** Clicks something that opens a menu, and waits for the menu. */
 const openMenu = async (page, target, options) => {
   await target.click(options);
@@ -216,14 +234,18 @@ async function tourDesktop(page, seen) {
   await collect(page, seen);
   await closeMenus(page);
 
-  // Settings.
+  // Settings (a sheet, which opens a moment after it's asked for).
   await page.locator('[data-command="app.settings"]').click();
+  await page.waitForSelector('.sheet [data-command="app.shortcuts"]');
   await collect(page, seen);
   await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
 }
 
 async function tourPhone(page, seen) {
+  await collect(page, seen); // the compose button by the search field
   await row(page, "Packing").click();
+  await settled(page);
   await page.locator(".ProseMirror li p", { hasText: "Passport" }).click();
   await collect(page, seen); // the format bar's Undo and Redo, for touch screens
 }
@@ -590,6 +612,7 @@ test("on a phone: swipe to indent and outdent, long-press a checkbox to drag", a
     await createNote(null, `<h1>Errands</h1><ul data-type="taskList">${["Post office", "Bank", "Pharmacy", "Hardware"].map(item).join("")}</ul>`);
   });
   await row(page, "Errands").click();
+  await settled(page);
   const cdp = await context.newCDPSession(page);
   const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
   const box = async (t) => page.locator(".editor-pane .ProseMirror li p").filter({ hasText: new RegExp(`^${t}$`) }).boundingBox();
@@ -669,6 +692,152 @@ test("every format survives a round trip through Markdown, as the MCP tools send
   assert.equal(result.again, result.md, "and its Markdown doesn't change");
   for (const bit of ["**light**", "*really*", "~~heavy~~", "`x*y`", "<u>under</u>", "==bright==", "[a **link**](https://example.com/a_b)", "> Said & done", "```js", "---", "3. Three", "- [ ] Passport", "  - [x] 🔴 Charger", "snake_case"])
     assert.ok(result.md.includes(bit), `Markdown has ${bit}`);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: a note slides in, and a swipe from the left edge takes it away", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const view = () => page.$eval(".app", (a) => a.dataset.view);
+  const { drag } = await finger(context, page);
+
+  // Opening a note slides it in over the list, which shifts left under a shade.
+  await row(page, "Ideas").click();
+  const during = await page.evaluate(() => ({
+    top: document.querySelector('.editor-pane[data-stack="top"]') !== null,
+    under: document.querySelector('.list-pane[data-stack="under"] .stack-shade') !== null,
+  }));
+  assert.deepEqual(during, { top: true, under: true }, "the note slides in over the list");
+  await settled(page);
+  assert.equal(await view(), "note");
+
+  // A short pull from the edge springs back.
+  await drag([4, 420], [70, 422]);
+  await settled(page);
+  assert.equal(await view(), "note", "a short swipe changes nothing");
+  // Far enough, and it goes back to the list.
+  await drag([4, 420], [300, 425]);
+  await settled(page);
+  assert.equal(await view(), "list", "swiped back to the list");
+  assert.equal(await page.locator(".editor-pane:not(.empty)").count(), 0, "the note closed");
+  // And again, to the folders.
+  await drag([4, 420], [300, 425]);
+  await settled(page);
+  assert.equal(await view(), "folders", "swiped back to the folders");
+  // A swipe that starts away from the edge isn't a back swipe.
+  await page.locator('[data-scope="notes"]').click();
+  await settled(page);
+  await drag([120, 420], [380, 425]);
+  await settled(page);
+  assert.equal(await view(), "list", "only from the edge");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: swipe a note to pin, move or delete it", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const { drag, touch } = await finger(context, page);
+  const middle = async (title) => {
+    const b = await row(page, title).boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const note = (title) =>
+    page.evaluate(async (title) => {
+      const { db } = await import("/src/db.ts");
+      const n = (await db.notes.toArray()).find((n) => n.body.includes(`<h1>${title}</h1>`));
+      return { pinned: n.pinned, folderId: n.folderId, trashed: n.trashedAt !== null };
+    }, title);
+
+  // All the way right pins it.
+  let [x, y] = await middle("Ideas");
+  await drag([x - 120, y], [x + 160, y]);
+  await page.waitForFunction(() => document.querySelector('.shelf [data-title="Ideas"]'));
+  assert.equal((await note("Ideas")).pinned, true, "pinned");
+  assert.equal(await page.$eval(".app", (a) => a.dataset.view), "list", "and the note didn't open");
+
+  // Part way left shows Move and Delete, and stays open; Move asks which folder, in a sheet.
+  [x, y] = await middle("Packing");
+  await drag([x + 100, y], [x - 30, y]);
+  await page.waitForSelector(".row-actions.trail .row-act.move");
+  await page.waitForTimeout(400);
+  await page.locator(".row-act.move").tap();
+  await page.waitForSelector('.sheet[aria-label="Move to Folder"]');
+  await page.locator(".sheet .choice-row", { hasText: "Recipes" }).tap();
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
+  const recipes = await page.evaluate(async () => (await (await import("/src/db.ts")).db.folders.toArray()).find((f) => f.name === "Recipes").id);
+  assert.equal((await note("Packing")).folderId, recipes, "moved to Recipes");
+
+  // A tap elsewhere closes an open row without opening anything.
+  [x, y] = await middle("Pancakes");
+  await drag([x + 100, y], [x - 30, y]);
+  await page.waitForSelector(".row-actions.trail");
+  await page.waitForTimeout(400);
+  const [bx, by] = await middle("Packing");
+  await touch("touchStart", bx, by);
+  await touch("touchEnd");
+  await page.waitForFunction(() => !document.querySelector(".row-actions"));
+  assert.equal(await page.$eval(".app", (a) => a.dataset.view), "list", "the tap only closed the row");
+
+  // A swipe isn't a press: no row is left marked for a menu.
+  assert.equal(await page.locator(".pressed").count(), 0, "no row marked by a swipe");
+
+  // A long press opens the note's menu without opening the note; its Move to… asks in a sheet.
+  [x, y] = await middle("Bread");
+  await touch("touchStart", x, y);
+  await page.waitForSelector('[role="menu"]');
+  await touch("touchEnd");
+  assert.equal(await page.locator('.pressed[data-title="Bread"]').count(), 1, "the pressed row lifts");
+  assert.equal(await page.$eval(".app", (a) => a.dataset.view), "list", "the note stays closed");
+  await page.locator('[role="menu"] [data-command="note.moveTo"]').tap();
+  await page.waitForSelector('.sheet[aria-label="Move to Folder"]');
+  assert.equal(await page.locator(".sheet .sheet-sub").textContent(), "“Bread”", "for the pressed note");
+  await page.locator(".sheet .choice-row", { hasText: "Unfiled" }).tap();
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
+  assert.equal((await note("Bread")).folderId, null, "moved out of Recipes");
+  assert.equal(await page.locator(".pressed").count(), 0, "and the row settles");
+
+  // All the way left deletes it.
+  [x, y] = await middle("Pancakes");
+  await drag([x + 120, y], [x - 200, y]);
+  await page.waitForFunction(() => !document.querySelector('[data-title="Pancakes"]'));
+  assert.equal((await note("Pancakes")).trashed, true, "in the Trash");
+  await page.waitForSelector(".toast");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: pull the list down to sync", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  // A stand-in server, so there's an account to sync with.
+  let pulls = 0;
+  await page.route("**/api/**", (route) => {
+    const req = route.request();
+    if (req.url().includes("/api/sync") && req.method() === "GET") {
+      pulls++;
+      return route.fulfill({ json: { folders: [], notes: [], cursor: 1 } });
+    }
+    if (req.url().includes("/api/sync")) return route.fulfill({ json: { rejected: { folders: [], notes: [] }, cursor: 1 } });
+    return route.fulfill({ json: {} });
+  });
+  await page.evaluate(async () => (await import("/src/settings.ts")).settings.set({ token: "test", localOnly: false }));
+  await page.waitForFunction(() => document.querySelector(".pull-sync")?.dataset.state === "idle");
+  await page.waitForTimeout(500);
+  const before = pulls;
+
+  const { drag } = await finger(context, page);
+  const b = await page.locator(".list-scroll").boundingBox();
+  // A short pull does nothing.
+  await drag([200, b.y + 40], [200, b.y + 90]);
+  await page.waitForTimeout(300);
+  assert.equal(pulls, before, "a short pull doesn't sync");
+  // A long one syncs, with the icon spinning while it does.
+  await drag([200, b.y + 40], [200, b.y + 260], 10);
+  await page.waitForFunction(() => document.querySelector(".pull-sync")?.dataset.state === "syncing");
+  await page.waitForFunction(() => document.querySelector(".pull-sync")?.dataset.state === "idle");
+  assert.ok(pulls > before, "pulled from the server");
+
   assert.deepEqual(errors, []);
   await context.close();
 });

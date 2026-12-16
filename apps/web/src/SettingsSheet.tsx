@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { settings } from "./settings";
-import { confirmDialog } from "./ui";
+import { Sheet, SheetHeader, confirmDialog } from "./ui";
 import { keysOf, run } from "./commands";
 import {
   type AccountUser,
@@ -32,95 +32,88 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
   }
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
-        <header className="sheet-header">
-          <h2>Settings</h2>
-          <button className="text-btn" onClick={onClose}>
-            Done
-          </button>
-        </header>
+    <Sheet label="Settings" onClose={onClose}>
+      <SheetHeader title="Settings" />
 
-        <section className="sheet-section">
-          <h3>Account</h3>
-          {signedIn ? (
-            <>
-              <p className="account-line">
-                Signed in as <strong>{s.username}</strong>
-                {s.appleAccount && <span className="muted"> with Apple</span>}
-                <span className="muted"> · {host}</span>
-              </p>
-              <label className="switch-row">
-                <span>
-                  Work Offline
-                  <small>Pause syncing. Changes are kept on this device and upload when you turn this off.</small>
-                </span>
-                <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} data-command="sync.offline" />
-              </label>
-              {!s.appleAccount && (
-                <>
-                  <EmailSection />
-                  <PasswordForm />
-                </>
-              )}
-              <SignOutButton onDone={onClose} />
-              {s.appleAccount ? <DeleteAppleAccount onDone={onClose} /> : <DeleteAccount onDone={onClose} />}
-            </>
-          ) : (
-            <>
-              <p className="muted">
-                You're using Quill without an account, so your notes are only on this device. Sign in to sync them
-                across your devices and use them from Claude and ChatGPT.
-              </p>
-              <button className="primary-btn" onClick={onSignIn}>
-                Sign In or Create Account
-              </button>
-            </>
-          )}
-        </section>
+      <section className="sheet-section">
+        <h3>Account</h3>
+        {signedIn ? (
+          <>
+            <p className="account-line">
+              Signed in as <strong>{s.username}</strong>
+              {s.appleAccount && <span className="muted"> with Apple</span>}
+              <span className="muted"> · {host}</span>
+            </p>
+            <label className="switch-row">
+              <span>
+                Work Offline
+                <small>Pause syncing. Changes are kept on this device and upload when you turn this off.</small>
+              </span>
+              <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} data-command="sync.offline" />
+            </label>
+            {!s.appleAccount && (
+              <>
+                <EmailSection />
+                <PasswordForm />
+              </>
+            )}
+            <SignOutButton onDone={onClose} />
+            {s.appleAccount ? <DeleteAppleAccount onDone={onClose} /> : <DeleteAccount onDone={onClose} />}
+          </>
+        ) : (
+          <>
+            <p className="muted">
+              You're using Quill without an account, so your notes are only on this device. Sign in to sync them
+              across your devices and use them from Claude and ChatGPT.
+            </p>
+            <button className="primary-btn" onClick={onSignIn}>
+              Sign In or Create Account
+            </button>
+          </>
+        )}
+      </section>
 
-        <section className="sheet-section">
-          <h3>Lists</h3>
-          <label className="switch-row">
-            <span>
-              Move Checked Items to Bottom
-              <small>When you check off an item, it moves below the items still to do.</small>
-            </span>
-            <input
-              type="checkbox"
-              checked={s.sinkChecked}
-              onChange={(e) => settings.set({ sinkChecked: e.target.checked })}
-            />
-          </label>
-        </section>
+      <section className="sheet-section">
+        <h3>Lists</h3>
+        <label className="switch-row">
+          <span>
+            Move Checked Items to Bottom
+            <small>When you check off an item, it moves below the items still to do.</small>
+          </span>
+          <input
+            type="checkbox"
+            checked={s.sinkChecked}
+            onChange={(e) => settings.set({ sinkChecked: e.target.checked })}
+          />
+        </label>
+      </section>
 
-        <section className="sheet-section">
-          <h3>Keyboard</h3>
-          <label className="switch-row">
-            <span>
-              Single-Key Shortcuts
-              <small>
-                When you aren't typing: N for a new note, / to search, ? for all shortcuts, G then E for Everything.
-                With them off, typing in the note list jumps to a title.
-              </small>
-            </span>
-            <input type="checkbox" checked={s.singleKeys} onChange={(e) => settings.set({ singleKeys: e.target.checked })} />
-          </label>
-          <button
-            className="text-btn"
-            data-command="app.shortcuts"
-            onClick={() => {
-              onClose();
-              run("app.shortcuts");
-            }}
-          >
-            Show All Shortcuts <kbd className="hide-touch">{keysOf("app.shortcuts")}</kbd>
-          </button>
-        </section>
+      <section className="sheet-section">
+        <h3>Keyboard</h3>
+        <label className="switch-row">
+          <span>
+            Single-Key Shortcuts
+            <small>
+              When you aren't typing: N for a new note, / to search, ? for all shortcuts, G then E for Everything.
+              With them off, typing in the note list jumps to a title.
+            </small>
+          </span>
+          <input type="checkbox" checked={s.singleKeys} onChange={(e) => settings.set({ singleKeys: e.target.checked })} />
+        </label>
+        <button
+          className="text-btn"
+          data-command="app.shortcuts"
+          onClick={() => {
+            onClose();
+            run("app.shortcuts");
+          }}
+        >
+          Show All Shortcuts <kbd className="hide-touch">{keysOf("app.shortcuts")}</kbd>
+        </button>
+      </section>
 
-        {signedIn && <ConnectorSection />}
-      </div>
-    </div>
+      {signedIn && <ConnectorSection />}
+    </Sheet>
   );
 }
 

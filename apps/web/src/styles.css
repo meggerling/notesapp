@@ -125,21 +125,46 @@ kbd {
   }
 }
 
-/* ---------- Phone: one pane at a time ------------------------------------ */
+/* ---------- Phone: one screen at a time, in a stack (stack.ts) ------------- */
 @media (max-width: 767px) {
   .app {
     display: block;
+    position: relative;
+    overflow: hidden;
+    padding-top: 0;
   }
+  /* Each screen fills the phone, its colour running up under the status bar. */
   .sidebar,
   .list-pane,
   .editor-pane {
     display: none;
-    height: 100%;
+    position: absolute;
+    inset: 0;
+    padding-top: env(safe-area-inset-top);
   }
+  .sidebar { z-index: 1; }
+  .list-pane { z-index: 2; }
+  .editor-pane { z-index: 3; }
   .app[data-view="folders"] .sidebar,
   .app[data-view="list"] .list-pane,
-  .app[data-view="note"] .editor-pane {
+  .app[data-view="note"] .editor-pane,
+  .app > [data-stack] {
     display: flex;
+  }
+  /* While one screen slides over another: a soft edge on the top one, a shade over the one under it. */
+  .app > [data-stack] {
+    will-change: transform;
+  }
+  .app > [data-stack="top"] {
+    box-shadow: -1px 0 0 var(--line), -12px 0 32px rgba(10, 13, 26, 0.14);
+  }
+  .stack-shade {
+    position: absolute;
+    inset: 0;
+    z-index: 100;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
   }
   .mobile-only {
     display: inline-flex !important;
@@ -147,12 +172,11 @@ kbd {
   .list-pane {
     box-shadow: none;
   }
-  /* The search field sits at the bottom, in reach of a thumb. */
+  /* The search field and the compose button sit at the bottom, in reach of a thumb. */
   .list-header { order: 1; }
-  .note-list { order: 2; }
+  .list-scroll { order: 2; }
   .start-row { order: 3; }
-  .list-pane .search { order: 4; margin-bottom: calc(10px + env(safe-area-inset-bottom)); }
-  .list-footnote { order: 5; }
+  .list-bottom { order: 4; }
 }
 
 /* ---------- Shared controls ---------------------------------------------- */
@@ -259,16 +283,6 @@ i.glyph {
   color: var(--text);
   color-scheme: dark;
 }
-/*
- * On iPhone in light mode, the status bar's dark text would sit on the cover, and the app can't
- * change it without a native plugin, so the folders screen stays light there.
- */
-@media (max-width: 767px) and (prefers-color-scheme: light) {
-  html.native .sidebar {
-    background: var(--desk);
-    color-scheme: light;
-  }
-}
 .sidebar-header {
   display: flex;
   align-items: center;
@@ -313,8 +327,11 @@ i.glyph {
   flex: none;
   color: var(--muted);
 }
-.folder-item:hover {
-  background: var(--hover);
+/* Hover only where there's a pointer to hover with: iOS keeps :hover on whatever was tapped last. */
+@media (hover: hover) {
+  .folder-item:hover {
+    background: var(--hover);
+  }
 }
 .folder-item.selected {
   background: var(--select);
@@ -517,10 +534,18 @@ i.glyph {
   border-color: currentColor;
   font-weight: 600;
 }
-.note-list {
+/* The list scrolls with its big title (phones) and the pull-to-sync icon above it. */
+.list-scroll {
+  position: relative;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 0 0 calc(16px + env(safe-area-inset-bottom)) 8px;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  transition: padding-top var(--dur-slow) var(--ease-ios);
+}
+.note-list {
+  position: relative;
+  padding: 0 0 0 8px;
 }
 .note-group ul {
   list-style: none;
@@ -546,8 +571,10 @@ i.glyph {
   border-radius: 10px;
   text-align: left;
 }
-.note-item:hover:not(.selected) {
-  background: var(--hover);
+@media (hover: hover) {
+  .note-item:hover:not(.selected) {
+    background: var(--hover);
+  }
 }
 /* The open note's row is the page pulled out: paper-white, running into the editor. */
 .note-item.selected {
@@ -676,8 +703,10 @@ i.glyph {
   box-shadow: 0 0 0 1px var(--line);
   text-align: left;
 }
-.note-card:hover {
-  box-shadow: 0 0 0 1px var(--line), 0 3px 10px rgba(20, 25, 60, 0.08);
+@media (hover: hover) {
+  .note-card:hover {
+    box-shadow: 0 0 0 1px var(--line), 0 3px 10px rgba(20, 25, 60, 0.08);
+  }
 }
 .note-card.selected {
   box-shadow: 0 0 0 2px var(--accent);
@@ -723,7 +752,7 @@ i.glyph {
   text-align: center;
   color: var(--muted);
   font-size: 12.5px;
-  padding: 8px 16px calc(12px + env(safe-area-inset-bottom));
+  padding: 8px 16px 0;
   margin: 0;
 }
 
@@ -1594,35 +1623,139 @@ i.glyph {
   margin: 0;
 }
 
-/* ---------- Settings sheet ---------------------------------------------- */
+/* ---------- Sheets (ui/sheet.tsx): Settings, Move to Folder ---------------- */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(10, 13, 26, 0.35);
+  z-index: var(--z-sheet);
+  background: var(--backdrop);
+  /* Lightens as the sheet is swiped down. */
+  opacity: calc(1 - var(--drawer-swipe-progress, 0));
+  transition: opacity var(--dur-sheet) var(--ease-ios);
+}
+.sheet-backdrop[data-starting-style],
+.sheet-backdrop[data-ending-style] {
+  opacity: 0;
+}
+.sheet-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sheet);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
-  z-index: var(--z-sheet);
 }
+/* Wide screens: a panel in the middle that grows in from just smaller, like a dialog. */
 .sheet {
-  background: var(--surface);
-  border-radius: 16px;
-  box-shadow: var(--shadow-3);
+  position: relative;
   width: min(520px, 100%);
   max-height: 90%;
   overflow-y: auto;
-  padding: 8px 20px 20px;
+  overscroll-behavior: contain;
+  padding: 0 20px 20px;
+  border-radius: var(--radius-2xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  outline: 0;
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out);
 }
+.sheet[data-starting-style],
+.sheet[data-ending-style] {
+  opacity: 0;
+  transform: scale(var(--pop-scale));
+}
+.sheet-grabber {
+  display: none;
+}
+/* Phones: it rises from the bottom, follows the finger, and a flick down puts it away. */
 @media (max-width: 767px) {
-  .sheet-backdrop {
+  .sheet-viewport {
     align-items: flex-end;
-    padding: 0;
+    padding: 0 0 var(--drawer-keyboard-inset, 0px);
   }
   .sheet {
-    border-radius: 16px 16px 0 0;
+    width: 100%;
+    max-height: calc(100% - env(safe-area-inset-top) - 10px);
     padding-bottom: calc(20px + env(safe-area-inset-bottom));
+    border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    transform: translateY(var(--drawer-swipe-movement-y, 0px));
+    transition: transform var(--dur-sheet) var(--ease-ios);
   }
+  .sheet[data-starting-style],
+  .sheet[data-ending-style] {
+    opacity: 1;
+    transform: translateY(100%);
+  }
+  .sheet[data-swiping] {
+    transition-duration: 0ms;
+    user-select: none;
+  }
+  .sheet[data-ending-style] {
+    transition-duration: calc(var(--drawer-swipe-strength, 1) * 400ms);
+  }
+  .sheet-grabber {
+    display: block;
+    width: 36px;
+    height: 5px;
+    margin: 6px auto 0;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--muted) 45%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet[data-starting-style],
+  .sheet[data-ending-style] {
+    opacity: 0;
+    transform: none;
+  }
+}
+.sheet-sub {
+  margin: -2px 0 10px;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A list of choices in a sheet: the folders to move a note to. */
+.choice-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -8px;
+}
+.choice-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: var(--radius-lg);
+  font-size: 16px;
+  text-align: left;
+}
+.choice-row:active {
+  background: var(--hover);
+}
+@media (hover: hover) {
+  .choice-row:hover {
+    background: var(--hover);
+  }
+}
+.choice-row[aria-current] {
+  font-weight: 600;
+}
+.choice-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.choice-check {
+  flex: none;
+  color: var(--accent);
 }
 .sheet-header {
   display: flex;
@@ -3012,5 +3145,287 @@ u.glyph {
     position: fixed;
     width: calc(100% - 16px);
     bottom: calc(10px + 52px + max(var(--kb), env(safe-area-inset-bottom)));
+  }
+}
+
+/* ---------- Phase 5: iPhone feel and motion -------------------------------------- */
+
+/* The list's bottom bar: on wide screens it only holds the search field, under the header. */
+.list-bottom {
+  display: block;
+}
+.compose-btn {
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-1);
+}
+.compose-btn svg {
+  width: 22px;
+  height: 22px;
+}
+/* The big title that scrolls with the list (phones only), and the icon that pulls down above it. */
+.large-title {
+  display: none;
+}
+.pull-sync {
+  position: absolute;
+  top: -40px;
+  left: calc(50% - 15px);
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  opacity: var(--pull, 0);
+  pointer-events: none;
+}
+.pull-sync svg {
+  width: 20px;
+  height: 20px;
+  transform: rotate(calc(var(--pull, 0) * 270deg));
+}
+.pull-sync[data-armed],
+.pull-sync[data-state="syncing"] {
+  color: var(--accent);
+}
+.pull-sync[data-state="syncing"] {
+  top: 10px;
+  opacity: 1;
+}
+.pull-sync[data-state="syncing"] svg {
+  animation: quill-spin 0.9s linear infinite;
+}
+.list-scroll.pull-syncing {
+  padding-top: 48px;
+}
+@keyframes quill-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 767px) {
+  /* A bar with Back and •••; the list's name shows in it, small, once the big title has scrolled up. */
+  .list-header {
+    position: relative;
+    min-height: 48px;
+    padding: 4px 8px 4px 6px;
+    transition: box-shadow var(--dur-base) var(--ease-out);
+  }
+  .list-header .toolbar-group {
+    margin-left: auto;
+  }
+  .list-header .list-title {
+    position: absolute;
+    inset: 0 88px;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-base) var(--ease-out);
+  }
+  .list-header .list-title h1 {
+    font-size: 17px;
+    max-width: 100%;
+  }
+  .list-header .list-title > span {
+    display: none;
+  }
+  .list-pane[data-scrolled] .list-header {
+    box-shadow: 0 1px 0 var(--line);
+  }
+  .list-pane[data-scrolled] .list-title {
+    opacity: 1;
+  }
+  /* Renaming the folder: the field takes the bar, and the big title steps aside. */
+  .list-header .list-title:has(.title-input) {
+    opacity: 1;
+    pointer-events: auto;
+    inset: 0 48px 0 96px;
+  }
+  .list-pane:has(.title-input) .large-title-text {
+    visibility: hidden;
+  }
+  .large-title {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px 18px 6px;
+  }
+  .large-title-text {
+    font-family: var(--serif);
+    font-weight: 600;
+    font-size: 32px;
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+  }
+  .large-title .muted {
+    font-size: 13px;
+  }
+  .list-bottom {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    background: var(--desk);
+    box-shadow: 0 -1px 0 var(--line);
+  }
+  .list-bottom .search {
+    flex: 1;
+    margin: 0;
+    min-height: 44px;
+  }
+}
+
+/* ---- Swipe actions on note rows (rowSwipe.tsx) ---- */
+li.swiping {
+  position: relative;
+}
+/* The row covers its buttons; square corners, so their colour doesn't show at its edge. */
+li.swiping .note-item:not(.selected) {
+  background: var(--desk);
+  border-radius: 0;
+}
+.row-actions {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% - 8px);
+  display: flex;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.row-actions.lead {
+  justify-content: flex-start;
+  background: var(--swipe-pin);
+}
+.row-actions.trail {
+  justify-content: flex-end;
+  background: var(--swipe-delete);
+}
+.row-act {
+  width: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--on-swipe);
+  font-size: 12px;
+  font-weight: 600;
+}
+.row-act.pin {
+  background: var(--swipe-pin);
+}
+.row-act.move {
+  background: var(--swipe-move);
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.row-act.delete {
+  background: var(--swipe-delete);
+}
+/* Swiped far enough that letting go deletes: Delete takes the whole row. */
+li[data-armed] .row-act.move {
+  opacity: 0;
+}
+
+/* The note a long-press menu is open for lifts a little (it isn't opened, as on iOS). */
+.note-item.pressed,
+.note-card.pressed {
+  background: var(--paper);
+  box-shadow: var(--shadow-2);
+  transform: scale(0.98);
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+
+/* Buttons give a little when pressed (§4.4). */
+:where(.icon-btn, .text-btn, .primary-btn, .compose-btn, .move-btn, .cap-btn, .row-act) {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+:where(.icon-btn, .text-btn, .primary-btn, .compose-btn, .move-btn, .cap-btn):active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* ---- Wide screens: hiding or showing the sidebar slides the panes (a view transition) ---- */
+@media (min-width: 768px) {
+  .sidebar {
+    view-transition-name: sidebar;
+  }
+  .list-pane {
+    view-transition-name: list-pane;
+  }
+  .editor-pane {
+    view-transition-name: editor-pane;
+  }
+}
+::view-transition-group(*) {
+  animation-duration: var(--dur-slow);
+  animation-timing-function: var(--ease-in-out);
+}
+/*
+ * The panes move and resize. What's in them shows at its new size straight away, uncovered as the
+ * pane grows (a cross-fade of two widths would show the toolbar twice).
+ */
+::view-transition-group(list-pane),
+::view-transition-group(editor-pane) {
+  overflow: clip;
+}
+::view-transition-group(list-pane) {
+  background: var(--desk);
+}
+::view-transition-group(editor-pane) {
+  background: var(--paper);
+}
+::view-transition-old(list-pane),
+::view-transition-old(editor-pane) {
+  display: none;
+}
+::view-transition-new(list-pane),
+::view-transition-new(editor-pane) {
+  animation: none;
+  width: auto;
+  height: auto;
+}
+::view-transition-old(sidebar):only-child {
+  animation: var(--dur-slow) var(--ease-in-out) both sidebar-out;
+}
+::view-transition-new(sidebar):only-child {
+  animation: var(--dur-slow) var(--ease-in-out) both sidebar-in;
+}
+@keyframes sidebar-out {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes sidebar-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .list-scroll,
+  .list-header,
+  .list-header .list-title,
+  .note-item.pressed,
+  .note-card.pressed {
+    transition: none;
+  }
+  .note-item.pressed,
+  .note-card.pressed {
+    transform: none;
+  }
+  :where(.icon-btn, .text-btn, .primary-btn, .compose-btn, .move-btn, .cap-btn):active:not(:disabled) {
+    transform: none;
   }
 }

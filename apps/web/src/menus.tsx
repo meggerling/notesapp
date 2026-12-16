@@ -9,6 +9,7 @@ import { INK_NAMES, currentContext, isEnabled, command, run } from "./commands";
 import { MenuCheckboxItem, MenuChoice, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSubmenu } from "./ui";
 import { SORT_NAMES, type SortBy } from "./viewPrefs";
 import { headings } from "./sections";
+import { isMobile } from "./panes";
 import * as I from "./icons";
 
 const icon = (Icon: typeof I.Pin) => <Icon width={16} height={16} />;
@@ -56,7 +57,8 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
   return (
     <>
       <CommandItem id="note.pin" />
-      <MoveSubmenu />
+      {/* A phone has no room for a menu beside a menu: Move to… opens a sheet of folders. */}
+      {isMobile() ? <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} /> : <MoveSubmenu />}
       <CommandItem id="note.duplicate" />
       {inEditor && (
         <>

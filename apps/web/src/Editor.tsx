@@ -32,7 +32,8 @@ import { settings } from "./settings";
 import { Ring, statsOf } from "./NoteList";
 import { Menu, MenuGroup, MenuItem, Tip } from "./ui";
 import { NoteMenuItems } from "./menus";
-import { setEditorFocus } from "./panes";
+import { isMobile, setEditorFocus } from "./panes";
+import { byTouch } from "./motion";
 import { haptic } from "./haptics";
 import { Sections } from "./sections";
 import { FindInNote } from "./findInNote";
@@ -286,7 +287,8 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
                 aria-expanded={!!moveMenu}
                 aria-label={`Folder: ${current?.name ?? "Unfiled"}. Move to another folder`}
                 data-command="note.moveTo"
-                onClick={(e) => setMoveMenu(e.currentTarget.getBoundingClientRect())}
+                // By touch, a sheet of folders (a phone has little room for a menu); otherwise a menu.
+                onClick={(e) => (isMobile() || byTouch() ? run("note.moveTo") : setMoveMenu(e.currentTarget.getBoundingClientRect()))}
               >
                 <i className={"dot" + (current ? "" : " hollow")} data-ink={current ? folderInk(current) : undefined} />
                 <span>{current?.name ?? "Unfiled"}</span>
