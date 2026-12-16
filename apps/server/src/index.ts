@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NotesDB } from "./db.ts";
 import { createApp } from "./app.ts";
+import { ApnsSender, apnsConfigFromEnv } from "./push.ts";
 import { AppleAuth } from "./apple.ts";
 import { consoleMailer, resendMailer, type Mailer } from "./mail.ts";
 
@@ -43,12 +44,15 @@ const MAIL_STATUS = process.env.RESEND_API_KEY && process.env.MAIL_FROM ? `Resen
 mkdirSync(DATA_DIR, { recursive: true });
 
 const db = new NotesDB(join(DATA_DIR, "notes.db"));
+// Push notifications (reminder sync + "changed on another device"): see README, "Push notifications".
+const apns = apnsConfigFromEnv();
 const app = createApp({
   db,
   publicUrl: PUBLIC_URL,
   staticDir: STATIC_DIR,
   allowSignups: ALLOW_SIGNUPS,
   legacyToken: process.env.QUILL_TOKEN || undefined,
+  pushSender: apns ? new ApnsSender(apns) : undefined,
   apple,
   mailer,
 });
@@ -59,6 +63,7 @@ app.listen(PORT, () => {
   Quill Notes server running at ${PUBLIC_URL}
     Accounts: ${users}${users === 0 ? " (open the app and create the first account; it takes ownership of existing notes)" : ""}
     Sign-ups: ${ALLOW_SIGNUPS ? "open" : "closed"}
+    Push: ${apns ? `APNs ${apns.production ? "production" : "sandbox"} (${apns.bundleId})` : "off (set APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY_PATH or APNS_KEY)"}
     Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
     Email: ${MAIL_STATUS}
     AI connector links are created per account in the app: Settings → Claude & ChatGPT.

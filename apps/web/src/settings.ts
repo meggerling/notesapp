@@ -16,6 +16,8 @@ export interface Settings {
   localOnly: boolean;
   /** Checked checklist items move to the bottom of their list. */
   sinkChecked: boolean;
+  /** iPhone: show a notification when a note changes on another device (it syncs either way). */
+  changeAlerts: boolean;
 }
 
 const KEY = "quill.settings";
@@ -44,6 +46,7 @@ function read(): Settings {
     offline: !!s.offline,
     localOnly: !!s.localOnly,
     sinkChecked: s.sinkChecked ?? true,
+    changeAlerts: !!s.changeAlerts,
   };
 }
 

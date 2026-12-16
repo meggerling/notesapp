@@ -6,5 +6,8 @@
 	<array>
 		<string>Default</string>
 	</array>
+	<!-- Push Notifications capability. Xcode switches this to "production" when archiving for TestFlight/App Store. -->
+	<key>aps-environment</key>
+	<string>development</string>
 </dict>
 </plist>

@@ -62,6 +62,13 @@ Press Ctrl+C to stop: the iOS project switches back to the bundled build automat
 in Xcode again before testing the real app. In live mode the app syncs with your local server, and
 it keeps its own on-device notes, separate from the installed build's.
 
+**Push Notifications and Background Modes.** The project already has both capabilities
+(`App/App.entitlements` and `UIBackgroundModes` → `remote-notification` in `Info.plist`); they appear under
+**Signing & Capabilities**. Push needs a paid developer account: with a free Apple ID, Xcode will complain
+about the Push Notifications capability; remove it from that list to run on your phone (reminders still
+work, since they're local notifications). The App ID `com.meggerling.notes` must have Push Notifications
+enabled in the developer portal (it does).
+
 The app opens on the sign-in screen. Sign in or create an account to sync notes; it connects to the
 server in `apps/web/.env.ios` (change it on the sign-in screen if needed). Choose **Use without an
 account** to keep notes on the phone only.
@@ -112,6 +119,25 @@ account** to keep notes on the phone only.
       Settings → [your name] → Sign in with Apple.
 - [ ] Apps that are "just a website" get rejected (guideline 4.2). This one is fine because it works
       fully offline with bundled assets, but the more native it feels, the safer.
+
+**Push notifications (APNs key on the server)**
+- [ ] Create an APNs key: developer.apple.com → **Certificates, Identifiers & Profiles → Keys → +** →
+      tick **Apple Push Notifications service (APNs)** → Continue → Register → **Download** the
+      `AuthKey_XXXXXXXXXX.p8` file. It can only be downloaded once; keep it somewhere safe and **never
+      commit it**. One key works for all your apps, sandbox and production. You can also tick APNs on the
+      Sign in with Apple key instead of making a second one; then use the same file and key ID for both.
+- [ ] On Render (service → **Environment**):
+      - add a **Secret File** named `AuthKey.p8` with the file's contents (it appears at `/etc/secrets/AuthKey.p8`);
+      - set `APNS_KEY_ID` (the 10-character key ID), `APNS_TEAM_ID` = `VB3R8K9HGL`,
+        `APNS_KEY_PATH` = `/etc/secrets/AuthKey.p8`, and `APNS_ENV` = `production`.
+      The log then shows `Push: APNs production (com.meggerling.notes)` after a deploy.
+- [ ] TestFlight and App Store builds use **production** APNs. A build run from Xcode on your phone uses
+      the **sandbox**, so it only gets pushes from a server with `APNS_ENV=sandbox` (e.g. one on your Mac).
+- [ ] Test on a real phone: silent pushes don't reach the Simulator. Sign in on two devices, edit a note
+      on one, and the other should have the change when you open it, without pulling. Turn on
+      **Settings → Notifications → Notes Changed on Other Devices** to see a visible notification.
+- [ ] In **App Privacy**, nothing new is collected: the push token is only used to tell the user's own
+      devices to sync.
 
 ## 4. Upload
 

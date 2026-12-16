@@ -6,10 +6,11 @@ import TaskItem from "@tiptap/extension-task-item";
 import { Placeholder } from "@tiptap/extensions";
 import { ASSISTANT_NAMES, folderInk } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
-import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPinned, trashNote } from "./actions";
+import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPinned, setReminder, trashNote } from "./actions";
 import * as I from "./icons";
 import { ListTools, currentItemPriority, type Priority } from "./listTools";
-import { settings } from "./settings";
+import { isNative, settings } from "./settings";
+import { ensureNotificationPermission } from "./notifications";
 import { statsOf } from "./NoteList";
 import { Menu, confirmDialog, keyLabel as key, toast } from "./ui";
 
@@ -37,6 +38,9 @@ interface Props {
   onDeleted: () => void;
 }
 
+const presetFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: Props) {
   const trashed = note.trashedAt !== null;
   const lastSaved = useRef(note.body);
@@ -51,6 +55,10 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
   const [live, setLive] = useState(false);
   const [glow, setGlow] = useState<{ top: number; left: number; width: number; height: number; at: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const [reminderAnchor, setReminderAnchor] = useState<DOMRect | null>(null);
+  const closeReminder = useCallback(() => setReminderAnchor(null), []);
+  const remindAt = note.remindAt ?? null;
+  const now = useNow(30_000);
   const [focusAtEnd] = useState(() => justCreated.delete(note.id));
 
   const editor = useEditor({
@@ -194,6 +202,15 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
               <I.Chevron width={14} height={14} />
             </button>
             <button
+              className={"icon-btn" + (remindAt && remindAt > now ? " active" : "")}
+              onClick={(e) => setReminderAnchor(e.currentTarget.getBoundingClientRect())}
+              aria-haspopup="menu"
+              aria-label={remindAt && remindAt > now ? `Reminder: ${reminderFmt.format(remindAt)}` : "Add reminder"}
+              title="Reminder"
+            >
+              <I.Bell />
+            </button>
+            <button
               className={"icon-btn" + (note.pinned ? " active" : "")}
               onClick={() => void setPinned(note.id, !note.pinned)}
               aria-label={note.pinned ? "Unpin" : "Pin"}
@@ -219,6 +236,14 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
       </header>
       <div className="editor-scroll" ref={scrollRef}>
         {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}
+        {remindAt && !trashed && (
+          <button
+            className={"reminder-chip" + (remindAt <= now ? " past" : "")}
+            onClick={(e) => setReminderAnchor(e.currentTarget.getBoundingClientRect())}
+          >
+            <I.Bell width={14} height={14} /> {remindAt > now ? "Remind me" : "Reminded"} {reminderFmt.format(remindAt)}
+          </button>
+        )}
         <EditorContent editor={editor} className={"note-editor" + (live ? " live" : "")} />
         <NoteFooter note={note} />
         {glow && (
@@ -259,6 +284,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
           })}
         </Menu>
       )}
+      {reminderAnchor && <ReminderMenu noteId={note.id} remindAt={remindAt} anchor={reminderAnchor} onClose={closeReminder} />}
     </section>
   );
 }
@@ -463,5 +489,99 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         <code>!!</code> or <code>!</code> at the start of an item to flag it
       </p>
     </div>
+  );
+}
+
+/** "YYYY-MM-DDTHH:mm" in local time, for <input type="datetime-local">. */
+function toLocalInput(ms: number): string {
+  const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
+  return d.toISOString().slice(0, 16);
+}
+
+function reminderPresets(now = new Date()): { label: string; at: number }[] {
+  const at = (days: number, hour: number) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() + days);
+    d.setHours(hour, 0, 0, 0);
+    return d.getTime();
+  };
+  const presets: { label: string; at: number }[] = [];
+  const later = new Date(now.getTime() + 3 * 3600_000);
+  later.setMinutes(0, 0, 0);
+  if (later.getDate() === now.getDate() && later.getHours() <= 21) presets.push({ label: "Later Today", at: later.getTime() });
+  presets.push({ label: "Tomorrow Morning", at: at(1, 9) });
+  const toMonday = ((8 - now.getDay()) % 7) || 7;
+  presets.push({ label: "Next Week", at: at(toMonday, 9) });
+  return presets;
+}
+
+/** Set, change or remove a note's reminder. */
+function ReminderMenu({
+  noteId,
+  remindAt,
+  anchor,
+  onClose,
+}: {
+  noteId: string;
+  remindAt: number | null;
+  anchor: DOMRect;
+  onClose: () => void;
+}) {
+  const [custom, setCustom] = useState(() => toLocalInput(remindAt && remindAt > Date.now() ? remindAt : Date.now() + 3600_000));
+  const customAt = new Date(custom).getTime();
+
+  const set = async (at: number | null) => {
+    onClose();
+    await setReminder(noteId, at);
+    if (at === null) return toast("Reminder removed");
+    toast(`Reminder set for ${reminderFmt.format(at)}`);
+    if (isNative && !(await ensureNotificationPermission())) {
+      void confirmDialog({
+        title: "Notifications are off",
+        message: "To get reminders, turn on notifications for Quill Notes in the iPhone's Settings app.",
+        confirmLabel: "OK",
+      });
+    }
+  };
+
+  return (
+    <Menu anchor={anchor} onClose={onClose} label="Reminder" width={272}>
+      <div className="menu-caption">Remind me</div>
+      {reminderPresets().map((p) => (
+        <button key={p.label} role="menuitem" className="menu-item" onClick={() => void set(p.at)}>
+          <span className="menu-label">{p.label}</span>
+          <span className="menu-meta">{presetFmt.format(p.at)}</span>
+        </button>
+      ))}
+      <div className="menu-sep" />
+      <form
+        className="reminder-custom"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (customAt > Date.now()) void set(customAt);
+        }}
+      >
+        <input
+          type="datetime-local"
+          value={custom}
+          min={toLocalInput(Date.now())}
+          onChange={(e) => setCustom(e.target.value)}
+          aria-label="Reminder date and time"
+        />
+        <button type="submit" className="text-btn" disabled={!(customAt > Date.now())}>
+          Set
+        </button>
+      </form>
+      {remindAt !== null && (
+        <>
+          <div className="menu-sep" />
+          <button role="menuitem" className="menu-item danger" onClick={() => void set(null)}>
+            <I.Bell width={16} height={16} />
+            <span className="menu-label">Remove Reminder</span>
+          </button>
+        </>
+      )}
+      {!isNative && <p className="menu-hint">Reminders appear as notifications on your iPhone.</p>}
+    </Menu>
   );
 }
