@@ -23,3 +23,8 @@ services:
       # Set to "false" to stop new accounts being created.
       - key: ALLOW_SIGNUPS
         value: "true"
+      # Email for verification and password-reset codes (resend.com). Set both in the dashboard.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
