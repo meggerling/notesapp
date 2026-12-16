@@ -1,0 +1,84 @@
+import type { DatabaseSync } from "node:sqlite";
+
+/**
+ * Schema changes, applied in order, each once, inside a transaction. The tables and columns created in
+ * NotesDB's constructor are the baseline (they predate this list and stay idempotent); every change
+ * from now on is a new entry here. Never edit an entry that has shipped: add another.
+ */
+export interface Migration {
+  version: number;
+  name: string;
+  up(db: DatabaseSync): void;
+}
+
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: "sharing: note members, per-person note state, display names",
+    up(db) {
+      db.exec(`
+        -- Who can reach a note. The owner has a row too (notes.user_id stays the owner), so every
+        -- read is one join. A removed member keeps a row marked removed, so the removal syncs.
+        CREATE TABLE note_members (
+          note_id    TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+          user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role       TEXT NOT NULL,
+          added_by   TEXT,
+          created_at INTEGER NOT NULL,
+          removed    INTEGER NOT NULL DEFAULT 0,
+          seq        INTEGER NOT NULL,
+          PRIMARY KEY (note_id, user_id)
+        );
+        CREATE INDEX note_members_user_seq ON note_members(user_id, seq);
+
+        -- Each person's own folder, pin, trash and reminder for a note. The source of truth for those fields;
+        -- the owner's values are also copied to the notes table, so older code still reads them.
+        CREATE TABLE note_user_state (
+          note_id    TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+          user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          folder_id  TEXT,
+          pinned     INTEGER NOT NULL DEFAULT 0,
+          trashed_at INTEGER,
+          remind_at  INTEGER,
+          updated_at INTEGER NOT NULL,
+          seq        INTEGER NOT NULL,
+          PRIMARY KEY (note_id, user_id)
+        );
+        CREATE INDEX note_user_state_user_seq ON note_user_state(user_id, seq);
+
+        -- Pulls look for notes changed since a cursor, across owners.
+        CREATE INDEX notes_seq ON notes(seq);
+
+        ALTER TABLE notes ADD COLUMN last_editor_id TEXT;
+        ALTER TABLE users ADD COLUMN display_name TEXT;
+
+        -- Every existing note belongs to its owner alone. Rows keep the note's seq, so devices
+        -- don't download everything again.
+        INSERT INTO note_members (note_id, user_id, role, added_by, created_at, removed, seq)
+          SELECT id, user_id, 'owner', NULL, created_at, 0, seq FROM notes
+          WHERE user_id IS NOT NULL AND user_id IN (SELECT id FROM users);
+        INSERT INTO note_user_state (note_id, user_id, folder_id, pinned, trashed_at, remind_at, updated_at, seq)
+          SELECT id, user_id, folder_id, pinned, trashed_at, remind_at, updated_at, seq FROM notes
+          WHERE user_id IS NOT NULL AND user_id IN (SELECT id FROM users);
+      `);
+    },
+  },
+];
+
+/** Applies the migrations this database hasn't had yet. */
+export function migrate(db: DatabaseSync, migrations: Migration[] = MIGRATIONS) {
+  db.exec(`CREATE TABLE IF NOT EXISTS migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)`);
+  const done = new Set((db.prepare("SELECT version FROM migrations").all() as { version: number }[]).map((r) => r.version));
+  for (const m of [...migrations].sort((a, b) => a.version - b.version)) {
+    if (done.has(m.version)) continue;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      m.up(db);
+      db.prepare("INSERT INTO migrations (version, name, applied_at) VALUES (?, ?, ?)").run(m.version, m.name, Date.now());
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw new Error(`Database migration ${m.version} (${m.name}) failed: ${(e as Error).message}`);
+    }
+  }
+}

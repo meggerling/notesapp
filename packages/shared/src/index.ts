@@ -93,6 +93,60 @@ export interface SyncPushResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Sync v2: notes can be shared (/api/v2/sync)
+// ---------------------------------------------------------------------------
+
+/**
+ * What someone can do with a note. The owner can also share it and delete it for everyone; an
+ * editor changes the text; a viewer only reads. Everyone keeps their own folder, pin and trash.
+ */
+export type NoteRole = "owner" | "editor" | "viewer";
+export const NOTE_ROLES: readonly NoteRole[] = ["owner", "editor", "viewer"];
+
+export interface NoteMember {
+  userId: string;
+  /** Display name, or the username when none is set. */
+  name: string;
+  role: NoteRole;
+}
+
+/**
+ * A note as one person sees it. `folderId`, `pinned`, `trashedAt` and `remindAt` are that person's own;
+ * `body`, `createdAt`, `updatedAt`, `deleted` and `editedBy` are the same for everyone.
+ * A note this person lost access to arrives as `deleted`.
+ */
+export interface SharedNote extends Note {
+  role: NoteRole;
+  ownerId: string;
+  /** Who last changed the text (an account id), when known. */
+  lastEditorId: string | null;
+  /** Everyone with access, when anyone besides the owner has it. */
+  members?: NoteMember[];
+}
+
+/**
+ * A note as a v2 device uploads it. Leave `body` out when the text didn't change on this device
+ * (only the folder, pin, trash or reminder did): then someone else's edit in the meantime isn't a conflict.
+ */
+export type PushNoteV2 = Omit<PushNote, "body"> & { body?: string };
+
+export interface SyncPullResponseV2 {
+  folders: Folder[];
+  notes: SharedNote[];
+  cursor: number;
+}
+
+export interface SyncPushRequestV2 {
+  folders: Folder[];
+  notes: PushNoteV2[];
+}
+
+export interface SyncPushResponseV2 {
+  rejected: { folders: Folder[]; notes: SharedNote[] };
+  cursor: number;
+}
+
+// ---------------------------------------------------------------------------
 // Text helpers (no DOM, so they run on the server too)
 // ---------------------------------------------------------------------------
 

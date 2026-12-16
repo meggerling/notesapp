@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { newId, type DeviceRegistration, type SyncPushRequest } from "@quill/shared";
+import { newId, type DeviceRegistration, type SyncPushRequest, type SyncPushRequestV2 } from "@quill/shared";
 import type { CodePurpose, NotesDB, User } from "./db.ts";
 import type { Mailer } from "./mail.ts";
 import { assistantFromUserAgent, createMcpServer } from "./mcp.ts";
@@ -58,7 +58,10 @@ const publicUser = (u: User) => ({
   createdAt: u.createdAt,
   email: u.email,
   emailVerified: u.emailVerified,
+  displayName: u.displayName,
 });
+
+const MAX_DISPLAY_NAME = 60;
 
 const CODE_TTL = 15 * 60_000;
 const CODE_ATTEMPTS = 5;
@@ -312,6 +315,17 @@ export function createApp({
     });
   });
 
+  // The name people you share notes with see. Blank goes back to the username.
+  app.post("/api/me/profile", requireSession, (req, res) => {
+    const { displayName } = req.body ?? {};
+    if (displayName !== null && typeof displayName !== "string") return fail(res, 400, "Enter a name.");
+    const name = (displayName ?? "").replace(/\s+/g, " ").trim();
+    if (name.length > MAX_DISPLAY_NAME) return fail(res, 400, `Keep your name under ${MAX_DISPLAY_NAME} characters.`);
+    if (/[\u0000-\u001f\u007f<>]/.test(name)) return fail(res, 400, "That name has characters that can't be used.");
+    db.setDisplayName(res.locals.userId, name || null);
+    res.json({ user: publicUser(db.getUser(res.locals.userId)!) });
+  });
+
   app.post("/api/auth/password", requireSession, async (req, res) => {
     const wait = ipLimit.hit(req.ip ?? "");
     if (wait) return limited(res, wait);
@@ -524,6 +538,21 @@ export function createApp({
     if (!validToken(token)) return fail(res, 400, "expected { token }");
     db.deleteDevice(res.locals.userId, token.toLowerCase());
     res.sendStatus(204);
+  });
+
+  // v2 adds shared notes: each comes with the user's role and, when shared, its members. Older apps
+  // stay on v1, which only ever sees notes the user owns.
+  app.get("/api/v2/sync", requireSession, (req, res) => {
+    const since = Number(req.query.since ?? 0) || 0;
+    res.json(db.pullV2(res.locals.userId, since));
+  });
+
+  app.post("/api/v2/sync", requireSession, (req, res) => {
+    const body = req.body as SyncPushRequestV2;
+    if (!body || !Array.isArray(body.notes) || !Array.isArray(body.folders)) {
+      return void res.status(400).json({ error: "expected { folders: [], notes: [] }" });
+    }
+    res.json(db.pushV2(res.locals.userId, body, res.locals.tokenHash));
   });
 
   // ---- MCP (Streamable HTTP, stateless) ----------------------------------------------
