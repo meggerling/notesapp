@@ -1,5 +1,7 @@
-import { htmlToText, newId } from "@quill/shared";
+import { escapeHtml, htmlToText, newId, type FolderInk } from "@quill/shared";
 import { db, type LocalNote } from "./db";
+import { RANK } from "./listTools";
+import { settings } from "./settings";
 import { scheduleSync } from "./sync";
 
 const TRASH_DAYS = 30;
@@ -11,39 +13,76 @@ function now() {
   return last;
 }
 
+/** Reverses an action, for the Undo button on a toast. */
+export type Undo = () => Promise<void>;
+
 async function patchNote(id: string, patch: Partial<LocalNote>) {
   await db.notes.update(id, { ...patch, updatedAt: now(), dirty: 1 });
   scheduleSync();
 }
 
-export async function createNote(folderId: string | null): Promise<string> {
+/** Applies `patch`, and returns how to put the changed fields back. */
+async function undoablePatch(id: string, patch: Partial<LocalNote>): Promise<Undo> {
+  const before = await db.notes.get(id);
+  await patchNote(id, patch);
+  if (!before) return async () => {};
+  const restore = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof LocalNote]])) as Partial<LocalNote>;
+  return async () => {
+    const cur = await db.notes.get(id);
+    if (cur && !cur.deleted) await patchNote(id, restore);
+  };
+}
+
+/** Notes whose editor should take the cursor when it opens (just created here). */
+export const justCreated = new Set<string>();
+
+export const EMPTY_BODY = "<h1></h1>";
+
+export async function createNote(folderId: string | null, body = EMPTY_BODY): Promise<string> {
   const t = now();
   const id = newId();
   await db.notes.add({
     id,
     folderId,
-    body: "<h1></h1>",
+    body,
     pinned: false,
     createdAt: t,
     updatedAt: t,
     trashedAt: null,
     deleted: false,
+    editedBy: null,
     dirty: 1,
     baseUpdatedAt: null,
   });
+  justCreated.add(id);
   scheduleSync();
   return id;
 }
 
-export const saveNoteBody = (id: string, body: string) => patchNote(id, { body });
+/**
+ * The body for a note started from the search field: the text becomes the title. "[ ] Groceries"
+ * starts a checklist under the title "Groceries".
+ */
+export function bodyFromSearch(text: string): string {
+  const m = text.match(/^\s*\[\s?\]\s*(.*)$/);
+  const title = escapeHtml((m ? m[1] : text).trim());
+  if (!m) return `<h1>${title}</h1><p></p>`;
+  return (
+    `<h1>${title}</h1><ul data-type="taskList"><li data-type="taskItem" data-checked="false">` +
+    `<label><input type="checkbox"><span></span></label><div><p></p></div></li></ul>`
+  );
+}
+
+/** The user edited the text on this device: it's theirs now, not an assistant's. */
+export const saveNoteBody = (id: string, body: string) => patchNote(id, { body, editedBy: null });
 export const setPinned = (id: string, pinned: boolean) => patchNote(id, { pinned });
-export const moveNote = (id: string, folderId: string | null) => patchNote(id, { folderId });
-export const trashNote = (id: string) => patchNote(id, { trashedAt: Date.now(), pinned: false });
+export const moveNote = (id: string, folderId: string | null) => undoablePatch(id, { folderId });
+export const trashNote = (id: string) => undoablePatch(id, { trashedAt: Date.now(), pinned: false });
 export const restoreNote = (id: string) => patchNote(id, { trashedAt: null });
 /** Permanent delete: leaves a tombstone so the deletion reaches other devices. */
 export const deleteForever = (id: string) => patchNote(id, { deleted: true, body: "" });
 
-/** Apple Notes drops notes you created and left blank. */
+/** Notes you created and left blank are dropped when you leave them. */
 export async function discardIfEmpty(id: string) {
   const n = await db.notes.get(id);
   if (n && !n.deleted && htmlToText(n.body).trim() === "") await deleteForever(id);
@@ -51,7 +90,7 @@ export async function discardIfEmpty(id: string) {
 
 export async function createFolder(name: string): Promise<string> {
   const id = newId();
-  await db.folders.add({ id, name: name.trim() || "New Folder", updatedAt: now(), deleted: false, dirty: 1 });
+  await db.folders.add({ id, name: name.trim() || "New Folder", color: null, updatedAt: now(), deleted: false, dirty: 1 });
   scheduleSync();
   return id;
 }
@@ -61,16 +100,35 @@ export async function renameFolder(id: string, name: string) {
   scheduleSync();
 }
 
-/** Deleting a folder moves its notes to Recently Deleted, like Apple Notes. */
-export async function deleteFolder(id: string) {
+/** null goes back to the ink picked from the folder's id. */
+export async function setFolderColor(id: string, color: FolderInk | null) {
+  await db.folders.update(id, { color, updatedAt: now(), dirty: 1 });
+  scheduleSync();
+}
+
+/** Deleting a folder moves its notes to the Trash. Returns how many, and how to undo it. */
+export async function deleteFolder(id: string): Promise<{ moved: number; undo: Undo }> {
+  const folder = await db.folders.get(id);
+  const notes = await db.notes.where("folderId").equals(id).toArray();
   await db.transaction("rw", db.notes, db.folders, async () => {
-    const notes = await db.notes.where("folderId").equals(id).toArray();
     for (const n of notes) {
       await db.notes.update(n.id, { folderId: null, trashedAt: n.trashedAt ?? Date.now(), updatedAt: now(), dirty: 1 });
     }
     await db.folders.update(id, { deleted: true, updatedAt: now(), dirty: 1 });
   });
   scheduleSync();
+  const undo: Undo = async () => {
+    await db.transaction("rw", db.notes, db.folders, async () => {
+      // A synced deletion removes the local record, so put the whole folder back.
+      if (folder) await db.folders.put({ ...folder, deleted: false, updatedAt: now(), dirty: 1 });
+      for (const n of notes) {
+        const cur = await db.notes.get(n.id);
+        if (cur && !cur.deleted) await db.notes.update(n.id, { folderId: id, trashedAt: n.trashedAt, updatedAt: now(), dirty: 1 });
+      }
+    });
+    scheduleSync();
+  };
+  return { moved: notes.filter((n) => n.trashedAt === null).length, undo };
 }
 
 export async function emptyTrash() {
@@ -82,4 +140,71 @@ export async function purgeOldTrash() {
   const cutoff = Date.now() - TRASH_DAYS * 24 * 3600 * 1000;
   const old = await db.notes.filter((n) => n.trashedAt !== null && n.trashedAt < cutoff && !n.deleted).toArray();
   for (const n of old) await deleteForever(n.id);
+}
+
+// ---------- Flagged items ----------------------------------------------------
+
+export interface FlaggedItem {
+  noteId: string;
+  /** Position among the note's flagged items, in document order. */
+  index: number;
+  priority: "red" | "yellow" | "green";
+  text: string;
+  /** A checklist item (can be ticked off), not a bullet. */
+  task: boolean;
+}
+
+const flaggedLis = (doc: Document) => Array.from(doc.body.querySelectorAll<HTMLLIElement>("li[data-priority]"));
+const ownText = (li: Element) =>
+  Array.from(li.children)
+    .filter((c) => c.tagName !== "UL" && c.tagName !== "OL" && c.tagName !== "LABEL")
+    .map((c) => (c.tagName === "DIV" ? Array.from(c.children).filter((d) => d.tagName === "P").map((p) => p.textContent).join(" ") : c.textContent))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Open (not checked off) flagged list items in a note body. */
+export function flaggedItems(note: Pick<LocalNote, "id" | "body">): FlaggedItem[] {
+  if (!note.body.includes("data-priority")) return [];
+  const doc = new DOMParser().parseFromString(note.body, "text/html");
+  return flaggedLis(doc)
+    .map((li, index) => ({
+      noteId: note.id,
+      index,
+      priority: li.getAttribute("data-priority") as FlaggedItem["priority"],
+      text: ownText(li),
+      task: li.getAttribute("data-type") === "taskItem",
+      checked: li.getAttribute("data-checked") === "true",
+    }))
+    .filter((i) => !i.checked && ["red", "yellow", "green"].includes(i.priority))
+    .map(({ checked: _, ...i }) => i);
+}
+
+/** Ticks a flagged checklist item (or unticks it) without opening the note. Returns how to undo it. */
+export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean): Promise<Undo | null> {
+  const n = await db.notes.get(item.noteId);
+  if (!n) return null;
+  const doc = new DOMParser().parseFromString(n.body, "text/html");
+  const lis = flaggedLis(doc);
+  // The note may have changed since the list was drawn: find the item by its text if it moved.
+  const li = lis[item.index] && ownText(lis[item.index]) === item.text ? lis[item.index] : lis.find((l) => ownText(l) === item.text);
+  if (!li || li.getAttribute("data-type") !== "taskItem") return null;
+  li.setAttribute("data-checked", String(checked));
+  const box = li.querySelector(":scope > label > input");
+  if (checked) box?.setAttribute("checked", "checked");
+  else box?.removeAttribute("checked");
+  // Re-sort the list the way the editor does after a tick: flagged first, done items last.
+  const list = li.parentElement;
+  if (list) {
+    const key = (el: Element) =>
+      (settings.get().sinkChecked && el.getAttribute("data-checked") === "true" ? 4 : 0) +
+      (RANK[el.getAttribute("data-priority") ?? ""] ?? 3);
+    const items = [...list.children];
+    items
+      .map((el, i) => ({ el, i, k: key(el) }))
+      .sort((a, b) => a.k - b.k || a.i - b.i)
+      .forEach(({ el }) => list.appendChild(el));
+  }
+  await saveNoteBody(n.id, doc.body.innerHTML);
+  return async () => void (await setFlaggedItemChecked(item, !checked));
 }

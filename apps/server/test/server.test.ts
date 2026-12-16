@@ -92,9 +92,9 @@ describe("accounts", () => {
     await signup("carol");
     const r = await post("/api/auth/login", { username: "carol", password: "wrong password" });
     assert.equal(r.status, 401);
-    assert.equal((await json(r)).error, "Incorrect username or password.");
+    assert.equal((await json(r)).error, "Incorrect email, username or password.");
     const unknown = await post("/api/auth/login", { username: "nobody-here", password: "whatever1" });
-    assert.equal((await json(unknown)).error, "Incorrect username or password.", "no hint whether the user exists");
+    assert.equal((await json(unknown)).error, "Incorrect email, username or password.", "no hint whether the user exists");
     let status = 0;
     for (let i = 0; i < 12 && status !== 429; i++) {
       status = (await post("/api/auth/login", { username: "carol", password: "wrong password" })).status;
@@ -137,10 +137,10 @@ describe("accounts", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: u, password: "longenough" }),
       });
-    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: true });
+    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: true, email: false });
     assert.equal((await signupAt("owner")).status, 201);
     assert.equal((await signupAt("stranger")).status, 403);
-    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: false });
+    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: false, email: false });
     s.server.close();
   });
 });
@@ -202,6 +202,20 @@ describe("sync", () => {
     await push(t, [v2]);
     const again = await push(t, [v2]); // the reply never arrived, so the device tries again
     assert.equal(again.rejected.notes[0].body, "<p>v2</p>", "same text comes back: nothing to keep apart");
+  });
+
+  test("folder colours sync, and devices from before them keep the colour", async () => {
+    const t = await signup("quinn");
+    const id = crypto.randomUUID();
+    const folder = (over: object) => ({ id, name: "Trips", updatedAt: 1000, deleted: false, ...over });
+    const sendFolder = (f: object) => post("/api/sync", { folders: [f], notes: [] }, t).then(json);
+    const stored = async () => (await pull(t)).folders.find((f: { id: string }) => f.id === id);
+    await sendFolder(folder({ color: "teal" }));
+    assert.equal((await stored()).color, "teal");
+    await sendFolder(folder({ name: "Travel", updatedAt: 2000 })); // no color field
+    assert.deepEqual([(await stored()).name, (await stored()).color], ["Travel", "teal"]);
+    await sendFolder(folder({ color: "neon", updatedAt: 3000 }));
+    assert.equal((await stored()).color, null, "unknown inks aren't stored");
   });
 
   test("users only ever see their own notes", async () => {
@@ -300,6 +314,47 @@ describe("MCP", () => {
 
     // Changes made by the assistant sync to the user's devices.
     assert.ok((await pull(session)).notes.find((n: Note) => n.id === made.created.id).trashedAt);
+    await client.close();
+  });
+
+  test("notes an assistant writes are credited to it until the user edits the text", async () => {
+    const session = await signup("olive");
+    const key = (await json(await post("/api/connector-key", {}, session))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`, { "User-Agent": "openai-mcp/1.0.0" });
+    const made = parse(await client.callTool({ name: "create_note", arguments: { title: "Ideas", content: "- one" } }));
+    const fromServer = async () => (await pull(session)).notes.find((n: Note) => n.id === made.created.id) as Note;
+    assert.equal((await fromServer()).editedBy, "chatgpt");
+
+    // A device from before this change pins it, leaving editedBy out: the credit stays.
+    const synced = await fromServer();
+    const { editedBy: _, ...old } = synced;
+    await push(session, [{ ...old, pinned: true, updatedAt: synced.updatedAt + 1, baseUpdatedAt: synced.updatedAt }]);
+    assert.equal((await fromServer()).editedBy, "chatgpt");
+
+    // The user edits the text on a device: the note is theirs again.
+    const pinned = await fromServer();
+    await push(session, [{ ...pinned, body: "<h1>Ideas</h1><p>mine now</p>", editedBy: null, updatedAt: pinned.updatedAt + 1, baseUpdatedAt: pinned.updatedAt }]);
+    assert.equal((await fromServer()).editedBy, null);
+
+    // An assistant appending marks it again; a pin from an assistant doesn't.
+    const viaClaude = await mcpClient(`${base}/mcp/${key}`, { "User-Agent": "Claude-User" });
+    await viaClaude.callTool({ name: "update_note", arguments: { id: made.created.id, pinned: false } });
+    assert.equal((await fromServer()).editedBy, null);
+    await viaClaude.callTool({ name: "update_note", arguments: { id: made.created.id, content: "- two" } });
+    assert.equal((await fromServer()).editedBy, "claude");
+    await client.close();
+    await viaClaude.close();
+  });
+
+  test("the default folder is called Unfiled, and the old name still works", async () => {
+    const session = await signup("pat");
+    const key = (await json(await post("/api/connector-key", {}, session))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    assert.deepEqual(parse(await client.callTool({ name: "list_folders", arguments: {} }))[0], { id: null, name: "Unfiled" });
+    for (const folder of ["Unfiled", "Notes"]) {
+      const made = parse(await client.callTool({ name: "create_note", arguments: { title: "Loose", folder } }));
+      assert.equal(made.created.folder, "Unfiled");
+    }
     await client.close();
   });
 
@@ -413,5 +468,116 @@ describe("deleting an account", () => {
     // "second" is now the oldest account; the old token must not reach it.
     await assert.rejects(mcpClient(`${s.base}/mcp/${LEGACY}`));
     s.server.close();
+  });
+});
+
+describe("email and password reset", () => {
+  const sent: { to: string; subject: string; text: string }[] = [];
+  let srv: Server;
+  let url: string;
+  before(async () => {
+    ({ server: srv, base: url } = await startServer({ mailer: { send: async (m) => void sent.push(m) } }));
+  });
+  after(() => srv.close());
+
+  const p = (path: string, body: unknown, token?: string) =>
+    fetch(`${url}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+  const me = (token: string) => fetch(`${url}/api/me`, { headers: { Authorization: `Bearer ${token}` } }).then(json);
+  const lastCode = async (to: string) => {
+    await new Promise((r) => setTimeout(r, 10)); // mail goes out in the background
+    const m = [...sent].reverse().find((x) => x.to === to);
+    return m?.text.match(/\b\d{6}\b/)?.[0];
+  };
+  const PW = "correct horse battery";
+  const make = async (username: string, email?: string) => {
+    const r = await p("/api/auth/signup", { username, password: PW, email });
+    assert.equal(r.status, 201);
+    return (await json(r)).token as string;
+  };
+
+  test("config says email is on", async () => {
+    assert.equal((await json(await fetch(`${url}/api/auth/config`))).email, true);
+    assert.equal((await json(await get("/api/auth/config"))).email, false, "off without a mailer");
+  });
+
+  test("an existing account adds an email, verifies it, then signs in with it", async () => {
+    const t = await make("olduser");
+    assert.equal((await me(t)).user.email, null);
+
+    assert.equal((await p("/api/me/email", { email: "old@example.com", password: "wrong" }, t)).status, 403);
+    const add = await p("/api/me/email", { email: " Old@Example.com ", password: PW }, t);
+    assert.equal(add.status, 200);
+    assert.deepEqual([(await json(add)).user.email, (await me(t)).user.emailVerified], ["old@example.com", false]);
+
+    assert.equal((await p("/api/me/email/verify", { code: "000000" }, t)).status, 400);
+    const code = await lastCode("old@example.com");
+    const ok = await p("/api/me/email/verify", { code }, t);
+    assert.equal(ok.status, 200);
+    assert.equal((await json(ok)).user.emailVerified, true);
+
+    const login = await p("/api/auth/login", { username: "OLD@example.com", password: PW });
+    assert.equal(login.status, 200);
+    assert.equal((await json(login)).user.username, "olduser");
+  });
+
+  test("forgot password: code by email, new password, every device signed out", async () => {
+    const t = await make("forgetful", "forget@example.com");
+    await p("/api/me/email/verify", { code: await lastCode("forget@example.com") }, t);
+
+    assert.equal((await p("/api/auth/forgot", { email: "forget@example.com" })).status, 200);
+    const code = await lastCode("forget@example.com");
+    assert.match(sent.at(-1)!.subject, /reset/);
+
+    const bad = await p("/api/auth/reset", { email: "forget@example.com", code: "999999", password: "brand new pass" });
+    assert.equal(bad.status, 400);
+    const r = await p("/api/auth/reset", { email: "forget@example.com", code, password: "brand new pass" });
+    assert.equal(r.status, 200);
+    const fresh = (await json(r)).token;
+    assert.equal((await fetch(`${url}/api/me`, { headers: { Authorization: `Bearer ${t}` } })).status, 401, "old session ended");
+    assert.equal((await me(fresh)).user.username, "forgetful");
+    assert.equal((await p("/api/auth/reset", { email: "forget@example.com", code, password: "again again" })).status, 400, "code is single-use");
+    assert.equal((await p("/api/auth/login", { username: "forgetful", password: "brand new pass" })).status, 200);
+  });
+
+  test("unknown or unverified addresses get the same answer and no email", async () => {
+    await make("unverified", "unv@example.com");
+    const before = sent.length;
+    assert.equal((await p("/api/auth/forgot", { email: "nobody@example.com" })).status, 200);
+    assert.equal((await p("/api/auth/forgot", { email: "unv@example.com" })).status, 200);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(sent.length, before);
+  });
+
+  test("too many wrong codes use the code up", async () => {
+    const t = await make("guesser", "guess@example.com");
+    const code = await lastCode("guess@example.com");
+    const wrong = code === "123456" ? "654321" : "123456";
+    for (let i = 0; i < 5; i++) await p("/api/me/email/verify", { code: wrong }, t);
+    const r = await p("/api/me/email/verify", { code }, t);
+    assert.equal(r.status, 400);
+    assert.match((await json(r)).error, /expired/);
+  });
+
+  test("a verified email belongs to one account; verifying removes others' unverified claims", async () => {
+    const a = await make("claimer1", "shared@example.com");
+    const b = await make("claimer2", "shared@example.com");
+    await p("/api/me/email/verify", { code: await lastCode("shared@example.com") }, b);
+    assert.equal((await me(b)).user.emailVerified, true);
+    assert.equal((await me(a)).user.email, null);
+    assert.equal((await p("/api/me/email", { email: "shared@example.com", password: PW }, a)).status, 409);
+    assert.equal((await p("/api/auth/signup", { username: "claimer3", password: PW, email: "shared@example.com" })).status, 409);
+  });
+
+  test("changing a verified email warns the old address", async () => {
+    const t = await make("mover", "first@example.com");
+    await p("/api/me/email/verify", { code: await lastCode("first@example.com") }, t);
+    await p("/api/me/email", { email: "second@example.com", password: PW }, t);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(sent.some((m) => m.to === "first@example.com" && /changing/.test(m.subject)));
+    assert.equal((await me(t)).user.emailVerified, false);
   });
 });

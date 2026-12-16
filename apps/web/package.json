@@ -4,12 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "testflight": "bash scripts/testflight.sh",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "cap:sync": "cap sync ios",
     "cap:open": "cap open ios",
-    "build:ios": "vite build --mode ios"
+    "build:ios": "vite build --mode ios",
+    "ios:live": "node scripts/ios-live.mjs",
+    "build:desktop": "vite build --mode desktop"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",

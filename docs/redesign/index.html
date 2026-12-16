@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quill redesign proposals</title>
+<meta name="claude:search" content="A design proposal for reskinning the Quill notes app so it stops looking like a copy of Apple Notes. It has a live before-and-after mock-up of the three-pane app, three iPhone screens, eight UX updates and seven styling updates with effort notes, and a four-phase rollout. It looks like a studio design pitch, with an ultramarine band, white pages, a deep navy cover and serif titles.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#0f1220);--ink:light-dark(#171b2c,#eceae3);--mute:light-dark(#5f6372,#9297aa);--rule:light-dark(#e5e4de,#262b3c);
+--band:light-dark(#2d47d6,#16205e);--deep:light-dark(#18214d,#090c18);--soft:light-dark(#f4f3ef,#141827);
+--acc:light-dark(#2d47d6,#8c9eff);--red:light-dark(#c93a26,#ff7a66);
+--serif:"Fraunces",Georgia,"Times New Roman",serif;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.55 var(--sans);overflow-x:clip;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1240px;margin:0 auto;padding-inline:max(5vw,16px)}
+h1,h2,h3{font-family:var(--serif);font-weight:600;line-height:1.05;margin:0;letter-spacing:-.01em}
+h1{font-size:clamp(38px,5.4vw,56px)}
+h2{font-size:clamp(30px,4vw,44px)}
+h3{font-size:24px;line-height:1.15}
+p{margin:0}
+code{font-size:.9em;overflow-wrap:anywhere}
+
+/* hero band */
+.top{background:var(--band);color:#fff;padding-block:clamp(28px,4vw,56px) clamp(32px,5vw,64px)}
+.kick{display:flex;align-items:center;gap:10px;font-size:15px;margin:0 0 22px;color:rgba(255,255,255,.88)}
+.kick svg{width:28px;height:28px;border-radius:7px}
+.lede{font-size:clamp(17px,1.6vw,19px);max-width:64ch;margin-top:18px;color:rgba(255,255,255,.9)}
+.links{display:flex;gap:8px;margin-top:24px;overflow-x:auto;padding-bottom:2px}
+.links a{flex:none;padding:10px 16px;border-radius:999px;background:rgba(255,255,255,.13);color:#fff;text-decoration:none;font-size:15px}
+.links a:hover,.links a:focus-visible{background:rgba(255,255,255,.24);outline:none}
+.seg{display:inline-flex;background:rgba(0,0,0,.2);border-radius:999px;padding:4px;margin:30px 0 16px}
+.seg button{font:inherit;font-size:15px;border:0;border-radius:999px;padding:0 20px;min-height:44px;background:none;color:#fff;cursor:pointer}
+.seg button[aria-pressed=true]{background:#fff;color:#1d2c99;font-weight:600}
+.seg button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.stage{position:relative;height:640px}
+.frame{position:absolute;left:0;top:0;width:1080px;height:640px;transform-origin:0 0;border-radius:14px;overflow:hidden;box-shadow:0 30px 80px rgba(5,10,40,.45),0 0 0 1px rgba(255,255,255,.18)}
+.capn{font-size:14px;color:rgba(255,255,255,.8);margin-top:16px}
+
+/* sections */
+section{padding-block:clamp(44px,6vw,88px)}
+.intro{max-width:62ch;color:var(--mute);font-size:18px;margin:14px 0 8px}
+.item{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,56px);padding-block:40px;border-top:1px solid var(--rule);align-items:start}
+.item:first-of-type{margin-top:28px}
+.item p{margin-top:12px;max-width:58ch}
+.meta{font-size:14px;color:var(--mute);margin-top:16px;line-height:1.5}
+.meta b{font-weight:600;color:var(--ink)}
+.meta .data{color:var(--red);font-weight:600}
+@media(max-width:860px){.item{grid-template-columns:minmax(0,1fr)}}
+.vig{background:var(--soft);border-radius:16px;padding:clamp(16px,3vw,28px);overflow:hidden;color:var(--a-ink)}
+.hint{font-size:13.5px;color:var(--a-mute,var(--mute));margin-top:12px}
+
+/* phones band */
+.phones{background:var(--deep);color:#fff}
+.phones .intro{color:rgba(255,255,255,.78)}
+.prow{display:flex;flex-wrap:wrap;gap:32px;justify-content:center;margin-top:36px}
+.phone{width:300px;flex:none}
+.bez{height:640px;border-radius:46px;padding:10px;background:#04050a;box-shadow:0 0 0 1px rgba(255,255,255,.14),0 30px 60px rgba(0,0,0,.45)}
+.scr{height:100%;border-radius:36px;overflow:hidden;position:relative;display:flex;flex-direction:column;font:14px/1.45 var(--sans);color:var(--a-ink)}
+.phone figcaption{text-align:center;font-size:15px;color:rgba(255,255,255,.82);margin-top:14px}
+figure{margin:0}
+.stat{display:flex;justify-content:space-between;align-items:center;padding:16px 28px 4px;font-size:14px;font-weight:600}
+.stat i{width:22px;height:11px;border:1.5px solid currentColor;border-radius:3px;opacity:.85;position:relative}
+.stat i::after{content:"";position:absolute;inset:1.5px 5px 1.5px 1.5px;background:currentColor;border-radius:1px}
+.home{position:absolute;bottom:8px;left:50%;width:110px;height:4px;border-radius:3px;background:currentColor;opacity:.45;transform:translateX(-50%)}
+
+/* rollout */
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:36px 32px;margin-top:36px}
+.step{border-top:2px solid var(--ink);padding-top:18px}
+.step.first{border-color:var(--acc)}
+.step small{display:block;font-size:14px;color:var(--mute);margin-bottom:6px}
+.step ul{margin:14px 0 0;padding-left:18px}
+.step li{margin:4px 0}
+.step .when{margin-top:14px;font-size:15px}
+.step .data{color:var(--red);font-weight:600}
+footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute);font-size:14px}
+
+/* ===== The app, in two skins ===== */
+.today{--a-side:light-dark(#f1efea,#252525);--a-side-ink:var(--a-ink);--a-side-mute:var(--a-mute);--a-side-sel:light-dark(#fbe9a6,#5a4a14);--a-side-line:var(--a-line);
+--a-list:light-dark(#f7f6f2,#222);--a-paper:light-dark(#fbfaf7,#1e1e1e);--a-ink:light-dark(#1d1d1f,#f2f2f7);--a-mute:light-dark(#86868b,#98989d);--a-line:light-dark(#e3e1db,#3a3a3c);
+--a-acc:light-dark(#c99400,#ffd60a);--a-sel:light-dark(#f5d36a,#7a6312);--a-check:light-dark(#ffcc00,#ffd60a);--a-hov:light-dark(rgba(0,0,0,.045),rgba(255,255,255,.06));
+--a-red:light-dark(#ff3b30,#ff453a);--a-yel:light-dark(#f5b800,#ffd60a);--a-grn:light-dark(#30b350,#32d74b);--a-title:var(--sans)}
+.ink{--a-side:light-dark(#18214d,#0a0d1a);--a-side-ink:#e8ebf7;--a-side-mute:#98a1c6;--a-side-sel:rgba(255,255,255,.11);--a-side-line:rgba(255,255,255,.09);
+--a-list:light-dark(#f4f3ef,#10131f);--a-paper:light-dark(#fff,#161a27);--a-ink:light-dark(#171b2c,#eceae3);--a-mute:light-dark(#6a6e7c,#8d92a5);--a-line:light-dark(#e5e4de,#252b3d);
+--a-acc:light-dark(#2d47d6,#8c9eff);--a-wash:light-dark(#e9ecfb,rgba(140,158,255,.15));--a-hov:light-dark(rgba(23,27,44,.05),rgba(255,255,255,.06));
+--a-red:light-dark(#e0442f,#ff6b57);--a-yel:light-dark(#b97c06,#f4b740);--a-grn:light-dark(#23935f,#4cc98a);--a-title:var(--serif)}
+.night{color-scheme:dark}
+.teal{--a-acc:light-dark(#0c717a,#4fc3cc);--a-wash:light-dark(#e2f1f2,rgba(79,195,204,.15))}
+
+.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.i.sm{width:13px;height:13px}
+.i.full path{fill:currentColor}
+.app{display:grid;grid-template-columns:230px 320px minmax(0,1fr);height:100%;font:14px/1.45 var(--sans);color:var(--a-ink);text-align:left}
+.side{background:var(--a-side);color:var(--a-side-ink);display:flex;flex-direction:column;padding:0 8px}
+.sh{display:flex;align-items:center;justify-content:space-between;padding:16px 4px 10px 10px}
+.brand{font-size:22px;font-weight:700;letter-spacing:-.02em}
+.ink .brand{font-family:var(--serif);font-weight:600;font-size:27px;letter-spacing:-.01em}
+.fi{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;font-size:14.5px;white-space:nowrap}
+.fi .ct{margin-left:auto;font-size:12.5px;color:var(--a-side-mute);font-variant-numeric:tabular-nums}
+.fi.sel{background:var(--a-side-sel)}
+.today .fi .i{color:var(--a-acc)}
+.ink .fi .i{color:var(--a-side-mute)}
+.ink .fi.sel .i{color:#fff}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--f);flex:none}
+.fi .dot{margin:0 4.5px}
+.scap{font-size:12.5px;color:var(--a-side-mute);padding:16px 10px 4px}
+.push{margin-top:auto}
+.sf{margin-top:auto;display:flex;align-items:center;justify-content:space-between;padding:10px 4px 12px 10px;border-top:1px solid var(--a-side-line)}
+.push+.sf{margin-top:4px}
+.today .sf{margin-inline:-8px;padding-inline:18px 12px}
+.sync{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--a-side-mute)}
+.ink .sync .i{color:#8c9eff;width:15px;height:15px}
+.gd{width:8px;height:8px;border-radius:50%;background:#29a745}
+.ib{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--a-mute);flex:none;font-size:15px}
+.side .ib{color:var(--a-side-mute)}
+.lp{background:var(--a-list);border-right:1px solid var(--a-line);display:flex;flex-direction:column;padding:0 8px;position:relative;z-index:1}
+.lh{display:flex;align-items:flex-start;justify-content:space-between;padding:14px 2px 6px 8px}
+.lh h4{margin:0;font-size:18px;font-weight:700;line-height:1.25}
+.ink .lh h4{font-family:var(--serif);font-weight:600;font-size:24px;line-height:1.15}
+.lh small{font-size:12.5px;color:var(--a-mute)}
+.lh .ib{color:var(--a-acc)}
+.srch{display:flex;align-items:center;gap:7px;margin:4px 4px 6px;padding:7px 10px;border-radius:10px;color:var(--a-mute);font-size:14.5px;background:var(--a-hov)}
+.ink .srch{background:var(--a-paper);box-shadow:inset 0 0 0 1px var(--a-line)}
+.srch kbd{margin-left:auto;font:12px var(--sans);color:var(--a-mute);border:1px solid var(--a-line);border-radius:5px;padding:0 5px}
+.srch .i{width:16px;height:16px}
+.gt{font-size:13px;font-weight:700;margin:12px 8px 4px}
+.ink .gt{font-weight:600;color:var(--a-mute);font-size:12.5px}
+.n{position:relative;display:flex;flex-direction:column;gap:2px;padding:9px 12px;border-radius:10px}
+.today .n+.n::before{content:"";position:absolute;top:0;left:12px;right:12px;border-top:1px solid var(--a-line)}
+.today .n.sel::before,.today .n.sel+.n::before{display:none}
+.today .n.sel{background:var(--a-sel)}
+.nt{font-weight:650;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ink .nt{font-family:var(--serif);font-weight:600;font-size:16.5px;letter-spacing:-.005em}
+.nm{display:flex;gap:8px;font-size:13.5px;white-space:nowrap;overflow:hidden}
+.nm span:first-child{flex:none}
+.nm span:last-child{color:var(--a-mute);overflow:hidden;text-overflow:ellipsis}
+.ink .nm span:first-child{color:var(--a-mute)}
+.nf{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--a-mute);margin-top:2px;white-space:nowrap}
+.ink .nf{gap:10px}
+.nf>span{display:inline-flex;align-items:center;gap:5px}
+.ink .n.sel{background:var(--a-paper);margin-right:-9px;padding-right:21px;border-radius:10px 0 0 10px;box-shadow:0 1px 4px rgba(20,25,60,.1);clip-path:inset(-8px 0 -8px -8px)}
+.ring{width:13px;height:13px;fill:none;stroke:var(--a-line);stroke-width:2.6}
+.ring .rf{stroke:var(--a-acc)}
+.ftab{display:inline-flex;gap:2px}
+.ftab i{width:4px;height:11px;border-radius:1.5px;background:var(--c)}
+.ai{display:inline-flex;align-items:center;gap:3px;color:var(--a-acc);background:var(--a-wash);border-radius:999px;padding:1px 8px 1px 5px;font-weight:600;font-size:11.5px}
+.ai .i{width:12px;height:12px}
+.unread{position:absolute;left:-1px;top:15px;width:7px;height:7px;border-radius:50%;background:var(--a-acc)}
+.ep{background:var(--a-paper);display:flex;flex-direction:column;min-width:0;position:relative}
+.tb{display:flex;align-items:center;gap:2px;padding:10px 14px 6px;min-height:54px}
+.tb .sp{flex:1}
+.tb .ib.on{color:var(--a-acc);background:var(--a-hov)}
+.g0{font-weight:700}.g1{font-weight:700;font-size:13px}.g2{font-weight:700}.g3{font-style:italic;font-family:Georgia,serif}.g4{text-decoration:line-through}
+.fsel{font-size:13px;color:var(--a-mute);background:var(--a-hov);border-radius:8px;padding:5px 9px;display:inline-flex;align-items:center;gap:7px;margin-right:4px;white-space:nowrap}
+.ink .fsel{background:none;box-shadow:inset 0 0 0 1px var(--a-line);border-radius:999px;color:var(--a-ink);padding:5px 12px 5px 10px}
+.capsule{display:flex;align-items:center;gap:1px;padding:4px;border-radius:999px;background:var(--a-paper);box-shadow:0 0 0 1px var(--a-line),0 8px 24px rgba(20,25,60,.1)}
+.capsule .ib{width:32px;height:30px;border-radius:999px;color:var(--a-ink)}
+.capsule .ib.on{background:var(--a-wash);color:var(--a-acc)}
+.capsule .ser{font-family:var(--serif);font-weight:600;font-size:17px}
+.capsule hr{width:1px;height:18px;border:0;background:var(--a-line);margin:0 3px}
+.pg{flex:1;overflow:hidden;padding:4px 44px 0}
+.in{max-width:520px;margin:0 auto}
+.date{text-align:center;font-size:12.5px;color:var(--a-mute);margin:2px 0 14px}
+.pg h5{margin:0 0 10px;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-.02em}
+.ink .pg h5{font-family:var(--serif);font-weight:600;font-size:34px;letter-spacing:-.01em;margin:22px 0 12px;line-height:1.1}
+.pg p{margin:0 0 10px;font-size:16px;line-height:1.55}
+.caret{display:inline-block;width:2px;height:1.15em;background:var(--a-acc);vertical-align:-3px;margin-left:1px;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.foot{padding:10px 44px 16px;font-size:12.5px;color:var(--a-mute)}
+.foot .in{display:flex;gap:8px;align-items:center}
+
+/* checklists */
+.tl{list-style:none;margin:6px 0 8px;padding:0}
+.tl li{display:flex;gap:10px;align-items:flex-start;margin:5px 0;position:relative;font-size:16px;line-height:1.45}
+.bx{flex:none;display:grid;place-items:center}
+.bx svg{display:none}
+.today .bx{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--a-mute);margin-top:1px}
+.today .on .bx{background:var(--a-check);border-color:var(--a-check)}
+.today .on .bx::after{content:"";width:5px;height:10px;border:solid #1d1d1f;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.today li[data-f] .bx{border:2px solid var(--fc);background:color-mix(in srgb,var(--fc) 14%,transparent)}
+.today li[data-f] .tx{font-weight:600}
+.today .on .tx{text-decoration:line-through;color:var(--a-mute)}
+.ink .bx{width:19px;height:19px;border-radius:6px;border:1.6px solid color-mix(in srgb,var(--a-mute) 75%,transparent);margin-top:2px;transition:background .2s,border-color .2s}
+.ink .bx svg{display:block;width:13px;height:13px;fill:none;stroke:var(--a-acc);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:16;stroke-dashoffset:16;transition:stroke-dashoffset .28s ease}
+.ink .on .bx{border-color:var(--a-acc);background:var(--a-wash)}
+.ink .on .bx svg{stroke-dashoffset:0}
+.ink .tx{background:linear-gradient(var(--a-acc),var(--a-acc)) no-repeat 0 60%/0 1.6px;transition:background-size .38s ease .14s,color .3s}
+.ink .on .tx{color:var(--a-mute);background-size:100% 1.6px}
+.ink li[data-f]::before{content:"";position:absolute;left:-17px;top:5px;width:5px;height:15px;border-radius:2px;background:var(--fc)}
+
+/* phone screens */
+.scr .fi{font-size:16.5px;padding:10px 12px;border-radius:10px}
+.scr .fi .ct{font-size:14px}
+.scr .lh h4{font-size:31px}
+.scr .n{padding:11px 14px}
+.scr .nt{font-size:17px}
+.scr.ep .pg{padding:0 22px}
+.scr.ep .pg h5{font-size:29px;margin:14px 0 10px}
+.scr .tl{margin-left:12px}
+.pback{display:flex;align-items:center;gap:2px;color:var(--a-acc);font-size:17px;padding:8px 10px 0}
+.pback .i{width:22px;height:22px}
+.prt{margin-left:auto;display:flex;gap:4px;padding-right:6px}
+.prt .ib{color:var(--a-acc)}
+.pfab{position:absolute;left:12px;right:12px;bottom:24px;display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:16px;background:var(--a-paper);box-shadow:0 0 0 1px var(--a-line),0 10px 28px rgba(15,20,50,.14);color:var(--a-mute);font-size:16px}
+.pfab .i{color:var(--a-acc);width:20px;height:20px}
+.pcap{position:absolute;left:50%;bottom:28px;transform:translateX(-50%)}
+.pfoot{position:absolute;left:22px;right:22px;bottom:84px;font-size:12.5px;color:var(--a-mute)}
+
+/* vignettes */
+.panel{background:var(--a-list);border-radius:12px;padding:8px;box-shadow:0 0 0 1px var(--a-line)}
+.paper{background:var(--a-paper);border-radius:12px;box-shadow:0 0 0 1px var(--a-line),0 10px 30px rgba(15,20,50,.08)}
+.mk{background:light-dark(#dfe5fb,rgba(140,158,255,.28));color:inherit;border-radius:3px;padding:0 1px}
+.create{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 4px 4px;padding:10px 12px;border-radius:10px;background:var(--a-wash);color:var(--a-ink);font-size:14px}
+.create kbd{font:600 12px var(--sans);color:var(--a-acc);border:1px solid currentColor;border-radius:5px;padding:0 5px}
+.create .dot{margin-left:2px}
+.shelf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 4px 6px}
+.card{background:var(--a-paper);border-radius:12px;padding:12px;box-shadow:0 0 0 1px var(--a-line);display:flex;flex-direction:column;gap:6px}
+.card .nt{white-space:normal;font-size:15.5px;line-height:1.2}
+.card .sn{font-size:12.5px;color:var(--a-mute);line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .nf{margin-top:auto;flex-wrap:wrap;white-space:normal}
+@media(max-width:520px){.shelf{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.shelf .card:nth-child(3){display:none}}
+.fgh{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--a-mute);margin:14px 4px 4px}
+.fgh i{width:5px;height:14px;border-radius:2px;background:var(--c)}
+.fvi{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:10px;background:var(--a-paper);margin:4px 0;box-shadow:0 0 0 1px var(--a-line)}
+.fvi .bx{margin-top:1px}
+.fvi div{display:flex;flex-direction:column}
+.fvi small{font-size:12.5px;color:var(--a-mute);display:flex;align-items:center;gap:6px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+@media(max-width:560px){.two{grid-template-columns:minmax(0,1fr)}}
+.miniside{background:var(--a-side);color:var(--a-side-ink);border-radius:12px;padding:8px}
+.namein{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1.5px #8c9eff;font-size:14.5px}
+.menu{background:var(--a-paper);border-radius:12px;padding:6px;box-shadow:0 0 0 1px var(--a-line),0 14px 36px rgba(15,20,50,.16)}
+.menu .mh{font-size:12.5px;color:var(--a-mute);padding:6px 10px 4px}
+.menu .mi{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;font-size:14.5px}
+.menu .mi.sel{background:var(--a-wash)}
+.menu .mi .ok{margin-left:auto;color:var(--a-acc)}
+.toast{display:flex;align-items:center;gap:12px;margin-top:14px;padding:10px 10px 10px 16px;border-radius:14px;background:light-dark(#171b2c,#eceae3);color:light-dark(#fff,#171b2c);font-size:14.5px;box-shadow:0 12px 30px rgba(10,15,40,.25)}
+.toast button{margin-left:auto;font:600 14.5px var(--sans);color:light-dark(#8c9eff,#2d47d6);background:none;border:0;display:inline-flex;align-items:center;gap:6px;padding:6px 8px;border-radius:8px}
+.cmd{max-width:520px;margin:0 auto;background:var(--a-paper);border-radius:14px;box-shadow:0 0 0 1px var(--a-line),0 20px 50px rgba(15,20,50,.18);overflow:hidden}
+.ci{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--a-line);font-size:17px}
+.ci .i{color:var(--a-mute)}
+.ci kbd{margin-left:auto;font:12px var(--sans);color:var(--a-mute);border:1px solid var(--a-line);border-radius:5px;padding:0 5px}
+.cg{font-size:12.5px;color:var(--a-mute);padding:10px 16px 4px}
+.cr{display:flex;align-items:center;gap:10px;padding:8px 16px;font-size:14.5px}
+.cr>span{margin-left:auto;font-size:12.5px;color:var(--a-mute);display:inline-flex;align-items:center;gap:6px}
+.cr.sel{background:var(--a-wash)}
+.cr .i{color:var(--a-mute)}
+.cr b{color:var(--a-acc);font-weight:600}
+.strip{background:var(--a-paper);border-radius:12px;box-shadow:0 0 0 1px var(--a-line);overflow:hidden}
+.strip+.strip{margin-top:14px}
+.strip .lbl{font-size:12.5px;color:var(--a-mute);padding:10px 14px 0}
+.strip .pg{padding:0 20px}
+.strip .tb{padding:8px 10px 4px;min-height:0;flex-wrap:wrap}
+.strip .pg h5{font-size:24px}
+.ink.strip .pg h5{font-size:27px;margin:10px 0 6px}
+.strip .foot{padding:2px 20px 12px}
+.words{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px 14px;align-items:center;font-size:15.5px}
+.words s{color:var(--a-mute)}
+.words i{font-style:normal;color:var(--a-mute)}
+.sw{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 10px}
+@media(max-width:480px){.sw{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sw div{font-size:12.5px;color:var(--mute);line-height:1.3}
+.sw b{display:block;height:52px;border-radius:10px;margin-bottom:6px;box-shadow:inset 0 0 0 1px rgba(127,127,127,.25)}
+.sw strong{display:block;color:var(--ink);font-weight:600;font-size:13.5px}
+.swl{font-size:14px;font-weight:600;margin:0 0 10px;color:var(--ink)}
+.swl+.sw{margin-bottom:22px}
+.states{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:12px}
+.states span{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--a-side-mute)}
+.states .i{width:16px;height:16px}
+.spec{font-family:var(--serif);font-weight:600;font-size:clamp(34px,5vw,48px);line-height:1.05;letter-spacing:-.01em;color:var(--a-ink)}
+.specs{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:14px;font-family:var(--serif);font-size:22px;color:var(--a-ink)}
+.uisample{margin-top:16px;padding-top:14px;border-top:1px solid var(--a-line);font-size:14px;color:var(--a-mute)}
+.uisample b{color:var(--a-ink);font-weight:600}
+.cmp{display:grid;grid-template-columns:150px minmax(0,1fr);height:178px;border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px var(--a-line)}
+.cmp .lp{padding:6px 0 6px 8px;border-right:1px solid var(--a-line)}
+.cmp .n{padding:7px 10px}
+.cmp .nt{font-size:13.5px}
+.cmp .ink .nt,.ink .cmp .nt{font-size:14.5px}
+.cmp .nm{font-size:12px}
+.cmp .ep{padding:14px}
+.cmp .ink .n.sel,.ink.cmp .n.sel{margin-right:-1px;padding-right:11px}
+.sk{height:9px;border-radius:5px;background:var(--a-line);margin:9px 0}
+.cmpl{font-size:13px;color:var(--mute);margin:0 0 8px}
+.inks{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.inks span{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--a-mute)}
+.inks .dot{width:14px;height:14px}
+.inkcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:420px){.inkcards{grid-template-columns:minmax(0,1fr)}}
+.inkcards .card{padding:14px 14px 10px}
+.inkcards .card .tl li{font-size:14.5px;margin:4px 0}
+.inkcards .card .tl{margin-left:2px}
+.inkcards .card .nt{display:flex;align-items:center;gap:7px}
+#demo li{cursor:pointer;border-radius:8px;padding:6px 8px;margin:2px -8px;outline:none}
+#demo li:focus-visible{box-shadow:0 0 0 2px var(--a-acc)}
+#demo li:hover{background:var(--a-hov)}
+#demo li[data-f]::before{left:-9px;top:10px}
+.icons{display:flex;flex-wrap:wrap;align-items:flex-end;gap:20px 34px}
+.icons figure{text-align:center;font-size:13px;color:var(--mute)}
+.icons svg{display:block;margin:0 auto 8px;filter:drop-shadow(0 6px 14px rgba(10,15,40,.18))}
+.wm{font-family:var(--serif);font-weight:600;font-size:40px;color:var(--a-ink);line-height:1;align-self:center}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="kick"><svg viewBox="0 0 512 512" aria-hidden="true"><use href="#nib"/></svg>Quill · design proposals, December 2026</p>
+    <h1>Same notebook, new ink</h1>
+    <p class="lede">Quill keeps its three panes, its folders, its offline sync and its flags. What goes is everything that says Apple Notes: the yellow, the round checkboxes, the date centred over every note and Apple's own labels. In their place come ultramarine ink, a deep-ink cover, serif titles and checklists that draw themselves. Start with the reskin. It's mostly CSS, plus one font and new labels, about a day of work, and on its own it stops Quill looking like a copy.</p>
+    <nav class="links" aria-label="Sections"><a href="#ux">Eight UX updates</a><a href="#styling">Seven styling updates</a><a href="#iphone">On iPhone</a><a href="#rollout">Rollout</a></nav>
+    <div class="seg" role="group" aria-label="Show the app">
+      <button id="sk-ink" aria-pressed="true">Proposed</button>
+      <button id="sk-today" aria-pressed="false">Today</button>
+    </div>
+    <div class="stage" id="stage"><div class="frame" id="frame"></div></div>
+    <p class="capn">Sample notes, for illustration. The mock-up follows your light or dark setting; in dark mode you see Midnight.</p>
+  </div>
+</header>
+
+<main>
+<section id="ux">
+  <div class="wrap">
+    <h2>Eight UX updates</h2>
+    <p class="intro">Changes to how Quill behaves. None moves a pane, and only one needs a change to the data.</p>
+
+    <article class="item">
+      <div>
+        <h3>Find or start a note from one field</h3>
+        <p>The search field also starts notes. Type and the list filters, as now; press Return when no title matches and a new note opens with that line as its title, in the folder you're in. ⌘Return saves it and keeps you in the list, for jotting several things in a row.</p>
+        <p>On iPhone the field moves to the bottom of the list, in reach of your thumb, instead of the compose button in the corner.</p>
+        <p class="meta"><b>Small.</b> No data change. Touches <code>App.tsx</code> (list header), <code>actions.ts</code> (create a note with a first line).</p>
+      </div>
+      <div class="vig ink">
+        <div class="panel">
+          <div class="srch"><i data-i="search"></i><span style="color:var(--a-ink)">Lisbon restaurant ideas</span><span class="caret"></span></div>
+          <div class="create"><kbd>↵</kbd>Start <b>“Lisbon restaurant ideas”</b> in <i class="dot" style="--f:var(--a-teal)"></i>Trip to Lisbon</div>
+          <div class="gt">Matches</div>
+          <div class="n"><div class="nt"><mark class="mk">Lisbon</mark> packing list</div><div class="nm"><span>10:42 AM</span><span>Flight Thursday at 7:40. One bag each</span></div></div>
+        </div>
+        <p class="hint">⌘↵ saves it and stays in the list. Starting the line with [ ] makes it a checklist.</p>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Show what's inside a note before it's opened</h3>
+        <p>Rows show checklist progress, flagged items and the folder's ink, instead of Apple's time-plus-first-line. Pinned notes become a shelf of cards above the list rather than a group called Pinned.</p>
+        <p class="meta"><b>Medium.</b> No data change: counts come from the note's HTML, which the list already reads for snippets. Touches <code>NoteList</code> in <code>App.tsx</code>, a helper in <code>packages/shared</code>.</p>
+      </div>
+      <div class="vig ink">
+        <div class="panel">
+          <div class="gt">Pinned</div>
+          <div class="shelf" id="shelf"></div>
+          <div class="gt">Yesterday</div>
+          <div id="rows2"></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Turn flags into one to-do list</h3>
+        <p>A Flagged view collects every flagged item from every note, red first. Tick items off there, or tap one to open its note at that line. It builds on the flags and auto-sorting you just shipped, and Apple Notes has nothing like it.</p>
+        <p class="meta"><b>Medium.</b> No schema change: ticking an item edits that note's body, like the editor does. Touches a new <code>FlaggedView.tsx</code>, the scope list in <code>App.tsx</code>, an extractor in <code>packages/shared</code>.</p>
+      </div>
+      <div class="vig ink">
+        <div class="panel" style="padding:12px">
+          <div class="lh" style="padding:0 4px 4px"><div><h4>Flagged</h4><small>6 items in 3 notes</small></div></div>
+          <div id="flagged"></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Show what Claude and ChatGPT changed</h3>
+        <p>Quill's real difference is that assistants write into it, but today that only shows in Settings. Mark notes an assistant created or edited, keep them in a From assistants view until you've opened them, and say who made the last change in the note's footer.</p>
+        <p>A later step could highlight exactly which lines changed.</p>
+        <p class="meta"><b>Medium.</b> <span class="data">Needs a data change:</span> an “edited by” field on notes, set by the MCP tools in <code>apps/server/src/mcp.ts</code>, plus a migration and the sync types in <code>packages/shared</code>.</p>
+      </div>
+      <div class="vig ink">
+        <div class="panel">
+          <div class="gt">From assistants</div>
+          <div id="rows4"></div>
+        </div>
+        <div class="paper" style="margin-top:14px;padding:12px 16px;font-size:13px;color:var(--a-mute);display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="ai"><i data-i="spark"></i>Claude</span>changed this note 3 min ago · 212 words · Synced</div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Replace browser pop-ups with Quill's own</h3>
+        <p>Nine <code>prompt()</code> and <code>confirm()</code> boxes and two native selects handle new folders, renames, moves and deletes. On iPhone they look like a web page. Name folders right in the sidebar, move notes from a menu that shows folder inks, and swap “Are you sure?” for Undo wherever the action can be undone, keeping an in-app dialog for the ones that can't.</p>
+        <p class="meta"><b>Medium.</b> No data change. Touches <code>Sidebar</code> and <code>FolderMenu</code> in <code>App.tsx</code>, the folder select and delete in <code>Editor.tsx</code>, new Menu and Toast components.</p>
+      </div>
+      <div class="vig ink">
+        <div class="two">
+          <div class="miniside">
+            <div class="fi"><i class="dot" style="--f:#f07a88"></i><span>Recipes</span><span class="ct">5</span></div>
+            <div class="fi"><i class="dot" style="--f:#4fc3cc"></i><span>Trip to Lisbon</span><span class="ct">4</span></div>
+            <div class="fi"><i class="dot" style="--f:#8c9eff"></i><span>Work</span><span class="ct">9</span></div>
+            <div class="namein"><i class="dot" style="--f:#92c76b;margin:0 4.5px"></i><span>Garden</span><span class="caret" style="background:#8c9eff"></span></div>
+          </div>
+          <div class="menu">
+            <div class="mh">Move “Banana bread” to</div>
+            <div class="mi"><i class="dot" style="--f:var(--a-slate)"></i>Unfiled</div>
+            <div class="mi sel"><i class="dot" style="--f:var(--a-ox)"></i>Recipes<span class="ok">✓</span></div>
+            <div class="mi"><i class="dot" style="--f:var(--a-teal)"></i>Trip to Lisbon</div>
+            <div class="mi"><i class="dot" style="--f:var(--a-ultra)"></i>Work</div>
+          </div>
+        </div>
+        <div class="toast"><span>Moved “Old receipts” to Trash</span><button type="button" tabindex="-1"><i data-i="undo"></i>Undo</button></div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Reach any note or action from the keyboard</h3>
+        <p>⌘K opens a command bar on the web and on iPad with a keyboard: jump to a note or folder, start a note in a folder, pin, move, or switch to Work Offline. It uses the same matching as the find-or-start field.</p>
+        <p class="meta"><b>Medium.</b> No data change. Touches a new <code>CommandBar.tsx</code> and a shortcut in <code>App.tsx</code>.</p>
+      </div>
+      <div class="vig ink">
+        <div class="cmd">
+          <div class="ci"><i data-i="search"></i><span>lis</span><span class="caret"></span><kbd>esc</kbd></div>
+          <div class="cg">Notes</div>
+          <div class="cr sel"><i data-i="page"></i><div><b>Lis</b>bon packing list</div><span><i class="dot" style="--f:var(--a-teal)"></i>Trip to Lisbon</span></div>
+          <div class="cr"><i data-i="page"></i><div>Reading <b>lis</b>t</div><span><i class="dot" style="--f:var(--a-slate)"></i>Unfiled</span></div>
+          <div class="cg">Go to and do</div>
+          <div class="cr"><i class="dot" style="--f:var(--a-teal);margin:0 4.5px"></i><div>Go to Trip to Lisbon</div></div>
+          <div class="cr"><i data-i="plus"></i><div>New note in Trip to Lisbon</div></div>
+          <div class="cr"><i data-i="pin"></i><div>Pin “Lisbon packing list”</div></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Give the page back to the writing</h3>
+        <p>The formatting bar becomes a small floating capsule that fades while you type and returns when you move the pointer or select text. On iPhone it floats above the keyboard instead of spanning the screen like Notes. The date centred over every note, Apple's signature, moves to a quiet footer with word count and sync state.</p>
+        <p class="meta"><b>Small to medium.</b> No data change. Touches the toolbar in <code>Editor.tsx</code> and the phone rules for <code>.toolbar .format</code> in <code>styles.css</code>.</p>
+      </div>
+      <div class="vig">
+        <div class="strip today">
+          <p class="lbl">Today</p>
+          <div class="tb"><span class="ib g0">Aa</span><span class="ib g1">H</span><span class="ib g2">B</span><span class="ib g3">I</span><span class="ib g4">S</span><span class="ib"><i data-i="list"></i></span><span class="ib"><i data-i="check"></i></span><span class="sp"></span><span class="fsel">Trip to Lisbon ▾</span></div>
+          <div class="pg"><p class="date">December 15, 2026 at 10:42 AM</p><h5>Lisbon packing list</h5></div>
+        </div>
+        <div class="strip ink">
+          <p class="lbl">Proposed</p>
+          <div class="tb"><div class="capsule" style="opacity:.4"><span class="ib ser">T</span><span class="ib g2">B</span><span class="ib g3">I</span><span class="ib g4">S</span><hr><span class="ib"><i data-i="list"></i></span><span class="ib on"><i data-i="check"></i></span><span class="ib"><i data-i="flag"></i></span></div><span class="sp"></span><span style="font-size:12.5px;color:var(--a-mute)">fades while you type</span></div>
+          <div class="pg"><h5>Lisbon packing list</h5><p style="font-size:15px">Flight Thursday at 7:40.<span class="caret"></span></p></div>
+          <div class="foot">Edited 10:42 AM · 34 words · Synced</div>
+        </div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Use Quill's own words</h3>
+        <p>Apple's labels are a large part of why the app reads as a copy. Rename the built-in views, soften the date groups and give the empty states a voice.</p>
+        <p class="meta"><b>Small.</b> No data change. Touches <code>scopeName</code> and <code>groupOf</code> in <code>App.tsx</code>, placeholders in <code>Editor.tsx</code>, the README screenshots.</p>
+      </div>
+      <div class="vig ink">
+        <div class="words" id="words"></div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section id="iphone" class="phones">
+  <div class="wrap">
+    <h2>On iPhone</h2>
+    <p class="intro">The same three screens as today. The folders screen becomes the cover, the list takes the folder's ink, and the note opens in Midnight with the capsule in reach.</p>
+    <div class="prow">
+      <figure class="phone"><div class="bez"><div class="scr ink side" id="ph1"></div></div><figcaption>The cover: folders</figcaption></figure>
+      <figure class="phone"><div class="bez"><div class="scr ink teal lp" id="ph2" style="padding:0;border:0"></div></div><figcaption>A folder, in its ink</figcaption></figure>
+      <figure class="phone"><div class="bez"><div class="scr ink teal night ep" id="ph3"></div></div><figcaption>A note, in Midnight</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="styling">
+  <div class="wrap">
+    <h2>Seven styling updates</h2>
+    <p class="intro">Together they make one system, but each can ship on its own. Most are a few lines of CSS, and only the folder ink picker needs a data change.</p>
+
+    <article class="item">
+      <div>
+        <h3>Swap Notes yellow for ultramarine ink</h3>
+        <p>One ink colour for actions, the caret and checks, with vermilion, saffron and jade for flags. Today's yellow text measures 2.6:1 against the page, below the 4.5:1 that text needs; ultramarine measures 7:1. Dark mode becomes Midnight: blue-black rather than neutral grey, with a brighter ink.</p>
+        <p class="meta"><b>Small.</b> No data change. Touches the tokens at the top of <code>styles.css</code>, <code>theme-color</code> in <code>index.html</code>, the manifest colours in <code>vite.config.ts</code>, <code>backgroundColor</code> in <code>capacitor.config.ts</code>.</p>
+      </div>
+      <div class="vig">
+        <p class="swl">Paper</p><div class="sw" id="sw1"></div>
+        <p class="swl">Midnight</p><div class="sw" id="sw2" style="margin-bottom:0"></div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Bind the notebook in a deep-ink cover</h3>
+        <p>The sidebar, and the folders screen on iPhone, turn deep ink in both modes, like a cover around white pages. Folders get ink dots instead of yellow folder icons. The sync status becomes an ink drop: full when synced, filling while syncing, hollow when offline.</p>
+        <p class="meta"><b>Small.</b> No data change. Touches <code>.sidebar</code> in <code>styles.css</code>, <code>Sidebar</code> and <code>SyncPill</code> in <code>App.tsx</code>.</p>
+      </div>
+      <div class="vig ink">
+        <div class="miniside" style="max-width:300px">
+          <div class="sh"><span class="brand">Quill</span></div>
+          <div class="fi sel"><i data-i="pages"></i><span>Everything</span><span class="ct">24</span></div>
+          <div class="fi"><i data-i="flag"></i><span>Flagged</span><span class="ct">6</span></div>
+          <div class="scap">Folders</div>
+          <div class="fi"><i class="dot" style="--f:#f07a88"></i><span>Recipes</span><span class="ct">5</span></div>
+          <div class="fi"><i class="dot" style="--f:#4fc3cc"></i><span>Trip to Lisbon</span><span class="ct">4</span></div>
+          <div class="states" style="padding:8px 10px 6px;border-top:1px solid var(--a-side-line);margin-top:10px">
+            <span><svg class="i full" viewBox="0 0 24 24" style="color:#8c9eff"><path d="M12 3.5c3.4 4 5.8 7.3 5.8 10.2a5.8 5.8 0 0 1-11.6 0c0-2.9 2.4-6.2 5.8-10.2Z"/></svg>Synced</span>
+            <span><svg class="i" viewBox="0 0 24 24" style="color:#8c9eff"><defs><clipPath id="half"><rect x="0" y="13" width="24" height="11"/></clipPath></defs><path d="M12 3.5c3.4 4 5.8 7.3 5.8 10.2a5.8 5.8 0 0 1-11.6 0c0-2.9 2.4-6.2 5.8-10.2Z"/><path d="M12 3.5c3.4 4 5.8 7.3 5.8 10.2a5.8 5.8 0 0 1-11.6 0c0-2.9 2.4-6.2 5.8-10.2Z" fill="currentColor" clip-path="url(#half)"/></svg>Syncing</span>
+            <span><svg class="i" viewBox="0 0 24 24" style="color:#ff8a73"><path d="M12 3.5c3.4 4 5.8 7.3 5.8 10.2a5.8 5.8 0 0 1-11.6 0c0-2.9 2.4-6.2 5.8-10.2Z"/></svg>Offline</span>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Set titles in Fraunces</h3>
+        <p>Note titles in the list, headings in the editor and the wordmark use Fraunces, a soft serif with a little wobble. Everything else stays in the system font, so iOS still feels native and small text stays crisp. Fraunces is open source (OFL); bundle it as a woff2 so it works offline, which the service worker already caches.</p>
+        <p class="meta"><b>Small.</b> No data change. A ~40 KB font file and an <code>@font-face</code>, then <code>.note-title</code>, <code>.tiptap h1–h3</code>, <code>.brand</code> and the sheet headings in <code>styles.css</code>.</p>
+      </div>
+      <div class="vig ink">
+        <div class="paper" style="padding:22px">
+          <div class="spec">Lisbon packing list</div>
+          <div class="specs"><span style="font-weight:400">Restaurants</span><span style="font-weight:600">Q1 planning</span><span style="font-weight:700">Banana bread</span></div>
+          <p class="uisample"><b>10:42 AM</b> · Flight Thursday at 7:40. One bag each. The interface around the titles stays in the system font.</p>
+        </div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Lift the open note off the stack</h3>
+        <p>Instead of a yellow fill, the open note's row turns paper-white and runs into the editor, like a tab. The list reads as a stack of pages, and the open one is the page pulled out. Separator lines between rows go too.</p>
+        <p class="meta"><b>Small.</b> No data change. Touches <code>.note-item.selected</code> and the separator rules in <code>styles.css</code>.</p>
+      </div>
+      <div class="vig">
+        <div class="two">
+          <div><p class="cmpl">Today</p><div class="cmp today" id="cmp1"></div></div>
+          <div><p class="cmpl">Proposed</p><div class="cmp ink" id="cmp2"></div></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Give every folder its own ink</h3>
+        <p>Each folder gets one of eight inks, and while you're in it the caret, checks, links and selection take that ink. Everything and the smart views stay ultramarine. Start by deriving each folder's ink from its id; add a picker once folders have a colour field.</p>
+        <p class="meta"><b>Medium.</b> The derived version needs no data change: <code>App.tsx</code> sets one CSS variable on the app. <span class="data">The picker needs a data change:</span> a colour field on folders.</p>
+      </div>
+      <div class="vig ink">
+        <div class="inks" id="inks"></div>
+        <div class="inkcards" id="inkcards"></div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Let checklists draw themselves</h3>
+        <p>Rounded-square boxes replace Apple's circles. Ticking an item draws the check, then an ink line through the text, left to right. Flags move out of the checkbox into tabs in the margin, like sticky flags on a page, and flagged items no longer need bold to stand out.</p>
+        <p class="meta"><b>Small.</b> No data change. Touches the task-list and <code>data-priority</code> rules in <code>styles.css</code>. Motion is off when the system asks for reduced motion.</p>
+      </div>
+      <div class="vig ink">
+        <div class="paper" style="padding:20px 22px 16px 30px">
+          <h5 style="font-family:var(--serif);font-weight:600;font-size:26px;margin:0 0 8px">Saturday</h5>
+          <ul class="tl" id="demo" aria-label="Sample checklist"></ul>
+          <p class="hint">Click an item to tick it off.</p>
+        </div>
+      </div>
+    </article>
+
+    <article class="item">
+      <div>
+        <h3>Draw a new icon around a nib</h3>
+        <p>The current icon is a notepad with a yellow top, the most Apple Notes thing about Quill. The new one is a paper-white pen nib on ultramarine, which still reads at 29 points on a home screen and matches the wordmark.</p>
+        <p class="meta"><b>Small.</b> No data change. Touches <code>public/icon.svg</code>, <code>icon-512.png</code>, and the AppIcon and Splash sets in <code>ios/App/App/Assets.xcassets</code>.</p>
+      </div>
+      <div class="vig ink">
+        <div class="icons">
+          <figure><svg width="96" height="96" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#fffdf6"/><path d="M0 112A112 112 0 0 1 112 0h288a112 112 0 0 1 112 112v44H0Z" fill="#ffcc00"/><g stroke="#e6e1d3" stroke-width="10" stroke-linecap="round"><path d="M84 238h344M84 306h344M84 374h220"/></g><path d="M410 196c-62 40-128 120-162 214l-14 36 32-24c58-78 112-150 150-216Z" fill="#2b2b2b"/></svg>Today</figure>
+          <figure><svg width="96" height="96" viewBox="0 0 512 512"><use href="#nib"/></svg>Proposed</figure>
+          <figure><svg width="60" height="60" viewBox="0 0 512 512"><use href="#nib"/></svg>60 pt</figure>
+          <figure><svg width="29" height="29" viewBox="0 0 512 512"><use href="#nib"/></svg>29 pt</figure>
+          <span class="wm">Quill</span>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section id="rollout" style="background:var(--soft)">
+  <div class="wrap">
+    <h2>Rollout in four phases</h2>
+    <p class="intro">Each phase ships on its own and leaves the app consistent. Efforts are rough, for one person.</p>
+    <div class="steps">
+      <div class="step first"><small>Phase 1</small><h3>Reskin</h3>
+        <ul><li>Ultramarine ink and Midnight</li><li>Deep-ink cover</li><li>Fraunces titles</li><li>Lifted selection</li><li>Checklists that draw themselves</li><li>Quill's own words</li></ul>
+        <p class="when">Mostly CSS, one font and new labels. About a day. No data changes.</p></div>
+      <div class="step"><small>Phase 2</small><h3>Feel</h3>
+        <ul><li>Quill's own menus and Undo</li><li>Floating capsule and footer</li><li>Find or start from one field</li><li>The nib icon</li></ul>
+        <p class="when">Components only. Two to three days. No data changes.</p></div>
+      <div class="step"><small>Phase 3</small><h3>Power</h3>
+        <ul><li>Rows that show what's inside</li><li>Flagged view</li><li>Command bar</li><li>Folder inks, derived from ids</li></ul>
+        <p class="when">About a week. No schema changes.</p></div>
+      <div class="step"><small>Phase 4</small><h3>Data</h3>
+        <ul><li>Assistant activity</li><li>Folder ink picker</li></ul>
+        <p class="when"><span class="data">Changes the data:</span> new fields on notes and folders, a server migration and the sync types.</p></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">Proposal for the Quill notes app (web and iOS). The colours were checked for contrast against their backgrounds. Fraunces is by Undercase Type, under the SIL Open Font License.</div></footer>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="ng" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a55e8"/><stop offset="1" stop-color="#1d2c99"/></linearGradient>
+    <symbol id="nib" viewBox="0 0 512 512">
+      <rect width="512" height="512" rx="112" fill="url(#ng)"/>
+      <g transform="rotate(38 256 256)">
+        <path d="M196 128q0-12 12-12h96q12 0 12 12v86c0 66-32 126-60 210-28-84-60-144-60-210Z" fill="#f8f7f2"/>
+        <path d="M256 404V268" stroke="#1d2c99" stroke-width="12" stroke-linecap="round"/>
+        <circle cx="256" cy="250" r="19" fill="#1d2c99"/>
+      </g>
+      <circle cx="128" cy="420" r="13" fill="#f8f7f2"/>
+    </symbol>
+  </defs>
+</svg>
+
+<script>
+{
+const P={
+folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+fplus:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 10v6M9 13h6"/>',
+trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+pin:'<path d="M9 4h6l-1 6 3 3H7l3-3Z"/><path d="M12 13v7"/>',
+back:'<path d="m15 5-7 7 7 7"/>',
+gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+compose:'<path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/>',
+search:'<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+list:'<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/>',
+check:'<circle cx="6" cy="7" r="2.2"/><path d="m4.9 17 1 1 2-2.2"/><circle cx="6" cy="17" r="2.2"/><path d="M11 7h9M11 17h9"/>',
+flag:'<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
+pages:'<rect x="5" y="6.5" width="12" height="14" rx="2"/><path d="M8.5 3.5H17a2 2 0 0 1 2 2V16"/>',
+page:'<path d="M7 3.5h6.5L18 8v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M9.5 12h5M9.5 15.5h5"/>',
+spark:'<path d="M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9L12 18.5l-1.9-5.6L4.5 11l5.6-1.9Z" fill="currentColor" stroke="none"/>',
+more:'<circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/>',
+plus:'<path d="M12 5v14M5 12h14"/>',
+drop:'<path d="M12 3.5c3.4 4 5.8 7.3 5.8 10.2a5.8 5.8 0 0 1-11.6 0c0-2.9 2.4-6.2 5.8-10.2Z"/>',
+undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'
+};
+const I=(k,c='')=>`<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${P[k]}</svg>`;
+
+/* folder inks: [light, dark] */
+const INK={ultra:['#2d47d6','#8c9eff','Ultramarine'],ox:['#9b2c3a','#f07a88','Oxblood'],teal:['#0c717a','#4fc3cc','Teal'],plum:['#7a3f98','#c795e6','Plum'],moss:['#4d7a2e','#92c76b','Moss'],sepia:['#8a5a2b','#dda56e','Sepia'],slate:['#4a5568','#a7b0c2','Slate'],rose:['#b4235a','#f27aa6','Rose']};
+const ld=k=>`light-dark(${INK[k][0]},${INK[k][1]})`;
+for(const k in INK)document.documentElement.style.setProperty('--a-'+k,ld(k));
+const FOL=[{n:'Unfiled',k:'slate',c:6},{n:'Recipes',k:'ox',c:5},{n:'Trip to Lisbon',k:'teal',c:4},{n:'Work',k:'ultra',c:9}];
+const NOTES=[
+ {t:'Lisbon packing list',tt:'10:42 AM',s:'Flight Thursday at 7:40. One bag each',fo:2,done:3,of:7,fl:['red','red','yel'],sel:1},
+ {t:'Q1 planning',tt:'9:15 AM',s:'Sync rewrite, iPad layout, share sheet',fo:3,fl:['red'],ai:'Claude'},
+ {t:'Banana bread',tt:'Yesterday',s:'3 ripe bananas, 2 cups flour, butter',fo:1,done:2,of:5},
+ {t:'Reading list',tt:'Tuesday',s:'Piranesi, The Overstory, Klara and the Sun',fo:0},
+ {t:'Garden beds',tt:'Sunday',s:'Tomatoes along the south fence, basil between',fo:0,fl:['yel','grn']}
+];
+const LIS=[{t:'Passport',f:'red'},{t:'Travel insurance printout',f:'red'},{t:'EU plug adapters ×2',f:'yel'},{t:'Phrasebook'},{t:'Boarding passes on phone',on:1},{t:'Walking shoes',on:1},{t:'Rain jacket',on:1}];
+const PARA='Flight Thursday at 7:40. One bag each; there’s a washing machine at the flat.';
+
+const ring=p=>`<svg class="ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle class="rf" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="${Math.round(p*100)} 100" transform="rotate(-90 8 8)"/></svg>`;
+const tl=(items,id='')=>`<ul class="tl"${id}>${items.map(x=>`<li class="${x.on?'on':''}"${x.f?` data-f style="--fc:var(--a-${x.f})"`:''}><span class="bx"><svg viewBox="0 0 14 14"><path d="M2.5 7.5l3 3 6-7"/></svg></span><div><span class="tx">${x.t}</span></div></li>`).join('')}</ul>`;
+const rowInk=n=>`<div class="n${n.sel?' sel':''}">${n.unread?'<i class="unread"></i>':''}<div class="nt">${n.t}</div><div class="nm"><span>${n.tt}</span><span>${n.s}</span></div><div class="nf"><span><i class="dot" style="--f:var(--a-${FOL[n.fo].k})"></i>${FOL[n.fo].n}</span>${n.of?`<span>${ring(n.done/n.of)}${n.done} of ${n.of}</span>`:''}${n.fl?`<span class="ftab">${n.fl.map(c=>`<i style="--c:var(--a-${c})"></i>`).join('')}</span>`:''}${n.ai?`<span class="ai">${I('spark')}${n.ai}</span>`:''}</div></div>`;
+const rowToday=n=>`<div class="n${n.sel?' sel':''}"><div class="nt">${n.t}</div><div class="nm"><span>${n.tt}</span><span>${n.s}</span></div><div class="nf">${I('folder','sm')}${n.fo?FOL[n.fo].n:'Notes'}</div></div>`;
+
+function side(ink){
+  if(!ink) return `<aside class="side"><div class="sh"><span class="brand">Quill</span><span class="ib">${I('fplus')}</span></div>
+  ${[['All Notes',24,1],['Notes',6],['Recipes',5],['Trip to Lisbon',4],['Work',9]].map(([n,c,s])=>`<div class="fi${s?' sel':''}">${I('folder')}<span>${n}</span><span class="ct">${c}</span></div>`).join('')}
+  <div class="fi">${I('trash')}<span>Recently Deleted</span><span class="ct">1</span></div>
+  <div class="sf"><span class="sync"><i class="gd"></i>Synced</span><span class="ib">${I('gear')}</span></div></aside>`;
+  return `<aside class="side"><div class="sh"><span class="brand">Quill</span><span class="ib">${I('fplus')}</span></div>
+  ${[['pages','Everything',24,1],['flag','Flagged',6],['spark','From assistants',2]].map(([i,n,c,s])=>`<div class="fi${s?' sel':''}">${I(i)}<span>${n}</span><span class="ct">${c}</span></div>`).join('')}
+  <div class="scap">Folders</div>
+  ${FOL.map(f=>`<div class="fi"><i class="dot" style="--f:${INK[f.k][1]}"></i><span>${f.n}</span><span class="ct">${f.c}</span></div>`).join('')}
+  <div class="fi push">${I('trash')}<span>Trash</span><span class="ct">1</span></div>
+  <div class="sf"><span class="sync">${I('drop','full')}Synced</span><span class="ib">${I('gear')}</span></div></aside>`;
+}
+function list(ink){
+  const G=ink?[['Today',[0,1]],['Yesterday',[2]],['This week',[3,4]]]:[['Today',[0,1]],['Yesterday',[2]],['Previous 7 Days',[3,4]]];
+  return `<section class="lp"><div class="lh"><div><h4>${ink?'Everything':'All Notes'}</h4><small>24 notes</small></div><span class="ib">${I('compose')}</span></div>
+  <div class="srch">${I('search')}<span>${ink?'Search or start a note':'Search'}</span>${ink?'<kbd>⌘K</kbd>':''}</div>
+  ${G.map(([g,ix])=>`<div class="gt">${g}</div>${ix.map(i=>(ink?rowInk:rowToday)(NOTES[i])).join('')}`).join('')}</section>`;
+}
+function editor(ink){
+  if(!ink) return `<section class="ep"><div class="tb">${['Aa','H','B','I','S'].map((g,i)=>`<span class="ib g${i}">${g}</span>`).join('')}<span class="ib">${I('list')}</span><span class="ib on">${I('check')}</span><span class="sp"></span><span class="fsel">Trip to Lisbon ▾</span><span class="ib">${I('pin')}</span><span class="ib">${I('trash')}</span></div>
+  <div class="pg"><div class="in"><p class="date">December 15, 2026 at 10:42 AM</p><h5>Lisbon packing list</h5><p>${PARA}</p>${tl(LIS)}</div></div></section>`;
+  return `<section class="ep"><div class="tb"><div class="capsule"><span class="ib ser">T</span><span class="ib g2">B</span><span class="ib g3">I</span><span class="ib g4">S</span><hr><span class="ib">${I('list')}</span><span class="ib on">${I('check')}</span><span class="ib">${I('flag')}</span></div><span class="sp"></span><span class="fsel"><i class="dot" style="--f:var(--a-teal)"></i>Trip to Lisbon</span><span class="ib">${I('pin')}</span><span class="ib">${I('more')}</span></div>
+  <div class="pg"><div class="in"><h5>Lisbon packing list</h5><p>${PARA}<span class="caret"></span></p>${tl(LIS)}</div></div>
+  <div class="foot"><div class="in">Edited 10:42 AM · 34 words · Synced</div></div></section>`;
+}
+const frame=document.getElementById('frame'),stage=document.getElementById('stage');
+const show=skin=>{
+  frame.innerHTML=`<div class="app ${skin}">${side(skin==='ink')}${list(skin==='ink')}${editor(skin==='ink')}</div>`;
+  for(const b of document.querySelectorAll('.seg button'))b.setAttribute('aria-pressed',String(b.id==='sk-'+skin));
+};
+document.getElementById('sk-ink').addEventListener('click',()=>show('ink'));
+document.getElementById('sk-today').addEventListener('click',()=>show('today'));
+show('ink');
+const fit=()=>{const w=stage.clientWidth,s=Math.min(1,w/1080);frame.style.transform=`scale(${s})`;frame.style.left=Math.max(0,(w-1080*s)/2)+'px';stage.style.height=Math.round(640*s)+'px'};
+const stageObs=new ResizeObserver(fit);stageObs.observe(stage);
+
+/* phones */
+document.getElementById('ph1').innerHTML=`<div class="stat"><span>9:41</span><i></i></div>
+ <div class="sh" style="padding:22px 10px 12px 18px"><span class="brand" style="font-size:36px">Quill</span><span class="ib" style="color:#c8cff0">${I('fplus')}</span></div>
+ <div style="padding:0 8px">${[['pages','Everything',24],['flag','Flagged',6],['spark','From assistants',2]].map(([i,n,c])=>`<div class="fi">${I(i)}<span>${n}</span><span class="ct">${c}</span></div>`).join('')}
+ <div class="scap" style="padding-left:12px">Folders</div>
+ ${FOL.map(f=>`<div class="fi"><i class="dot" style="--f:${INK[f.k][1]}"></i><span>${f.n}</span><span class="ct">${f.c}</span></div>`).join('')}
+ <div class="fi">${I('trash')}<span>Trash</span><span class="ct">1</span></div></div>
+ <div class="sf" style="margin:auto 8px 30px;padding:12px 6px 0 12px"><span class="sync" style="font-size:14px">${I('drop','full')}Synced just now</span><span class="ib">${I('gear')}</span></div><i class="home"></i>`;
+const LISN=[
+ {t:'Lisbon packing list',tt:'10:42 AM',s:'Flight Thursday at 7:40',fo:2,done:3,of:7,fl:['red','red','yel']},
+ {t:'Restaurants to try',tt:'Yesterday',s:'Cervejaria Ramiro, a tasca in Alfama',fo:2},
+ {t:'Day trip to Sintra',tt:'Monday',s:'Train from Rossio, 40 minutes',fo:2,done:1,of:4},
+ {t:'Things to bring back',tt:'Dec 2',s:'Tinned sardines, azulejo tile',fo:2}
+];
+document.getElementById('ph2').innerHTML=`<div class="stat" style="color:var(--a-ink)"><span>9:41</span><i></i></div>
+ <div class="pback">${I('back')}Quill</div>
+ <div class="lh" style="padding:6px 14px 10px 18px"><div><h4>Trip to Lisbon</h4><small>4 notes</small></div></div>
+ <div style="padding:0 8px">${LISN.map(n=>rowInk(n).replace(/<span><i class="dot"[^]*?<\/span>/,'')).join('')}</div>
+ <div class="pfab">${I('plus')}Search or start a note</div><i class="home" style="color:var(--a-ink)"></i>`;
+document.getElementById('ph3').innerHTML=`<div class="stat" style="color:var(--a-ink)"><span>9:41</span><i></i></div>
+ <div class="pback">${I('back')}Trip to Lisbon<span class="prt"><span class="ib">${I('pin')}</span><span class="ib">${I('more')}</span></span></div>
+ <div class="pg"><h5>Lisbon packing list</h5><p style="font-size:15.5px">${PARA}</p>${tl(LIS)}</div>
+ <p class="pfoot">Edited 10:42 AM · 34 words</p>
+ <div class="capsule pcap"><span class="ib ser">T</span><span class="ib g2">B</span><span class="ib g3">I</span><hr><span class="ib">${I('list')}</span><span class="ib on">${I('check')}</span><span class="ib">${I('flag')}</span></div><i class="home" style="color:var(--a-ink)"></i>`;
+
+/* vignettes */
+const SHELF=[
+ {t:'Lisbon packing list',s:'Flight Thursday at 7:40. One bag each.',fo:2,done:3,of:7,fl:['red','red','yel']},
+ {t:'Weekly groceries',s:'Oat milk, lemons, the good olive oil',fo:0,done:5,of:12},
+ {t:'Q1 planning',s:'Sync rewrite, iPad layout, share sheet',fo:3,ai:'Claude'}
+];
+document.getElementById('shelf').innerHTML=SHELF.map(n=>`<div class="card"><div class="nt">${n.t}</div><div class="sn">${n.s}</div><div class="nf"><span><i class="dot" style="--f:var(--a-${FOL[n.fo].k})"></i>${FOL[n.fo].n}</span>${n.of?`<span>${ring(n.done/n.of)}${n.done}/${n.of}</span>`:''}${n.fl?`<span class="ftab">${n.fl.map(c=>`<i style="--c:var(--a-${c})"></i>`).join('')}</span>`:''}${n.ai?`<span class="ai">${I('spark')}${n.ai}</span>`:''}</div></div>`).join('');
+document.getElementById('rows2').innerHTML=[NOTES[2],NOTES[4]].map(rowInk).join('');
+document.getElementById('rows4').innerHTML=[
+ {t:'Q1 planning',tt:'9:15 AM',s:'Claude added three risks and a timeline',fo:3,ai:'Claude',unread:1},
+ {t:'Lisbon day trips',tt:'Yesterday',s:'Sintra, Cascais and Évora, with train times',fo:2,ai:'ChatGPT',unread:1}
+].map(rowInk).join('');
+const FLG=[
+ ['red','Red',[['Passport','Lisbon packing list',2],['Travel insurance printout','Lisbon packing list',2],['Send the Q1 draft to Sam','Q1 planning',3]]],
+ ['yel','Yellow',[['EU plug adapters ×2','Lisbon packing list',2],['Order compost','Garden beds',0]]],
+ ['grn','Green',[['Plant basil between the tomatoes','Garden beds',0]]]
+];
+document.getElementById('flagged').innerHTML=FLG.map(([c,name,its])=>`<div class="fgh"><i style="--c:var(--a-${c})"></i>${name} · ${its.length}</div>${its.map(([t,src,fo])=>`<div class="fvi"><span class="bx"><svg viewBox="0 0 14 14"><path d="M2.5 7.5l3 3 6-7"/></svg></span><div><span>${t}</span><small><i class="dot" style="--f:var(--a-${FOL[fo].k});width:7px;height:7px"></i>${src}</small></div></div>`).join('')}`).join('');
+document.getElementById('words').innerHTML=[['All Notes','Everything'],['Notes (the default folder)','Unfiled'],['Recently Deleted','Trash'],['Previous 7 Days','This week'],['Previous 30 Days','Earlier this month'],['Select a note','Pick a note, or press ⌘N'],['No additional text','Just a title, so far']].map(([a,b])=>`<s>${a}</s><i>→</i><span>${b}</span>`).join('');
+
+/* palettes */
+const SW1=[['Paper','#ffffff'],['Desk','#f4f3ef'],['Cover','#18214d'],['Ink','#171b2c'],['Ultramarine','#2d47d6'],['Vermilion','#e0442f'],['Saffron','#b97c06'],['Jade','#23935f']];
+const SW2=[['Paper','#161a27'],['Desk','#10131f'],['Cover','#0a0d1a'],['Ink','#eceae3'],['Ultramarine','#8c9eff'],['Vermilion','#ff6b57'],['Saffron','#f4b740'],['Jade','#4cc98a']];
+const sw=a=>a.map(([n,h])=>`<div><b style="background:${h}"></b><strong>${n}</strong>${h}</div>`).join('');
+document.getElementById('sw1').innerHTML=sw(SW1);
+document.getElementById('sw2').innerHTML=sw(SW2);
+
+/* selection compare */
+const CMPN=[{t:'Lisbon packing list',tt:'10:42 AM',s:'Flight Thursday',fo:2,sel:1},{t:'Q1 planning',tt:'9:15 AM',s:'Sync rewrite',fo:3},{t:'Banana bread',tt:'Yesterday',s:'3 ripe bananas',fo:1}];
+const cmpEd=ink=>`<div class="ep"><div style="font:${ink?'600 18px var(--serif)':'700 16px var(--sans)'};margin-bottom:10px">Lisbon packing list</div><div class="sk" style="width:90%"></div><div class="sk" style="width:70%"></div><div class="sk" style="width:80%"></div></div>`;
+const cmpRow=n=>`<div class="n${n.sel?' sel':''}"><div class="nt">${n.t}</div><div class="nm"><span>${n.tt}</span><span>${n.s}</span></div></div>`;
+document.getElementById('cmp1').innerHTML=`<div class="lp">${CMPN.map(cmpRow).join('')}</div>${cmpEd(0)}`;
+document.getElementById('cmp2').innerHTML=`<div class="lp">${CMPN.map(cmpRow).join('')}</div>${cmpEd(1)}`;
+
+/* folder inks */
+document.getElementById('inks').innerHTML=Object.keys(INK).map(k=>`<span><i class="dot" style="--f:var(--a-${k})"></i>${INK[k][2]}</span>`).join('');
+const IC=[['ultra','Work',[{t:'Draft the roadmap',on:1},{t:'Review sync PR'}]],['ox','Recipes',[{t:'2 cups flour',on:1},{t:'3 ripe bananas'}]],['teal','Trip to Lisbon',[{t:'Book Sintra train',on:1},{t:'Phrasebook'}]],['plum','Reading',[{t:'Piranesi',on:1},{t:'The Overstory'}]]];
+document.getElementById('inkcards').innerHTML=IC.map(([k,n,its])=>`<div class="card" style="--a-acc:var(--a-${k});--a-wash:color-mix(in srgb,var(--a-${k}) 13%,transparent)"><div class="nt"><i class="dot" style="--f:var(--a-acc)"></i>${n}</div>${tl(its)}</div>`).join('');
+
+/* interactive checklist */
+const DEMO=[{t:'Call the plumber about the boiler',f:'red'},{t:'Pick up the dry cleaning',f:'yel'},{t:'Book the Sintra train'},{t:'Water the basil',on:1}];
+const demo=document.getElementById('demo');
+demo.innerHTML=tl(DEMO).replace(/^<ul class="tl">|<\/ul>$/g,'');
+for(const li of demo.children){
+  li.setAttribute('role','checkbox');li.tabIndex=0;li.setAttribute('aria-checked',String(li.classList.contains('on')));
+  const flip=()=>{li.classList.toggle('on');li.setAttribute('aria-checked',String(li.classList.contains('on')))};
+  li.addEventListener('click',flip);
+  li.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();flip()}});
+}
+
+/* static icons */
+for(const el of document.querySelectorAll('[data-i]'))el.outerHTML=I(el.dataset.i);
+}
+</script>
+</body>
+</html>
