@@ -3,13 +3,14 @@
  *  - A heading carries its section with it: everything below it up to the next
  *    heading of the same or a higher level.
  *  - Move a block or section up/down, to a slot (drag), duplicate it or delete it.
- *  - Highlight a block or list item (a <mark> over its own text).
+ *  - Highlight a block or list item (a <mark> over its own text), or every line a
+ *    selection touches at once.
  *
  * The note's title (a first-line H1) stays put: nothing moves above it.
  */
 import { Extension, Mark, mergeAttributes } from "@tiptap/react";
 import type { Node as PMNode } from "@tiptap/pm/model";
-import { TextSelection, type Transaction } from "@tiptap/pm/state";
+import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -22,6 +23,8 @@ declare module "@tiptap/core" {
       deleteBlock: (pos: number) => ReturnType;
       /** Highlight the text of the block or list item at `pos`, or clear it if it's all highlighted. */
       toggleBlockHighlight: (pos: number) => ReturnType;
+      /** Highlight every block or list item starting at `positions`, or clear them if all are highlighted. */
+      toggleLinesHighlight: (positions: number[]) => ReturnType;
     };
   }
 }
@@ -122,6 +125,42 @@ export function isHighlighted(doc: PMNode, pos: number): boolean {
   return any && all;
 }
 
+const LINE_ITEMS = new Set(["listItem", "taskItem"]);
+const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
+
+/**
+ * The "lines" a selection touches: list items (each one's own text, not its sub-items)
+ * and other blocks, as their start positions. Empty for a cursor or a selection
+ * within one line.
+ */
+export function selectedLines(state: EditorState): number[] {
+  const { from, to, empty } = state.selection;
+  if (empty) return [];
+  const out: number[] = [];
+  state.doc.nodesBetween(from, to, (node, pos) => {
+    if (LINE_ITEMS.has(node.type.name)) {
+      // Counts only if the selection reaches its own text (not just a sub-item).
+      const own = ownTextRange(state.doc, pos);
+      if (own && from <= own[1] && to >= own[0]) out.push(pos);
+      return true;
+    }
+    if (LISTS.has(node.type.name)) return true;
+    if (node.isBlock && state.doc.resolve(pos).depth === 0) {
+      // A selection that only reaches the very start of a block doesn't take it.
+      if (pos + 1 < to || node.isAtom) out.push(pos);
+      return false;
+    }
+    return false;
+  });
+  return out.length > 1 ? out : [];
+}
+
+/** Whether every one of the lines at `positions` is fully highlighted. */
+export function allHighlighted(doc: PMNode, positions: number[]): boolean {
+  const lines = positions.filter((p) => ownTextRange(doc, p));
+  return lines.length > 0 && lines.every((p) => isHighlighted(doc, p));
+}
+
 // ---------- Extension -------------------------------------------------------
 
 export const BlockTools = Extension.create({
@@ -191,6 +230,19 @@ export const BlockTools = Extension.create({
           if (dispatch) {
             if (isHighlighted(tr.doc, pos)) tr.removeMark(range[0], range[1], type);
             else tr.addMark(range[0], range[1], type.create());
+          }
+          return true;
+        },
+      toggleLinesHighlight:
+        (positions) =>
+        ({ tr, dispatch }) => {
+          const type = tr.doc.type.schema.marks.highlight;
+          const ranges = positions.map((p) => ownTextRange(tr.doc, p)).filter((r): r is [number, number] => !!r && r[0] < r[1]);
+          if (!type || ranges.length === 0) return false;
+          if (dispatch) {
+            const on = allHighlighted(tr.doc, positions);
+            // Marks don't change positions, so the ranges stay valid.
+            for (const [a, b] of ranges) on ? tr.removeMark(a, b, type) : tr.addMark(a, b, type.create());
           }
           return true;
         },

@@ -37,6 +37,8 @@ declare module "@tiptap/core" {
       toggleItemPriority: (priority: Priority, pos?: number) => ReturnType;
       /** Move the list item within its group (flagged/unflagged/checked items stay grouped). */
       moveListItem: (dir: MoveDir, pos?: number) => ReturnType;
+      /** Flag (or with null, unflag) every list item starting at `positions`. */
+      setItemsPriority: (priority: Priority | null, positions: number[]) => ReturnType;
       /** Delete the list item at `pos`. */
       deleteListItem: (pos: number) => ReturnType;
     };
@@ -69,6 +71,21 @@ export function findItem(doc: PMNode, selectionFrom: number, pos?: number): Item
     }
   }
   return null;
+}
+
+/** Start positions of the list items whose own text the range [from, to] reaches. */
+export function selectedItems(doc: PMNode, from: number, to: number): number[] {
+  if (from === to) return [];
+  const out: number[] = [];
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (!ITEM_TYPES.has(node.type.name)) return true;
+    const own = node.firstChild;
+    const a = pos + 2;
+    const b = own ? pos + 1 + own.nodeSize - 1 : pos + node.nodeSize - 1;
+    if (from <= b && to >= a) out.push(pos);
+    return true;
+  });
+  return out;
 }
 
 /** Sort key: flagged before unflagged, and (if enabled) checked after unchecked. */
@@ -205,9 +222,25 @@ export const ListTools = Extension.create<ListToolsOptions>({
           if (dispatch) tr.setNodeAttribute(item.pos, "priority", priority);
           return true;
         },
+      setItemsPriority:
+        (priority, positions) =>
+        ({ tr, dispatch }) => {
+          const items = positions.filter((p) => ITEM_TYPES.has(tr.doc.nodeAt(p)?.type.name ?? ""));
+          if (items.length === 0) return false;
+          if (dispatch) for (const p of items) tr.setNodeAttribute(p, "priority", priority);
+          return true;
+        },
       toggleItemPriority:
         (priority, pos) =>
         ({ tr, commands }) => {
+          // Several items selected: flag them all (or, if they all have this flag, clear it).
+          if (pos === undefined) {
+            const items = selectedItems(tr.doc, tr.selection.from, tr.selection.to);
+            if (items.length > 1) {
+              const all = items.every((p) => tr.doc.nodeAt(p)!.attrs.priority === priority);
+              return commands.setItemsPriority(all ? null : priority, items);
+            }
+          }
           const item = findItem(tr.doc, tr.selection.from, pos);
           if (!item) return false;
           return commands.setItemPriority(item.node.attrs.priority === priority ? null : priority, item.pos);
@@ -249,7 +282,11 @@ export const ListTools = Extension.create<ListToolsOptions>({
       "Mod-Alt-1": () => this.editor.commands.toggleItemPriority("red"),
       "Mod-Alt-2": () => this.editor.commands.toggleItemPriority("yellow"),
       "Mod-Alt-3": () => this.editor.commands.toggleItemPriority("green"),
-      "Mod-Alt-0": () => this.editor.commands.setItemPriority(null),
+      "Mod-Alt-0": () => {
+        const { from, to } = this.editor.state.selection;
+        const items = selectedItems(this.editor.state.doc, from, to);
+        return items.length > 1 ? this.editor.commands.setItemsPriority(null, items) : this.editor.commands.setItemPriority(null);
+      },
       "Mod-Shift-ArrowUp": move("up"),
       "Mod-Shift-ArrowDown": move("down"),
       "Mod-Shift-Alt-ArrowUp": move("top"),
@@ -288,30 +325,36 @@ export const ListTools = Extension.create<ListToolsOptions>({
           return tr.docChanged ? tr : null;
         },
       }),
-      new Plugin<DragRange | null>({
+      new Plugin<DragState | null>({
         key: handleKey,
-        // The range being dragged (a list item, or a block or section), so it can be faded via
-        // decorations (changing the editor's DOM directly would make ProseMirror redraw it).
+        // What's being dragged (hidden while a lifted copy follows the pointer) and the
+        // siblings sliding aside to make room, as decorations (changing the editor's DOM
+        // directly would make ProseMirror redraw it).
         state: {
           init: () => null,
           apply: (tr, prev) => {
-            const meta = tr.getMeta(handleKey) as { drag: DragRange | null } | undefined;
+            const meta = tr.getMeta(handleKey) as { drag: DragState | null } | undefined;
             if (meta) return meta.drag;
-            return prev && { from: tr.mapping.map(prev.from), to: tr.mapping.map(prev.to, -1) };
+            if (!prev) return null;
+            const map = (r: DragRange) => ({ from: tr.mapping.map(r.from), to: tr.mapping.map(r.to, -1) });
+            return { ...map(prev), shift: prev.shift && { ...map(prev.shift), dy: prev.shift.dy } };
           },
         },
         props: {
           decorations(state) {
-            const range = handleKey.getState(state);
-            if (!range) return null;
+            const drag = handleKey.getState(state);
+            if (!drag) return null;
             const decos: Decoration[] = [];
-            state.doc.nodesBetween(range.from, range.to, (node, pos) => {
-              if (pos >= range.from && pos + node.nodeSize <= range.to) {
-                decos.push(Decoration.node(pos, pos + node.nodeSize, { class: "li-dragging" }));
-                return false;
-              }
-              return true;
-            });
+            const mark = (range: DragRange, attrs: Record<string, string>) =>
+              state.doc.nodesBetween(range.from, range.to, (node, pos) => {
+                if (pos >= range.from && pos + node.nodeSize <= range.to) {
+                  decos.push(Decoration.node(pos, pos + node.nodeSize, attrs));
+                  return false;
+                }
+                return true;
+              });
+            mark(drag, { class: "li-dragging" });
+            if (drag.shift) mark(drag.shift, { class: "li-shifted", style: `transform: translateY(${drag.shift.dy}px)` });
             return DecorationSet.create(state.doc, decos);
           },
         },
@@ -328,7 +371,55 @@ interface DragRange {
   to: number;
 }
 
-const handleKey = new PluginKey<DragRange | null>("listHandle");
+interface DragState extends DragRange {
+  /** Siblings moved by `dy` pixels to open a gap where the drop will land. */
+  shift: (DragRange & { dy: number }) | null;
+}
+
+const handleKey = new PluginKey<DragState | null>("listHandle");
+
+/**
+ * What a drag moves: siblings [start, end) of `els` (top-level blocks, or the items of
+ * one list), which may land before any sibling in [lo, hi] (hi = els.length: the end).
+ * Layout is measured once when the drag starts, in scroll-content coordinates, so the
+ * sliding siblings don't disturb hit-testing.
+ */
+interface DragPlan {
+  kind: "item" | "block";
+  els: HTMLElement[];
+  start: number;
+  end: number;
+  lo: number;
+  hi: number;
+  /** tops[k]: where sibling k starts; tops[n]: where one past the last would start. */
+  tops: number[];
+  mids: number[];
+  /** Document position where sibling k starts (k = n: the end). */
+  posAt: (k: number) => number;
+  /** For items: the list they're in. */
+  listPos?: number;
+  listEl?: HTMLElement;
+}
+
+interface DragSession {
+  pointerId: number;
+  startY: number;
+  lastY: number;
+  active: boolean;
+  settling: boolean;
+  slot: number | null;
+  plan: DragPlan | null;
+  ghost: HTMLElement | null;
+  /** Pointer distance below the ghost's top. */
+  grab: number;
+  frame: number;
+}
+
+const EDGE = 72; // px from the pane's top/bottom where dragging scrolls
+const MAX_SPEED = 22; // px per frame at the very edge
+const SETTLE_MS = 200;
+
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /** What the grip is beside: a list item, or a top-level block (a heading brings its section). */
 interface Target {
@@ -352,7 +443,7 @@ class HandleView {
   private area: HTMLElement;
   private hover: Target | null = null;
   private current: Target | null = null;
-  private drag: { pointerId: number; startY: number; active: boolean; slot: number | null } | null = null;
+  private drag: DragSession | null = null;
 
   constructor(
     private view: EditorView,
@@ -381,15 +472,24 @@ class HandleView {
     this.handle.addEventListener("pointerdown", this.onDown);
     this.handle.addEventListener("pointermove", this.onMove);
     this.handle.addEventListener("pointerup", this.onUp);
-    this.handle.addEventListener("pointercancel", this.endDrag);
+    this.handle.addEventListener("pointercancel", () => (this.drag?.active ? this.settle(false) : this.cleanup()));
     this.place();
   }
 
-  update() {
+  update(_view: EditorView, prev: EditorState) {
     if (!this.drag) this.place();
+    // The note changed under a drag (a synced edit): the measured layout is stale, so drop it.
+    else if (this.drag.active && !this.drag.settling && !prev.doc.eq(this.view.state.doc)) this.cleanup();
   }
 
   destroy() {
+    if (this.drag) {
+      cancelAnimationFrame(this.drag.frame);
+      this.drag.ghost?.remove();
+      this.drag = null;
+      document.body.classList.remove("list-dragging");
+      window.removeEventListener("keydown", this.onKey, true);
+    }
     this.area.removeEventListener("mousemove", this.onHover);
     this.area.removeEventListener("mouseleave", this.onLeave);
     this.view.dom.removeEventListener("contextmenu", this.onContextMenu);
@@ -526,129 +626,311 @@ class HandleView {
   }
 
   private onDown = (e: PointerEvent) => {
-    if (!this.current || e.button !== 0) return;
+    if (!this.current || e.button !== 0 || this.drag) return;
     e.preventDefault();
     this.handle.setPointerCapture(e.pointerId);
-    this.drag = { pointerId: e.pointerId, startY: e.clientY, active: false, slot: null };
+    this.drag = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      lastY: e.clientY,
+      active: false,
+      settling: false,
+      slot: null,
+      plan: null,
+      ghost: null,
+      grab: 0,
+      frame: 0,
+    };
   };
 
-  /** The items a list item may be dropped among: siblings in the same flag/checked group. */
-  private itemContext() {
-    if (!this.current) return null;
-    const item = findItem(this.view.state.doc, 0, this.current.pos);
-    if (!item) return null;
-    const [lo, hi] = groupRange(item.list, item.index, this.opts.sinkChecked());
-    const listEl = this.view.nodeDOM(item.listPos) as HTMLElement | null;
-    if (!listEl) return null;
-    const lis = Array.from(listEl.children).filter((n) => n.tagName === "LI") as HTMLElement[];
-    return { item, lo, hi, lis, listEl };
+  /** Vertical position in the scroll pane's content, which doesn't change as it scrolls. */
+  private contentY(clientY: number) {
+    return clientY - this.area.getBoundingClientRect().top + this.area.scrollTop;
   }
 
-  /** The block (with its section) being dragged, and the slots it may go to. */
-  private blockContext() {
-    if (!this.current) return null;
-    const doc = this.view.state.doc;
-    const index = indexAtPos(doc, this.current.pos);
+  /** Measures siblings and the range being dragged. */
+  private measure(
+    kind: DragPlan["kind"],
+    els: HTMLElement[],
+    start: number,
+    end: number,
+    lo: number,
+    hi: number,
+    posAt: (k: number) => number,
+    extra: Partial<DragPlan> = {},
+  ): DragPlan {
+    const rects = els.map((el) => el.getBoundingClientRect());
+    const tops = rects.map((r) => this.contentY(r.top));
+    const bottoms = rects.map((r) => this.contentY(r.bottom));
+    const n = els.length;
+    // One past the last: its bottom plus the usual gap between blocks.
+    const gap = end < n ? tops[end] - bottoms[end - 1] : 0;
+    tops.push(bottoms[n - 1] + Math.max(0, gap));
+    const mids = rects.map((_, k) => (tops[k] + bottoms[k]) / 2);
+    return { kind, els, start, end, lo, hi, tops, mids, posAt, ...extra };
+  }
+
+  /**
+   * What the grip's drag will move. If the selection covers several lines and the grip
+   * is on one of them, all of them move together.
+   */
+  private makePlan(): DragPlan | null {
+    const cur = this.current;
+    if (!cur) return null;
+    const { state } = this.view;
+    const doc = state.doc;
+    const sel = state.selection;
+    const first = firstMovable(doc);
+    const els = Array.from(this.view.dom.children) as HTMLElement[];
+    if (els.length !== doc.childCount) return null;
+    const blockPos = (k: number) => posOfIndex(doc, k);
+
+    // A selection across top-level blocks: move those blocks (headings bring their sections).
+    if (!sel.empty) {
+      const fi = Math.max(sel.$from.index(0), first);
+      // A selection ending right at the start of a block doesn't include it.
+      const toIdx = sel.$to.depth > 0 && sel.$to.pos === sel.$to.start(1) ? sel.$to.index(0) - 1 : sel.$to.index(0);
+      const ti = Math.min(toIdx, doc.childCount - 1);
+      const cursorIdx = cur.kind === "block" ? indexAtPos(doc, cur.pos) : doc.resolve(cur.pos).index(0);
+      if (ti > fi && cursorIdx >= fi && cursorIdx <= ti) {
+        let end = ti + 1;
+        for (let k = fi; k <= ti; k++) end = Math.max(end, blockSpan(doc, k)[1]);
+        return this.measure("block", els, fi, end, first, els.length, blockPos);
+      }
+    }
+
+    if (cur.kind === "item") {
+      const item = findItem(doc, 0, cur.pos);
+      if (!item) return null;
+      const listEl = this.view.nodeDOM(item.listPos) as HTMLElement | null;
+      if (!listEl) return null;
+      const lis = Array.from(listEl.children).filter((n) => n.tagName === "LI") as HTMLElement[];
+      if (lis.length !== item.list.childCount) return null;
+      const [lo, hi] = groupRange(item.list, item.index, this.opts.sinkChecked());
+      const itemPos = (k: number) => {
+        let p = item.listPos + 1;
+        for (let i = 0; i < k; i++) p += item.list.child(i).nodeSize;
+        return p;
+      };
+      let start = item.index;
+      let end = item.index + 1;
+      // Several items of this list selected (all in the grabbed one's flag group): move them all.
+      const listEnd = item.listPos + item.list.nodeSize;
+      if (!sel.empty && sel.from > item.listPos && sel.to < listEnd) {
+        let fi = -1;
+        let ti = -1;
+        for (let k = 0; k < item.list.childCount; k++) {
+          const a = itemPos(k);
+          const b = a + item.list.child(k).nodeSize;
+          if (sel.from < b && sel.to > a) {
+            if (fi < 0) fi = k;
+            ti = k;
+          }
+        }
+        if (ti > fi && fi >= lo && ti <= hi && item.index >= fi && item.index <= ti) {
+          start = fi;
+          end = ti + 1;
+        }
+      }
+      return this.measure("item", lis, start, end, lo, hi + 1, itemPos, { listPos: item.listPos, listEl });
+    }
+
+    const index = indexAtPos(doc, cur.pos);
     if (index < 0) return null;
     const [start, end] = blockSpan(doc, index);
-    const { els, first } = this.blocks();
-    return { start, end, els, first };
+    return this.measure("block", els, start, end, first, els.length, blockPos);
   }
 
-  /** Starts a drag: fades what's moving. */
-  private lift(from: number, to: number) {
-    document.body.classList.add("list-dragging");
-    this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: { from, to } }));
+  /** A lifted copy of what's being dragged, which follows the pointer. */
+  private makeGhost(plan: DragPlan, clientY: number) {
+    const ghost = document.createElement("div");
+    ghost.className = "drag-ghost";
+    const inner = document.createElement("div");
+    inner.className = this.view.dom.className + " drag-ghost-inner";
+    let holder: HTMLElement = inner;
+    if (plan.kind === "item" && plan.listEl) {
+      holder = plan.listEl.cloneNode(false) as HTMLElement;
+      holder.classList.remove("li-shifted", "li-dragging");
+      holder.removeAttribute("style");
+      inner.append(holder);
+    }
+    for (let k = plan.start; k < plan.end; k++) {
+      const clone = plan.els[k].cloneNode(true) as HTMLElement;
+      clone.classList.remove("li-dragging", "li-shifted");
+      clone.style.transform = "";
+      holder.append(clone);
+    }
+    ghost.append(inner);
+
+    const firstRect = plan.els[plan.start].getBoundingClientRect();
+    const box = (plan.kind === "item" ? plan.listEl! : this.view.dom).getBoundingClientRect();
+    const PAD_X = 12;
+    const PAD_Y = 6;
+    ghost.style.left = `${box.left - PAD_X}px`;
+    ghost.style.width = `${box.width + PAD_X * 2}px`;
+    ghost.style.padding = `${PAD_Y}px ${PAD_X}px`;
+    const height = plan.tops[plan.end] - plan.tops[plan.start];
+    if (height > window.innerHeight * 0.45) ghost.classList.add("tall");
+    const top = firstRect.top - PAD_Y;
+    ghost.style.top = `${top}px`;
+    this.container.append(ghost);
+    // Lift on the next frame, so the scale-up and shadow animate.
+    requestAnimationFrame(() => ghost.classList.add("lifted"));
+    return { ghost, grab: clientY - top, padY: PAD_Y };
   }
 
-  private showLine(y: number, left: number, width: number) {
-    const c = this.container.getBoundingClientRect();
-    this.line.style.top = `${y - c.top - 1}px`;
-    this.line.style.left = `${left - c.left}px`;
-    this.line.style.width = `${width}px`;
-    this.line.classList.add("visible");
-  }
+  private padY = 6;
 
   private onMove = (e: PointerEvent) => {
     const d = this.drag;
-    if (!d || e.pointerId !== d.pointerId || !this.current) return;
-    if (!d.active && Math.abs(e.clientY - d.startY) < 4) return;
-    const c = this.container.getBoundingClientRect();
-    if (this.current.kind === "item") {
-      const ctx = this.itemContext();
-      if (!ctx) return;
-      if (!d.active) {
-        d.active = true;
-        this.lift(ctx.item.pos, ctx.item.pos + ctx.item.node.nodeSize);
-      }
-      // Slot k = "before item k" (k = length means after the last one), limited to the group.
-      let slot = ctx.lis.length;
-      for (let k = 0; k < ctx.lis.length; k++) {
-        const r = ctx.lis[k].getBoundingClientRect();
-        if (e.clientY < r.top + r.height / 2) {
-          slot = k;
-          break;
-        }
-      }
-      slot = Math.max(ctx.lo, Math.min(ctx.hi + 1, slot));
-      d.slot = slot;
-      const ref = ctx.lis[Math.min(slot, ctx.lis.length - 1)].getBoundingClientRect();
-      const list = ctx.listEl.getBoundingClientRect();
-      this.showLine(slot < ctx.lis.length ? ref.top : ref.bottom, list.left, list.width);
-    } else {
-      const ctx = this.blockContext();
-      if (!ctx) return;
-      if (!d.active) {
-        d.active = true;
-        const doc = this.view.state.doc;
-        this.lift(posOfIndex(doc, ctx.start), posOfIndex(doc, ctx.end));
-      }
-      // Slot k = "before block k", anywhere below the title.
-      let slot = ctx.els.length;
-      for (let k = ctx.first; k < ctx.els.length; k++) {
-        const r = ctx.els[k].getBoundingClientRect();
-        if (e.clientY < r.top + r.height / 2) {
-          slot = k;
-          break;
-        }
-      }
-      d.slot = slot;
-      const ed = this.view.dom.getBoundingClientRect();
-      const y =
-        slot < ctx.els.length
-          ? ctx.els[slot].getBoundingClientRect().top - 3
-          : ctx.els[ctx.els.length - 1].getBoundingClientRect().bottom + 3;
-      this.showLine(y, ed.left, ed.width);
+    if (!d || e.pointerId !== d.pointerId || d.settling) return;
+    d.lastY = e.clientY;
+    if (!d.active) {
+      if (Math.abs(e.clientY - d.startY) < 4) return;
+      const plan = this.makePlan();
+      if (!plan) return;
+      d.active = true;
+      d.plan = plan;
+      const { ghost, grab, padY } = this.makeGhost(plan, d.startY);
+      d.ghost = ghost;
+      d.grab = grab;
+      this.padY = padY;
+      document.body.classList.add("list-dragging");
+      this.handle.classList.add("dragging");
+      this.view.dispatch(
+        this.view.state.tr.setMeta(handleKey, {
+          drag: { from: plan.posAt(plan.start), to: plan.posAt(plan.end), shift: null },
+        }),
+      );
+      window.addEventListener("keydown", this.onKey, true);
+      d.frame = requestAnimationFrame(this.tick);
     }
-    this.handle.style.top = `${e.clientY - c.top - 11}px`;
+    this.follow();
+  };
+
+  /** Moves the lifted copy to the pointer and works out where it would land. */
+  private follow() {
+    const d = this.drag;
+    if (!d?.active || !d.plan || !d.ghost || d.settling) return;
+    d.ghost.style.top = `${d.lastY - d.grab}px`;
+    const p = d.plan;
+    const y = this.contentY(d.lastY);
+    let slot = p.els.length;
+    for (let k = 0; k < p.els.length; k++) {
+      if (y < p.mids[k]) {
+        slot = k;
+        break;
+      }
+    }
+    slot = Math.max(p.lo, Math.min(p.hi, slot));
+    // Anywhere within the dragged range itself means "stay put".
+    if (slot >= p.start && slot <= p.end) slot = p.start;
+    if (slot === d.slot) return;
+    d.slot = slot;
+    const height = p.tops[p.end] - p.tops[p.start];
+    let shift: DragState["shift"] = null;
+    if (slot > p.end) shift = { from: p.posAt(p.end), to: p.posAt(slot), dy: -height };
+    else if (slot < p.start) shift = { from: p.posAt(slot), to: p.posAt(p.start), dy: height };
+    this.view.dispatch(
+      this.view.state.tr.setMeta(handleKey, { drag: { from: p.posAt(p.start), to: p.posAt(p.end), shift } }),
+    );
+  }
+
+  /** Every frame while dragging: scroll when the pointer is near the pane's top or bottom. */
+  private tick = () => {
+    const d = this.drag;
+    if (!d?.active || d.settling) return;
+    const r = this.area.getBoundingClientRect();
+    const top = Math.max(r.top, 0);
+    const bottom = Math.min(r.bottom, window.innerHeight);
+    let v = 0;
+    if (d.lastY < top + EDGE) v = -Math.min(1, (top + EDGE - d.lastY) / EDGE);
+    else if (d.lastY > bottom - EDGE) v = Math.min(1, (d.lastY - (bottom - EDGE)) / EDGE);
+    if (v) {
+      const before = this.area.scrollTop;
+      // Ease in, so it starts gently and speeds up toward the edge.
+      this.area.scrollTop += Math.sign(v) * Math.max(1, v * v * MAX_SPEED);
+      if (this.area.scrollTop !== before) this.follow();
+    }
+    d.frame = requestAnimationFrame(this.tick);
+  };
+
+  private onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !this.drag?.active) return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.settle(false);
   };
 
   private onUp = (e: PointerEvent) => {
     const d = this.drag;
-    if (!d || e.pointerId !== d.pointerId) return;
-    const current = this.current;
-    if (d.active && current && d.slot !== null) {
-      const tr = this.view.state.tr.setMeta(handleKey, { drag: null });
-      if (current.kind === "item") {
-        const ctx = this.itemContext();
-        if (ctx) moveTo(tr, ctx.item, d.slot > ctx.item.index ? d.slot - 1 : d.slot);
-      } else {
-        const ctx = this.blockContext();
-        if (ctx) moveSpan(tr, ctx.start, ctx.end, d.slot);
-      }
-      this.view.dispatch(tr);
-      this.endDrag();
-    } else if (d.active) {
-      this.endDrag();
+    if (!d || e.pointerId !== d.pointerId || d.settling) return;
+    if (d.active) {
+      this.settle(d.slot !== null && d.slot !== d.plan?.start);
     } else {
-      this.endDrag();
+      const current = this.current;
+      this.cleanup();
       if (current) this.opts.onOpenMenu(current.pos, this.handle.getBoundingClientRect());
     }
   };
 
-  private endDrag = () => {
+  /** Glides the lifted copy into its gap (or back home), then makes the move. */
+  private settle(commit: boolean) {
+    const d = this.drag;
+    if (!d?.active || !d.plan || !d.ghost || d.settling) return this.cleanup();
+    d.settling = true;
+    cancelAnimationFrame(d.frame);
+    const p = d.plan;
+    const slot = commit ? d.slot! : p.start;
+    if (!commit && d.slot !== p.start) {
+      // Siblings slide back as the copy returns.
+      this.view.dispatch(
+        this.view.state.tr.setMeta(handleKey, { drag: { from: p.posAt(p.start), to: p.posAt(p.end), shift: null } }),
+      );
+    }
+    const landing = slot > p.end ? p.tops[p.start] + p.tops[slot] - p.tops[p.end] : slot < p.start ? p.tops[slot] : p.tops[p.start];
+    const clientTop = landing - this.area.scrollTop + this.area.getBoundingClientRect().top;
+    d.ghost.classList.remove("lifted");
+    d.ghost.classList.add("settling");
+    d.ghost.style.top = `${clientTop - this.padY}px`;
+    window.setTimeout(() => this.finish(commit ? slot : null), reducedMotion() ? 0 : SETTLE_MS);
+  }
+
+  private finish(slot: number | null) {
+    const d = this.drag;
+    if (!d) return;
+    const p = d.plan;
+    // Drop the slide animation first, so the gap doesn't animate shut once the move lands.
+    document.body.classList.remove("list-dragging");
+    const tr = this.view.state.tr.setMeta(handleKey, { drag: null });
+    if (p && slot !== null) {
+      if (p.kind === "item") {
+        const list = tr.doc.nodeAt(p.listPos!);
+        if (list) {
+          const order = children(list).map((_, i) => i);
+          const moving = order.splice(p.start, p.end - p.start);
+          order.splice(slot > p.end ? slot - moving.length : slot, 0, ...moving);
+          reorderList(tr, p.listPos!, order);
+        }
+      } else {
+        moveSpan(tr, p.start, p.end, slot);
+      }
+    }
+    this.view.dispatch(tr);
+    this.cleanup();
+  }
+
+  /** Ends any drag at once, without animating. */
+  private cleanup = () => {
+    const d = this.drag;
     this.drag = null;
+    if (d) {
+      cancelAnimationFrame(d.frame);
+      d.ghost?.remove();
+    }
+    window.removeEventListener("keydown", this.onKey, true);
     this.line.classList.remove("visible");
+    this.handle.classList.remove("dragging");
     document.body.classList.remove("list-dragging");
     if (handleKey.getState(this.view.state) != null) {
       this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: null }));

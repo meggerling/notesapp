@@ -1938,8 +1938,63 @@ i.glyph {
   cursor: grabbing !important;
   user-select: none;
 }
+/* What's being dragged is hidden in place: a lifted copy (.drag-ghost) follows the
+   pointer, and the blocks around slide aside to open a gap where it will land. */
 .tiptap li.li-dragging {
-  opacity: 0.45;
+  opacity: 0;
+}
+.list-dragging .tiptap > *,
+.list-dragging .tiptap li {
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.li-handle.dragging {
+  opacity: 0 !important;
+}
+.drag-ghost {
+  position: fixed;
+  z-index: 30;
+  pointer-events: none;
+  box-sizing: border-box;
+  background: var(--surface);
+  border-radius: 10px;
+  overflow: hidden;
+  max-height: 50vh;
+  box-shadow: 0 0 0 1px transparent;
+  transform-origin: 40px 50%;
+  transition:
+    transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 0.16s ease;
+}
+.drag-ghost.lifted {
+  transform: scale(1.02) rotate(-0.4deg);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 18px 44px rgba(15, 20, 50, 0.2),
+    0 4px 12px rgba(15, 20, 50, 0.1);
+}
+.drag-ghost.settling {
+  transform: none;
+  box-shadow: 0 0 0 1px transparent;
+  transition:
+    top 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.drag-ghost.tall {
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+.drag-ghost .drag-ghost-inner {
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+}
+.drag-ghost-inner > :first-child,
+.drag-ghost-inner > ul > li:first-child,
+.drag-ghost-inner > ol > li:first-child {
+  margin-top: 0;
+}
+.drag-ghost-inner > :last-child {
+  margin-bottom: 0;
 }
 .li-drop-line {
   position: absolute;
@@ -2082,7 +2137,7 @@ i.glyph {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .tiptap > .li-dragging {
-  opacity: 0.45;
+  opacity: 0;
 }
 
 .menu-hint {
