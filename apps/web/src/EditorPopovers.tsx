@@ -77,17 +77,26 @@ export function FindBar({ editor }: { editor: TEditor }) {
     editor,
     selector: ({ editor: e }) => {
       const s = getFind(e.state);
-      return { open: s.open, query: s.query, replacing: s.replacing, count: s.matches.length, current: s.current, focusAt: s.focusAt };
+      return {
+        open: s.open,
+        query: s.query,
+        replacing: s.replacing,
+        count: s.matches.length,
+        current: s.current,
+        focusAt: s.focusAt,
+        fromSearch: s.fromSearch,
+      };
     },
     equalityFn: (a, b) => JSON.stringify(a) === JSON.stringify(b),
   });
   const input = useRef<HTMLInputElement>(null);
   const [replacement, setReplacement] = useState("");
   useEffect(() => {
-    if (!f.open) return;
+    // Opened to show where a search of all notes matched: the focus stays in the search or the list.
+    if (!f.open || f.fromSearch) return;
     input.current?.focus();
     input.current?.select();
-  }, [f.open, f.focusAt]);
+  }, [f.open, f.focusAt, f.fromSearch]);
   if (!f.open) return null;
   // Back to the note, with the match that was showing selected.
   const close = () => editor.chain().closeFind().focus(undefined, { scrollIntoView: false }).run();

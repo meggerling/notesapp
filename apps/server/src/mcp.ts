@@ -116,7 +116,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     "list_folders",
     {
       title: "List folders",
-      description: "List the user's note folders. 'Unfiled' holds notes that aren't in a folder.",
+      description: "List the user's note folders, in the order the apps show them. 'Unfiled' holds notes that aren't in a folder.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },

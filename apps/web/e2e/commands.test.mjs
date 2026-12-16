@@ -887,3 +887,140 @@ test("a note's reminder: a preset, a time of your own, and removing it", async (
   assert.deepEqual(errors, []);
   await page.context().close();
 });
+
+test("folders: drag notes into them, put them in order, give them icons; views and panes", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createFolder } = await import("/src/actions.ts");
+    await createFolder("Travel");
+  });
+  const folderNames = () => page.$$eval("[data-folder] .folder-name", (els) => els.map((e) => e.textContent));
+  const folder = (name) => page.locator("[data-folder]").filter({ hasText: name });
+  await folder("Travel").waitFor();
+  assert.deepEqual(await folderNames(), ["Recipes", "Travel"], "never ordered: by name");
+
+  // Drag a note onto a folder: it moves there.
+  await row(page, "Ideas").dragTo(folder("Travel"));
+  await folder("Travel").click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
+  assert.equal(await row(page, "Ideas").count(), 1, "Ideas is in Travel");
+
+  // Drag a folder onto the top half of another: it goes before it.
+  await folder("Travel").dragTo(folder("Recipes"), { targetPosition: { x: 30, y: 4 } });
+  await page.waitForFunction(() => document.querySelector("[data-folder] .folder-name")?.textContent === "Travel");
+  // ⌥⌘↓ in the sidebar moves the folder you're on down again (in a note, it moves a list item).
+  await folder("Travel").click();
+  await page.keyboard.press(`${mod}+Alt+ArrowDown`);
+  await page.waitForFunction(() => document.querySelector("[data-folder] .folder-name")?.textContent === "Recipes");
+
+  // An icon for a folder, from its right-click menu.
+  await openMenu(page, folder("Recipes"), { button: "right" });
+  await page.getByRole("menuitemradio", { name: "Fork and Knife" }).click();
+  await closeMenus(page);
+  await folder("Recipes").locator(".folder-symbol").waitFor();
+
+  // Today (everything here was written today) and Open To-dos (Packing has two left).
+  await page.locator('[data-scope="today"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 4);
+  await page.locator('[data-scope="todo"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
+  assert.equal(await row(page, "Packing").count(), 1);
+
+  // Compact rows, and folding the pinned notes away.
+  await page.locator('[data-scope="all"]').click();
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitemcheckbox", { name: "Compact Rows" }).click();
+  await page.waitForSelector(".note-list.compact");
+  await row(page, "Pancakes").click({ button: "right" });
+  await page.waitForSelector('[role="menu"]');
+  await page.getByRole("menuitem", { name: "Pin", exact: false }).first().click();
+  const toggle = page.locator(".group-toggle");
+  await toggle.waitFor();
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  await page.waitForFunction(() => !document.querySelector('[role="option"][data-title="Pancakes"]'));
+
+  // Panes: drag or arrow keys widen the sidebar, and it stays that wide.
+  const width = () => page.$eval(".sidebar", (s) => Math.round(s.getBoundingClientRect().width));
+  const before = await width();
+  await page.getByRole("separator", { name: "Resize the sidebar" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await width(), before + 32);
+
+  await page.reload();
+  await page.waitForFunction(() => window.__quill && document.querySelector("[data-folder]"));
+  assert.equal(await width(), before + 32, "the width is kept");
+  assert.deepEqual(await folderNames(), ["Recipes", "Travel"], "the order is kept");
+  await folder("Recipes").locator(".folder-symbol").waitFor();
+  await page.waitForSelector(".note-list.compact");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("search: operators with suggestions, highlights, the match in the note, recent searches", async () => {
+  const { context, page, errors } = await openApp();
+  const field = page.getByRole("combobox", { name: "Search or start a note" });
+  const titles = () => page.$$eval('[role="option"][data-title]', (rows) => rows.map((r) => r.dataset.title));
+
+  // "in:r" offers the folder; Tab puts it in, as a token.
+  await field.click();
+  await page.keyboard.type("in:r");
+  await page.getByRole("listbox", { name: "Suggestions" }).waitFor();
+  await page.keyboard.press("Tab");
+  assert.equal(await field.inputValue(), "in:Recipes ");
+  assert.equal(await page.locator(".search-mirror .tok").textContent(), "in:Recipes");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 2);
+
+  // A word narrows it further, and shows where it matched.
+  await page.keyboard.type("milk");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  assert.deepEqual(await titles(), ["Pancakes"]);
+  assert.equal(await row(page, "Pancakes").locator("mark.hit").first().textContent(), "milk");
+
+  // A folder that doesn't exist is marked (once you've typed past it), and doesn't hide anything.
+  await field.fill("in:nowhere");
+  assert.equal(await page.locator(".search-mirror .tok.bad").count(), 0, "not while it's being typed");
+  await page.keyboard.type(" pancakes");
+  await page.locator(".search-mirror .tok.bad").waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+
+  // Opening a result shows the match in the note, without taking the focus from the list.
+  await field.fill("passport");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  await row(page, "Packing").click();
+  const findInput = page.getByRole("search", { name: "Find in note" }).locator("input").first();
+  await findInput.waitFor();
+  assert.equal(await findInput.inputValue(), "passport");
+  assert.match(await page.locator(".find-bar").textContent(), /1 of 1/);
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".find-bar")), false, "the focus stays out of the find bar");
+
+  // Clearing the search closes it again.
+  await field.click();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".find-bar"));
+
+  // An empty field offers the searches that led somewhere.
+  await field.blur();
+  await field.click();
+  const recents = page.getByRole("listbox", { name: "Recent searches" });
+  await recents.waitFor();
+  await recents.getByRole("option", { name: /passport/ }).click();
+  assert.equal(await field.inputValue(), "passport");
+  await field.fill("");
+  await page.getByRole("button", { name: "Clear Recent Searches" }).click();
+  await page.waitForFunction(() => !document.querySelector(".search-suggest"));
+
+  // Searching a folder can widen to all notes.
+  await page.locator("[data-folder]").first().click();
+  await field.click();
+  await page.keyboard.type("write");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 0);
+  await page.getByRole("radio", { name: "All Notes" }).click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  assert.deepEqual(await titles(), ["Ideas"]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});

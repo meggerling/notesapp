@@ -903,7 +903,86 @@ The original list:
 - **Done when:** checked on a physical iPhone (keyboard open/closed, one-handed, swipe back mid-animation),
   with 60 fps in Safari's timeline during list re-sorts.
 
-### Phase 6 — Organization and search (≈ 2 weeks)
+### Phase 6 — Organization and search (≈ 2 weeks) — done Dec 16, 2026 (Mac app parts not yet run)
+
+What shipped:
+
+- **Folder order and icons** (server migration): folders get `sort_order` and `icon` columns. Colour was
+  already the ink from Phase 1, so there's no `color` column.
+  - Folders nobody has moved sort by name, as before.
+  - The first move numbers every folder. After that only the moved folder changes: it takes the midpoint
+    between its neighbours, and the list is renumbered when a gap gets too small.
+  - A device from before this keeps both values when it saves a folder. An unknown icon is dropped.
+  - The MCP `list_folders` tool returns folders in the order the apps show them.
+  - Twelve icons (Book, Fork and Knife, Plane, …), or the ink dot as before, chosen in the folder's menu.
+    The icon takes the folder's ink.
+- **Dragging** (mouse or trackpad):
+  - Drag notes onto a folder, Unfiled or the Trash. If the note you drag is one of several selected, they
+    all go.
+  - Drag a folder above or below another to put it there. A line shows where it will land.
+  - Without dragging: ⌥⌘↑ / ⌥⌘↓ while in the sidebar, or Move Folder Up/Down in the folder's menu. In a
+    note, the same keys still move list items.
+  - Touch drag (iPad) is left for later; on iPhone, Move to… and the swipe actions cover it.
+- **Smart views**, with g d / g o:
+  - **Today:** notes edited since midnight, or with a reminder today.
+  - **Open To-dos:** notes with unchecked items.
+- **The note list:**
+  - **Compact Rows** (View options): one line per note, title and time, kept per view and per device. The
+    plan's two-line middle setting was dropped: the normal row already is that.
+  - **Pinned:** the Pinned heading folds the pinned notes away and shows their count; in compact rows,
+    pinned notes are rows rather than cards.
+- **Resizable panes:**
+  - Drag the edge of the sidebar or the note list. Arrow keys move it 16 px (48 px with Shift), Home and End
+    go to the limits, and double-click resets it.
+  - Kept per device. The note always keeps at least 380 px.
+- **Search** (§6.7):
+  - Each note's text is cached until its body changes, so typing doesn't re-parse every note.
+  - Matches are highlighted in titles and previews, and the preview starts just before the first match.
+  - **Operators:** `in:Folder` (quotes around names with spaces, `in:unfiled`), `is:pinned`,
+    `has:checklist|link|reminder`, `todo:open|done`, `flag:red|yellow|green|any`.
+    - Operators show as tokens in the field. An unknown one (a folder that doesn't exist) is underlined
+      once you've typed past it, and filters nothing.
+    - Suggestions complete the operator you're typing: ↓/↑ choose, Return or Tab puts one in. On a phone
+      the list opens above the field.
+    - With operators, Return opens the first result instead of starting a note.
+  - **Opening a result** opens the note's find bar on the first word, with every match marked and ⌘G to
+    step through them. The focus stays in the list. Clearing the search closes the bar unless you've used it.
+  - **Recent searches:** the last six searches that led to a note, shown when the field is empty and
+    focused, with Clear Recent Searches.
+  - **Scope:** searching in a folder or a smart view shows a "this view / All Notes" toggle.
+  - The parser is in `search.ts`, with unit tests.
+- **Mac app** (decision 5, native):
+  - **Right-click menus:** notes and folders get real macOS context menus, built from the same commands
+    as the HTML menus. Ink and Icon are submenus, and shortcuts are left out, as Apple's guidelines say.
+    The page runs what you choose while the right-clicked note is still the target.
+  - **No title bar:** `hiddenInset`, with the traffic lights over the sidebar. The sidebar's cover is 84%
+    opaque over the window's `sidebar` vibrancy; the list and the note stay opaque. Header rows move the
+    window, and their buttons and fields don't. When the sidebar is hidden, or the window is narrow, the
+    header under the lights moves over to make room.
+- **Fixes found on the way:**
+  - The pane resizer's class name picked up the `.sidebar` styles and covered the phone's folders screen.
+    The phone e2e test caught it.
+  - Accepting a suggestion placed the caret a frame late, so quick typing landed before it.
+  - The find bar opened on an open note that didn't match the search.
+  - Escape on an empty search field brought up the recent searches instead of going back to the list.
+- **Tests:** `npm run e2e` is now 14 tests.
+  - New: folders (drag a note in, drag-reorder, ⌥⌘↓, an icon, Today, Open To-dos, compact rows, folding
+    pinned notes, widening the sidebar, all kept after a reload).
+  - New: search (a suggestion by Tab, the token, a word narrowing it with its highlight, an unknown folder,
+    opening a result with the find bar showing "1 of 1" and the focus kept, clearing it, recent searches,
+    widening to All Notes).
+  - The command tour covers the new commands, and ⌥⌘↑/↓ don't conflict with list moves.
+  - Unit tests: `search.test.ts`, `sortFolders`, and a server test for order and icons, an old client's
+    saves, and MCP.
+- **Checked in the browser** at 1280 × 800 and 375 × 812: icons, the smart views, an operator token with its
+  suggestion, highlights, a result's find bar, the scope toggle, recent searches, compact rows, the phone's
+  suggestions above the field. No console errors other than the dev proxy's (no server running).
+- **Not checked:**
+  - The Mac app running: the native menus, the title bar, the vibrancy and the drag areas. Its scripts parse,
+    and the page side of the bridge type-checks.
+  - The iOS simulator for this phase.
+
+The original list:
 
 - Drag notes into folders; reorder folders; folder colors/icons (**server migration**: `sortOrder`, `color`, `icon`).
 - Note list density per folder (sort and group shipped in Phase 2); pinned section collapse; resizable panes.
@@ -1000,11 +1079,11 @@ Every new node or mark gets a round-trip test in `apps/server/test/shared.test.t
 3. Flags keep ⌥⌘1/2/3/0; text styles move to Apple's ⇧⌘T/H/J/B. ✔
 4. Single-key shortcuts (N, /, j/k, g-sequences) on by default, list or sidebar focused only, with an off switch. ✔
 
-**Still open** (needed by Phase 6, recommendations in bold)
+**Taken as recommended when Phase 6 started (Dec 16, 2026)**: say if either should change.
 
-5. Mac app context menus: **native** (vs the same HTML menus as web).
-6. Organization scope for 2027: **folder order and the redesign's ink picker first**; tags and nested folders
-   later (they change sync and MCP).
+5. Mac app context menus: **native** (vs the same HTML menus as web). ✔
+6. Organization scope for 2027: **folder order and the redesign's ink picker first** (plus icons); tags and
+   nested folders later (they change sync and MCP). ✔
 
 **Risks**
 

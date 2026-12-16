@@ -8,9 +8,34 @@ export interface Folder {
    * Older clients leave it out; the server then keeps the stored value.
    */
   color?: FolderInk | null;
+  /**
+   * Where it goes in the sidebar, lowest first (see sortFolders). null or missing: after the placed
+   * folders, by name. Older clients leave it out; the server then keeps the stored value.
+   */
+  sortOrder?: number | null;
+  /** Its symbol in the sidebar (one of FOLDER_ICONS), or null for a plain ink dot. Kept like `color`. */
+  icon?: FolderIcon | null;
   /** Client-side wall clock (ms) of the last edit. Used for last-writer-wins. */
   updatedAt: number;
   deleted: boolean;
+}
+
+/** Folder symbols, drawn by the apps in the folder's ink. */
+export const FOLDER_ICONS = ["book", "utensils", "briefcase", "home", "cart", "plane", "heart", "star", "bulb", "code", "music", "leaf"] as const;
+export type FolderIcon = (typeof FOLDER_ICONS)[number];
+
+export const isFolderIcon = (v: unknown): v is FolderIcon => typeof v === "string" && (FOLDER_ICONS as readonly string[]).includes(v);
+
+/** Sidebar order: folders that were put in place (sortOrder) first, in that order, then the rest by name. */
+export function sortFolders<T extends Pick<Folder, "name" | "sortOrder">>(folders: T[]): T[] {
+  const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  return [...folders].sort((a, b) => {
+    const pa = a.sortOrder ?? null;
+    const pb = b.sortOrder ?? null;
+    if (pa !== null && pb !== null && pa !== pb) return pa - pb;
+    if ((pa === null) !== (pb === null)) return pa === null ? 1 : -1;
+    return byName.compare(a.name, b.name);
+  });
 }
 
 /** Folder colours. Each has a light and a dark variant in the apps' styles. */

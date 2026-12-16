@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { PRIORITIES, folderInk, noteSnippet, noteStats, noteTitle, type Assistant, type NoteStats } from "@quill/shared";
+import { PRIORITIES, folderInk, noteSnippet, noteTitle, type Assistant } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { isUnread } from "./seen";
 import { settings } from "./settings";
@@ -11,19 +11,14 @@ import { byTouch } from "./motion";
 import { useRowMotion } from "./rowMotion";
 import { RowActions, useRowSwipe, type SwipeAction } from "./rowSwipe";
 import * as I from "./icons";
+import { canDrag, endDrag, startDrag } from "./dnd";
+import { run } from "./commands";
+import { matchRanges, snippetAround } from "./search";
+import { noteMenuEntries, popupMenu } from "./desktopMenu";
 
-const statsCache = new Map<string, { body: string; stats: NoteStats }>();
+import { openFlags, statsOf } from "./stats";
 
-/** noteStats, remembered per note until its body changes. */
-export function statsOf(n: Pick<LocalNote, "id" | "body">): NoteStats {
-  const hit = statsCache.get(n.id);
-  if (hit && hit.body === n.body) return hit.stats;
-  const stats = noteStats(n.body);
-  statsCache.set(n.id, { body: n.body, stats });
-  return stats;
-}
-
-export const openFlags = (s: NoteStats) => s.flags.red + s.flags.yellow + s.flags.green;
+export { openFlags, statsOf };
 
 /** The preview line. Flags show as tabs in the row, so their emoji are left out here. */
 const snippet = (body: string, max?: number) => noteSnippet(body, max).replace(/[\u{1F534}\u{1F7E1}\u{1F7E2}]\s?/gu, "");
@@ -57,6 +52,8 @@ export type PickMode = "only" | "toggle" | "range" | "cursor";
 interface ListProps {
   /** In display order: pinned first, then sorted as the view says. */
   notes: LocalNote[];
+  /** Searched-for words, highlighted in titles and previews. */
+  terms: string[];
   label: string;
   /** The note open in the editor. */
   openId: string | null;
@@ -185,7 +182,7 @@ export function NoteList(props: ListProps) {
   const list = (
     <div
       ref={ref}
-      className="note-list"
+      className={"note-list" + (view.compact ? " compact" : "")}
       role="listbox"
       aria-label={props.label}
       aria-multiselectable="true"
@@ -198,15 +195,37 @@ export function NoteList(props: ListProps) {
       {pinned.length > 0 && (
         <section className="note-group" role="group" aria-labelledby="group-pinned">
           <h2 className="group-title" id="group-pinned">
-            <I.Pin width={13} height={13} /> Pinned
+            {/* Folds the shelf away to this heading (View ▸ Collapse Pinned Notes). */}
+            <button
+              className="group-toggle"
+              aria-expanded={!view.pinnedCollapsed}
+              data-command="view.pinned"
+              tabIndex={-1}
+              onClick={() => run("view.pinned")}
+            >
+              <I.Chevron width={12} height={12} className="group-chevron" />
+              <I.Pin width={13} height={13} /> Pinned
+              {view.pinnedCollapsed && <span className="group-count">{pinned.length}</span>}
+            </button>
           </h2>
-          <ul className="shelf" role="none">
-            {pinned.map((n) => (
-              <li key={n.id} role="none">
-                <NoteCard {...rowProps(n)} />
-              </li>
+          {!view.pinnedCollapsed &&
+            (view.compact ? (
+              <ul role="none">
+                {pinned.map((n) => (
+                  <RowShell key={n.id} n={n} swiped={swiped?.id === n.id ? swiped.side : null} onChoose={(a) => choose(n.id, a)}>
+                    <NoteRow {...rowProps(n)} time={dateOf(n)} />
+                  </RowShell>
+                ))}
+              </ul>
+            ) : (
+              <ul className="shelf" role="none">
+                {pinned.map((n) => (
+                  <li key={n.id} role="none">
+                    <NoteCard {...rowProps(n)} />
+                  </li>
+                ))}
+              </ul>
             ))}
-          </ul>
         </section>
       )}
       {groups.map((g, i) => (
@@ -240,6 +259,7 @@ export function NoteList(props: ListProps) {
         if (byTouch()) haptic.lift();
       }}
       menu={props.menu}
+      native={() => popupMenu(noteMenuEntries())}
     />
   );
 }
@@ -256,6 +276,11 @@ function optionProps(props: RowProps) {
     "data-title": noteTitle(n.body),
     // Keep ⇧-click from selecting text.
     onMouseDown: (e: React.MouseEvent) => e.shiftKey && e.preventDefault(),
+    // Drag onto a folder in the sidebar to move it: the selection, if it's one of them.
+    draggable: canDrag(),
+    onDragStart: (e: React.DragEvent) =>
+      startDrag(e, { kind: "notes", notes: props.picked.has(n.id) ? props.notes.filter((x) => props.picked.has(x.id)) : [n] }),
+    onDragEnd: endDrag,
     onClick: (e: React.MouseEvent) => props.onPick(n.id, e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "range" : "only"),
     picked,
   };
@@ -268,10 +293,14 @@ function NoteRow({ n, time, ...props }: RowProps & { time: number }) {
   return (
     <button className={"note-item" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
-      <span className="note-title">{noteTitle(n.body)}</span>
+      <span className="note-title">
+        <Highlighted text={noteTitle(n.body)} terms={props.terms} />
+      </span>
       <span className="note-meta">
         <span className="note-time">{shortDate(time)}</span>
-        <span className="note-snippet">{snippet(n.body) || "Just a title, so far"}</span>
+        <span className="note-snippet">
+          {props.terms.length ? <Highlighted text={snippetAround(snippet(n.body, 2000), props.terms)} terms={props.terms} /> : snippet(n.body) || "Just a title, so far"}
+        </span>
       </span>
       <Facts n={n} showFolder={props.showFolder} folders={props.folders} />
       {n.dirty === 1 && !!settings.get().token && <span className="unsynced" title="Not yet synced" />}
@@ -286,8 +315,12 @@ function NoteCard({ n, ...props }: RowProps) {
   return (
     <button className={"note-card" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
-      <span className="note-title">{noteTitle(n.body)}</span>
-      <span className="card-snippet">{snippet(n.body, 120) || "Just a title, so far"}</span>
+      <span className="note-title">
+        <Highlighted text={noteTitle(n.body)} terms={props.terms} />
+      </span>
+      <span className="card-snippet">
+        {props.terms.length ? <Highlighted text={snippetAround(snippet(n.body, 2000), props.terms).slice(0, 160)} terms={props.terms} /> : snippet(n.body, 120) || "Just a title, so far"}
+      </span>
       <Facts n={n} showFolder={props.showFolder} folders={props.folders} compact />
     </button>
   );
@@ -337,6 +370,24 @@ function Facts({ n, showFolder, folders, compact }: { n: LocalNote; showFolder: 
     );
   }
   return parts.length ? <span className="note-facts">{parts}</span> : null;
+}
+
+/** Text with the searched-for words marked. */
+export function Highlighted({ text, terms }: { text: string; terms: string[] }) {
+  if (!terms.length) return <>{text}</>;
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const [from, to] of matchRanges(text, terms)) {
+    if (from > at) parts.push(text.slice(at, from));
+    parts.push(
+      <mark key={from} className="hit">
+        {text.slice(from, to)}
+      </mark>,
+    );
+    at = to;
+  }
+  parts.push(text.slice(at));
+  return <>{parts}</>;
 }
 
 export function Ring({ p }: { p: number }) {

@@ -88,14 +88,14 @@ kbd {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--muted);
 }
-:is(.dot, .ink-swatch)[data-ink="ultramarine"] { --dot: var(--ink-ultramarine); }
-:is(.dot, .ink-swatch)[data-ink="oxblood"] { --dot: var(--ink-oxblood); }
-:is(.dot, .ink-swatch)[data-ink="teal"] { --dot: var(--ink-teal); }
-:is(.dot, .ink-swatch)[data-ink="plum"] { --dot: var(--ink-plum); }
-:is(.dot, .ink-swatch)[data-ink="moss"] { --dot: var(--ink-moss); }
-:is(.dot, .ink-swatch)[data-ink="sepia"] { --dot: var(--ink-sepia); }
-:is(.dot, .ink-swatch)[data-ink="slate"] { --dot: var(--ink-slate); }
-:is(.dot, .ink-swatch)[data-ink="rose"] { --dot: var(--ink-rose); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="ultramarine"] { --dot: var(--ink-ultramarine); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="oxblood"] { --dot: var(--ink-oxblood); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="teal"] { --dot: var(--ink-teal); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="plum"] { --dot: var(--ink-plum); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="moss"] { --dot: var(--ink-moss); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="sepia"] { --dot: var(--ink-sepia); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="slate"] { --dot: var(--ink-slate); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="rose"] { --dot: var(--ink-rose); }
 [data-flag="red"] { --flag: var(--flag-red); }
 [data-flag="yellow"] { --flag: var(--flag-yellow); }
 [data-flag="green"] { --flag: var(--flag-green); }
@@ -103,7 +103,8 @@ kbd {
 /* ---------- Layout: three panes on wide screens -------------------------- */
 .app {
   display: grid;
-  grid-template-columns: 240px 330px 1fr;
+  /* --sidebar-w and --list-w: the widths the user dragged the panes to (PaneResizer.tsx). */
+  grid-template-columns: var(--sidebar-w, 240px) var(--list-w, 330px) 1fr;
   height: 100%;
   padding-top: env(safe-area-inset-top);
 }
@@ -136,7 +137,48 @@ kbd {
 
 @media (min-width: 768px) and (max-width: 1023px) {
   .app {
-    grid-template-columns: 210px 290px 1fr;
+    grid-template-columns: var(--sidebar-w, 210px) var(--list-w, 290px) 1fr;
+  }
+}
+
+/* ---------- Resizing the panes (wide screens) ------------------------------- */
+.pane-resizer {
+  display: none;
+}
+@media (min-width: 768px) {
+  .sidebar,
+  .list-pane {
+    position: relative;
+  }
+  .pane-resizer {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -4px;
+    width: 8px;
+    z-index: 5;
+    cursor: col-resize;
+    touch-action: none;
+    outline: 0;
+  }
+  .pane-resizer::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background: transparent;
+    transition: background var(--dur-fast) var(--ease-out);
+  }
+  .pane-resizer:is(:hover, :focus-visible, [data-dragging])::after {
+    background: var(--accent);
+  }
+  html[data-resizing],
+  html[data-resizing] * {
+    cursor: col-resize !important;
+    user-select: none !important;
   }
 }
 
@@ -354,6 +396,50 @@ i.glyph {
 .folder-item.selected .glyph-slot {
   color: var(--text);
 }
+/* A folder's symbol, in its ink. */
+.glyph-slot .folder-symbol {
+  color: var(--dot);
+}
+/* Dragging: a note onto a folder (the folder lights up), a folder between two others (a line). */
+.folder-item[data-drop] {
+  position: relative;
+}
+.folder-item[data-drop="into"] {
+  background: var(--select);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.folder-item:is([data-drop="before"], [data-drop="after"])::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.folder-item[data-drop="before"]::after {
+  top: -1px;
+}
+.folder-item[data-drop="after"]::after {
+  bottom: -1px;
+}
+/* What's under the pointer while dragging notes or a folder. */
+.drag-ghost {
+  position: fixed;
+  top: -100px;
+  left: 0;
+  max-width: 240px;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .folder-item.naming {
   background: var(--hover);
   box-shadow: inset 0 0 0 1.5px var(--accent);
@@ -516,6 +602,138 @@ i.glyph {
 .search input::placeholder {
   color: var(--muted);
 }
+/* Operators show as tokens: the field's own text is see-through over a copy with them marked. */
+.search {
+  position: relative;
+}
+.search-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+.search input,
+.search-mirror {
+  font-family: var(--font);
+  font-size: 15px;
+  letter-spacing: normal;
+}
+.search-mirror {
+  position: absolute;
+  inset: 0;
+  padding: 8px 0;
+  white-space: pre;
+  overflow: hidden;
+  color: var(--text);
+  pointer-events: none;
+}
+.search-field.tokens input {
+  color: transparent;
+  caret-color: var(--text);
+}
+.search-field.tokens input::-webkit-search-cancel-button {
+  opacity: 0.6;
+}
+.tok {
+  color: var(--accent);
+  background: var(--wash);
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px var(--wash);
+}
+.tok.bad {
+  color: var(--muted);
+  background: none;
+  box-shadow: none;
+  text-decoration: underline wavy color-mix(in srgb, var(--muted) 70%, transparent);
+  text-underline-offset: 3px;
+}
+/* Completions under the field (above it on a phone, where the field is at the bottom). */
+.search-suggest {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: var(--z-dropdown);
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: default;
+}
+.suggest-row svg {
+  color: var(--muted);
+  flex: none;
+}
+.suggest-row.active {
+  background: var(--select);
+}
+@media (hover: hover) {
+  .suggest-row:hover {
+    background: var(--hover);
+  }
+}
+.suggest-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.suggest-hint {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.suggest-clear {
+  display: block;
+  width: 100%;
+  padding: 6px 10px 4px;
+  font-size: 12.5px;
+  color: var(--accent);
+  text-align: left;
+}
+/* Searching a folder or a view: there, or All Notes. */
+.search-scope {
+  display: flex;
+  gap: 2px;
+  margin: -2px 12px 8px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--hover);
+}
+.scope-choice {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scope-choice.on {
+  background: var(--paper);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(20, 25, 60, 0.12);
+}
+/* Searched-for words in the note list. */
+mark.hit {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+}
 .start-row {
   display: flex;
   align-items: center;
@@ -575,6 +793,50 @@ i.glyph {
   font-weight: 600;
   color: var(--muted);
   margin: 14px 10px 4px;
+}
+/* Pinned's heading folds the shelf away (View ▸ Collapse Pinned Notes). */
+.group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -4px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+}
+@media (hover: hover) {
+  .group-toggle:hover {
+    color: var(--text);
+  }
+}
+.group-chevron {
+  transition: transform var(--dur-fast, 0.15s) var(--ease-out, ease);
+}
+.group-toggle[aria-expanded="false"] .group-chevron {
+  transform: rotate(-90deg);
+}
+.group-count {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+/* Compact rows: the title and when, on one line (View ▸ Compact Rows). */
+.note-list.compact .note-item {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
+  padding-block: 6px;
+}
+.note-list.compact .note-item .note-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+}
+.note-list.compact :is(.note-snippet, .note-facts) {
+  display: none;
+}
+.note-list.compact .note-meta {
+  flex: none;
 }
 .note-item {
   position: relative;
@@ -1369,6 +1631,32 @@ i.glyph {
   justify-self: center;
   cursor: default;
   outline: 0;
+}
+/* A folder's icon: its ink dot, or one of the symbols, in its ink. */
+.icon-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  padding: 2px 6px 6px;
+}
+.icon-swatch {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--dot);
+  justify-self: center;
+  cursor: default;
+  outline: 0;
+}
+.icon-swatch[data-checked] {
+  background: var(--select);
+  box-shadow: inset 0 0 0 1.5px var(--dot);
+}
+.icon-swatch[data-highlighted] {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .ink-swatch[data-checked] {
   box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--dot);
@@ -2335,7 +2623,7 @@ i.glyph {
 /* Show or hide the sidebar (⌃⌘S), on wide screens. */
 @media (min-width: 768px) {
   .app[data-sidebar="hidden"] {
-    grid-template-columns: 330px 1fr;
+    grid-template-columns: var(--list-w, 330px) 1fr;
   }
   .app[data-sidebar="hidden"] .sidebar {
     display: none;
@@ -2343,12 +2631,46 @@ i.glyph {
 }
 @media (min-width: 768px) and (max-width: 1023px) {
   .app[data-sidebar="hidden"] {
-    grid-template-columns: 290px 1fr;
+    grid-template-columns: var(--list-w, 290px) 1fr;
   }
 }
 @media (max-width: 767px) {
   .desktop-only {
     display: none !important;
+  }
+}
+
+/* ---- The Mac app's window has no title bar (apps/desktop/main.cjs) ---------------------------------
+   The traffic lights sit over the top of the sidebar, which shows the frosted desktop through its
+   cover; the other panes are opaque. The header rows move the window, their controls don't. */
+html[data-titlebar="inset"],
+html[data-titlebar="inset"] body {
+  background: transparent;
+}
+html[data-titlebar="inset"] .sidebar {
+  background: color-mix(in srgb, var(--cover) 84%, transparent);
+}
+html[data-titlebar="inset"] .editor-pane {
+  background: var(--paper);
+}
+html[data-titlebar="inset"] .sidebar-header {
+  padding-top: 46px;
+}
+html[data-titlebar="inset"] :is(.sidebar-header, .list-header, .toolbar) {
+  -webkit-app-region: drag;
+}
+html[data-titlebar="inset"] :is(.sidebar-header, .list-header, .toolbar) :is(button, a, input, label, select, [role], [tabindex]) {
+  -webkit-app-region: no-drag;
+}
+/* With no sidebar beside them, the lights are over the list's header (or, narrow, whichever pane shows). */
+@media (min-width: 768px) {
+  html[data-titlebar="inset"] .app[data-sidebar="hidden"] .list-header {
+    padding-left: 84px;
+  }
+}
+@media (max-width: 767px) {
+  html[data-titlebar="inset"] :is(.list-header, .toolbar) {
+    padding-left: 84px;
   }
 }
 
@@ -3316,6 +3638,18 @@ u.glyph {
     flex: 1;
     margin: 0;
     min-height: 44px;
+  }
+  .search-suggest {
+    top: auto;
+    bottom: calc(100% + 8px);
+  }
+  .suggest-row {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .search-scope {
+    order: 3;
+    margin: 6px 12px;
   }
 }
 

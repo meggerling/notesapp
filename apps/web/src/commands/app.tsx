@@ -1,5 +1,5 @@
 /** Commands for notes, folders and the app (as opposed to editing text: commands/editor.ts). */
-import { FOLDER_INKS, folderInk, htmlToMarkdown, noteTitle, type FolderInk } from "@quill/shared";
+import { FOLDER_ICONS, FOLDER_INKS, folderInk, htmlToMarkdown, noteTitle, type FolderIcon, type FolderInk } from "@quill/shared";
 import { db, type LocalNote } from "../db";
 import {
   createNote,
@@ -7,9 +7,11 @@ import {
   deleteForever,
   emptyTrash,
   forEach,
+  moveFolder,
   moveNote,
   restoreNote,
   setFolderColor,
+  setFolderIcon,
   setPinned,
   trashNote,
 } from "../actions";
@@ -54,6 +56,24 @@ export const INK_NAMES: Record<FolderInk, string> = {
   slate: "Slate",
   rose: "Rose",
 };
+
+export const ICON_NAMES: Record<FolderIcon, string> = {
+  book: "Book",
+  utensils: "Fork and Knife",
+  briefcase: "Briefcase",
+  home: "House",
+  cart: "Cart",
+  plane: "Plane",
+  heart: "Heart",
+  star: "Star",
+  bulb: "Light Bulb",
+  code: "Code",
+  music: "Music",
+  leaf: "Leaf",
+};
+
+/** Where the open folder is in the sidebar, and how many folders there are. */
+const placeOf = (ctx: CommandContext) => ({ index: ctx.folders.findIndex((f) => f.id === ctx.folder?.id), count: ctx.folders.length });
 
 export const appCommands: Command[] = [
   // ---- Notes ----
@@ -239,12 +259,16 @@ export const appCommands: Command[] = [
     // G then E, F or T (Linear's sequences). The second key is never a shortcut of its own.
     single: [
       ["g e", "all"],
+      ["g d", "today"],
+      ["g o", "todo"],
       ["g f", "flagged"],
       ["g t", "trash"],
     ],
     variants: (ctx) => {
       const views: [Scope, string, React.ReactNode][] = [
         ["all", "Everything", <I.Pages width={16} height={16} />],
+        ["today", "Today", <I.Calendar width={16} height={16} />],
+        ["todo", "Open To-dos", <I.Checklist width={16} height={16} />],
         ["flagged", "Flagged", <I.Flag width={16} height={16} />],
         ...(ctx.showAssistants ? [["assistants", "From assistants", <I.Spark width={16} height={16} />] as [Scope, string, React.ReactNode]] : []),
         ["notes", "Unfiled", dot()],
@@ -334,6 +358,45 @@ export const appCommands: Command[] = [
     run: (ctx, arg) => (arg ? setFolderColor(ctx.folder!.id, arg as FolderInk) : ctx.app.commandBar({ command: "folder.ink" })),
   },
   {
+    id: "folder.icon",
+    title: "Folder Icon…",
+    group: "Folder",
+    keywords: "symbol emoji picture",
+    when: (ctx) => !!ctx.folder,
+    variants: (ctx) => [
+      ...(ctx.folder!.icon ? [{ arg: "none", title: `Show “${ctx.folder!.name}” as a Dot`, icon: dot(folderInk(ctx.folder!)) }] : []),
+      ...FOLDER_ICONS.filter((icon) => icon !== ctx.folder!.icon).map((icon) => ({
+        arg: icon,
+        title: `Give “${ctx.folder!.name}” the ${ICON_NAMES[icon]} Icon`,
+        icon: <I.FolderSymbol icon={icon} width={16} height={16} />,
+      })),
+    ],
+    run: (ctx, arg) =>
+      arg ? setFolderIcon(ctx.folder!.id, arg === "none" ? null : (arg as FolderIcon)) : ctx.app.commandBar({ command: "folder.icon" }),
+  },
+  {
+    id: "folder.moveUp",
+    title: "Move Folder Up",
+    group: "Folder",
+    keys: ["Mod-Alt-ArrowUp"],
+    keysIn: "sidebar",
+    icon: I.ArrowUp,
+    keywords: "reorder order",
+    when: (ctx) => !!ctx.folder && placeOf(ctx).index > 0,
+    run: (ctx) => moveFolder(ctx.folder!.id, placeOf(ctx).index - 1),
+  },
+  {
+    id: "folder.moveDown",
+    title: "Move Folder Down",
+    group: "Folder",
+    keys: ["Mod-Alt-ArrowDown"],
+    keysIn: "sidebar",
+    icon: I.ArrowDown,
+    keywords: "reorder order",
+    when: (ctx) => !!ctx.folder && placeOf(ctx).index < placeOf(ctx).count - 1,
+    run: (ctx) => moveFolder(ctx.folder!.id, placeOf(ctx).index + 1),
+  },
+  {
     id: "folder.delete",
     title: (ctx) => `Delete “${ctx.folder?.name}”`,
     name: "Delete Folder",
@@ -376,6 +439,28 @@ export const appCommands: Command[] = [
     when: (ctx) => ctx.scope !== "flagged" && ctx.view.sort !== "title",
     checked: (ctx) => ctx.view.groupByDate,
     run: (ctx) => ctx.app.setView({ groupByDate: !ctx.view.groupByDate }),
+  },
+  {
+    id: "view.compact",
+    title: (ctx) => (ctx.view.compact ? "Show Previews" : "Compact Rows"),
+    name: "Compact Rows",
+    group: "View",
+    icon: I.Rows,
+    keywords: "density dense list preview snippet one line",
+    when: (ctx) => ctx.scope !== "flagged",
+    checked: (ctx) => ctx.view.compact,
+    run: (ctx) => ctx.app.setView({ compact: !ctx.view.compact }),
+  },
+  {
+    id: "view.pinned",
+    title: (ctx) => (ctx.view.pinnedCollapsed ? "Show Pinned Notes" : "Collapse Pinned Notes"),
+    name: "Collapse Pinned Notes",
+    group: "View",
+    icon: I.Pin,
+    keywords: "fold hide shelf",
+    when: (ctx) => ctx.scope !== "flagged",
+    checked: (ctx) => ctx.view.pinnedCollapsed,
+    run: (ctx) => ctx.app.setView({ pinnedCollapsed: !ctx.view.pinnedCollapsed }),
   },
   {
     id: "view.sidebar",

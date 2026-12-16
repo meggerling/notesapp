@@ -3,9 +3,9 @@
  * behaviour as everywhere else: a note's ••• and right-click menu, a folder's, and the list's view
  * options. (docs/ux-plan.md §6.2)
  */
-import { FOLDER_INKS, folderInk } from "@quill/shared";
+import { FOLDER_ICONS, FOLDER_INKS, folderInk } from "@quill/shared";
 import { CommandItem } from "./CommandButton";
-import { INK_NAMES, currentContext, isEnabled, command, run } from "./commands";
+import { ICON_NAMES, INK_NAMES, currentContext, isEnabled, command, run } from "./commands";
 import { MenuCheckboxItem, MenuChoice, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSubmenu } from "./ui";
 import { SORT_NAMES, type SortBy } from "./viewPrefs";
 import { headings } from "./sections";
@@ -91,6 +91,19 @@ export function FolderMenuItems() {
           <MenuRadioItem key={ink} value={ink} label={INK_NAMES[ink]} className="ink-swatch" data-ink={ink} data-command="folder.ink" />
         ))}
       </MenuRadioGroup>
+      <MenuRadioGroup label="Icon" className="icon-row" value={folder.icon ?? "none"} onChange={(icon) => run("folder.icon", icon)}>
+        <MenuRadioItem value="none" label="Dot" className="icon-swatch" data-ink={folderInk(folder)} data-command="folder.icon">
+          <i className="dot" data-ink={folderInk(folder)} />
+        </MenuRadioItem>
+        {FOLDER_ICONS.map((icon) => (
+          <MenuRadioItem key={icon} value={icon} label={ICON_NAMES[icon]} className="icon-swatch" data-ink={folderInk(folder)} data-command="folder.icon">
+            <I.FolderSymbol icon={icon} width={18} height={18} />
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+      <MenuSeparator />
+      <CommandItem id="folder.moveUp" />
+      <CommandItem id="folder.moveDown" />
       <MenuSeparator />
       <CommandItem id="folder.delete" label="Delete Folder" danger />
     </>
@@ -120,6 +133,12 @@ export function ViewMenuItems() {
         onChange={() => run("view.groupByDate")}
       >
         Group by Date
+      </MenuCheckboxItem>
+      <MenuCheckboxItem command="view.compact" checked={ctx.view.compact} onChange={() => run("view.compact")}>
+        Compact Rows
+      </MenuCheckboxItem>
+      <MenuCheckboxItem command="view.pinned" checked={ctx.view.pinnedCollapsed} onChange={() => run("view.pinned")}>
+        Collapse Pinned Notes
       </MenuCheckboxItem>
     </>
   );

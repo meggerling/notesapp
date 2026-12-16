@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { useLiveQuery } from "dexie-react-hooks";
-import { folderInk, htmlToText, noteTitle } from "@quill/shared";
+import { folderInk, noteTitle, sortFolders } from "@quill/shared";
 import { db, type LocalFolder, type LocalNote } from "./db";
 import { bodyFromSearch, createNote, discardEmptyNotes, discardIfEmpty, renameFolder, type FlaggedItem } from "./actions";
 import { syncNow, syncStatus } from "./sync";
@@ -23,6 +23,9 @@ import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
 import { viewPrefs } from "./viewPrefs";
 import { Menu, MenuSeparator, Overlays, Tip, toast, useKeyboardInset } from "./ui";
 import { MoveSheet } from "./MoveSheet";
+import { PaneResizer, usePaneWidths } from "./PaneResizer";
+import { SearchField } from "./SearchField";
+import { compileSearch, rememberSearch } from "./search";
 import { back as slideBack, edgeSwipe, screenChanged } from "./stack";
 import { byTouch, viewTransition } from "./motion";
 import { usePullToSync } from "./pullToSync";
@@ -30,8 +33,26 @@ import { setStatusBarDark } from "./statusBar";
 import type { SwipeAction } from "./rowSwipe";
 import * as I from "./icons";
 
-/** "all" (Everything) | "notes" (Unfiled) | "flagged" | "assistants" | "trash" | a folder id */
-const SMART = new Set(["all", "notes", "flagged", "assistants", "trash"]);
+/** "all" (Everything) | "today" | "todo" (Open To-dos) | "notes" (Unfiled) | "flagged" | "assistants" | "trash" | a folder id */
+const SMART = new Set(["all", "today", "todo", "notes", "flagged", "assistants", "trash"]);
+const SCOPE_NAMES: Record<string, string> = {
+  all: "Everything",
+  today: "Today",
+  todo: "Open To-dos",
+  notes: "Unfiled",
+  flagged: "Flagged",
+  assistants: "From assistants",
+  trash: "Trash",
+};
+const DAY = 86_400_000;
+const startOfToday = () => new Date(new Date().toDateString()).getTime();
+/** Today: edited today, or with a reminder today. */
+const isToday = (n: LocalNote, start: number) => n.updatedAt >= start || (n.remindAt != null && n.remindAt >= start && n.remindAt < start + DAY);
+/** Open To-dos: with an unchecked item. */
+const hasTodos = (n: LocalNote) => {
+  const s = statsOf(n);
+  return s.tasks > s.done;
+};
 const isFolder = (s: Scope) => !SMART.has(s);
 type View = "folders" | "list" | "note";
 
@@ -51,6 +72,8 @@ export function App() {
   /** Where a ⇧-click or ⇧↓ range starts. */
   const anchor = useRef<string | null>(null);
   const [query, setQuery] = useState("");
+  /** Searching in a folder or view: All Notes instead (the scope toggle under the field). */
+  const [searchAll, setSearchAll] = useState(false);
   const [view, setView] = useState<View>("list");
   const [showSettings, setShowSettings] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
@@ -85,7 +108,7 @@ export function App() {
 
   const allNotes = useLiveQuery(() => db.notes.filter((n) => !n.deleted).toArray(), [], [] as LocalNote[]);
   const folders = useLiveQuery(
-    () => db.folders.filter((f) => !f.deleted).sortBy("name"),
+    async () => sortFolders(await db.folders.filter((f) => !f.deleted).toArray()),
     [],
     [] as LocalFolder[],
   );
@@ -110,6 +133,8 @@ export function App() {
     if (scope === "trash") return n.trashedAt !== null;
     if (n.trashedAt !== null) return false;
     if (scope === "all") return true;
+    if (scope === "today") return isToday(n, startOfToday());
+    if (scope === "todo") return hasTodos(n);
     if (scope === "notes") return n.folderId === null;
     if (scope === "flagged") return openFlags(statsOf(n)) > 0;
     if (scope === "assistants") return !!n.editedBy;
@@ -117,15 +142,15 @@ export function App() {
   };
 
   const q = query.trim();
-  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const search = useMemo(() => compileSearch(q, folders), [q, folders]);
+  const terms = search.terms;
+  // The scope toggle shows while searching a folder or a view (not Everything, the Trash or Flagged).
+  const canSearchAll = !!q && scope !== "all" && scope !== "trash" && scope !== "flagged";
+  const everywhere = canSearchAll && searchAll;
   const visible = useMemo(() => {
     return allNotes
-      .filter(inScope)
-      .filter((n) => {
-        if (!terms.length) return true;
-        const text = htmlToText(n.body).toLowerCase();
-        return terms.every((t) => text.includes(t));
-      })
+      .filter((n) => (everywhere ? n.trashedAt === null : inScope(n)))
+      .filter((n) => !q || search.test(n))
       .sort(
         (a, b) =>
           Number(b.pinned) - Number(a.pinned) ||
@@ -136,7 +161,10 @@ export function App() {
               : b.updatedAt - a.updatedAt),
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allNotes, scope, query, prefs]);
+  }, [allNotes, scope, search, everywhere, prefs]);
+
+  // A new folder or view starts by searching just there.
+  useEffect(() => setSearchAll(false), [scope]);
 
   const selected = allNotes.find((n) => n.id === selectedId) ?? null;
   // The selection, minus notes that have left the list. One note isn't a selection: it's just open.
@@ -279,6 +307,8 @@ export function App() {
 
   /** A click or arrow key on a note in the list (see PickMode). */
   const pick = (id: string, mode: PickMode) => {
+    // A search that led somewhere is worth offering again.
+    if (q && mode === "only") rememberSearch(q);
     // On a phone the list and the note take turns, so there's no selecting several.
     if (mode === "cursor" && isMobile()) return;
     if (mode === "only" || mode === "cursor" || isMobile()) {
@@ -304,13 +334,16 @@ export function App() {
   };
 
   const counts = useMemo(() => {
-    const c: Counts = { all: 0, notes: 0, trash: 0, flagged: 0, assistants: 0, unread: 0, folders: {} };
+    const c: Counts = { all: 0, today: 0, todo: 0, notes: 0, trash: 0, flagged: 0, assistants: 0, unread: 0, folders: {} };
+    const today = startOfToday();
     for (const n of allNotes) {
       if (n.trashedAt !== null) {
         c.trash++;
         continue;
       }
       c.all++;
+      if (isToday(n, today)) c.today++;
+      if (hasTodos(n)) c.todo++;
       if (n.folderId) c.folders[n.folderId] = (c.folders[n.folderId] ?? 0) + 1;
       else c.notes++;
       c.flagged += openFlags(statsOf(n));
@@ -325,7 +358,7 @@ export function App() {
   /** Where new notes go: the open folder, or Unfiled. Views a new note wouldn't show in switch to Everything. */
   const newNoteTarget = () => {
     const folderId = folder ? folder.id : null;
-    if (!folder && scope !== "all" && scope !== "notes") setScope("all");
+    if (!folder && scope !== "all" && scope !== "notes" && scope !== "today") setScope("all");
     return folderId;
   };
   const folderLabel = (id: string | null) => (id ? (folders.find((f) => f.id === id)?.name ?? "Unfiled") : "Unfiled");
@@ -337,8 +370,13 @@ export function App() {
   };
 
   // Find or start: Return opens the first note whose title matches, otherwise starts a note with that title.
-  const titleMatch = q ? visible.find((n) => noteTitle(n.body).toLowerCase().includes(q.toLowerCase())) : undefined;
-  const canStart = !!q && scope !== "trash" && !titleMatch;
+  // With operators (in:Recipes), Return opens the first result rather than starting a note.
+  const titleMatch = !q
+    ? undefined
+    : search.hasOps
+      ? visible[0]
+      : visible.find((n) => noteTitle(n.body).toLowerCase().includes(q.toLowerCase()));
+  const canStart = !!q && scope !== "trash" && !titleMatch && !search.hasOps;
   const startFromSearch = async (open: boolean) => {
     const folderId = newNoteTarget();
     const body = bodyFromSearch(q);
@@ -353,18 +391,7 @@ export function App() {
     select(item.noteId);
   };
 
-  const scopeName =
-    scope === "all"
-      ? "Everything"
-      : scope === "notes"
-        ? "Unfiled"
-        : scope === "trash"
-          ? "Trash"
-          : scope === "flagged"
-            ? "Flagged"
-            : scope === "assistants"
-              ? "From assistants"
-              : (folder?.name ?? "Unfiled");
+  const scopeName = SCOPE_NAMES[scope] ?? folder?.name ?? "Unfiled";
   const countLabel =
     scope === "flagged"
       ? `${counts.flagged} flagged ${counts.flagged === 1 ? "item" : "items"}`
@@ -487,9 +514,10 @@ export function App() {
   };
 
   const ink = folder ? folderInk(folder) : undefined;
+  const paneWidths = usePaneWidths();
 
   return (
-    <div className="app" ref={appRef} data-view={view} data-ink={ink} data-sidebar={sidebarHidden ? "hidden" : undefined}>
+    <div className="app" ref={appRef} data-view={view} data-ink={ink} data-sidebar={sidebarHidden ? "hidden" : undefined} style={paneWidths}>
       <Sidebar
         scope={scope}
         folders={folders}
@@ -506,6 +534,7 @@ export function App() {
       />
 
       <section className="list-pane" aria-label={scopeName}>
+        <PaneResizer pane="list" />
         <header className="list-header">
           <button className="icon-btn mobile-only back" onClick={() => goBack("list")} aria-label="Folders">
             <I.Back /> <span>Folders</span>
@@ -565,42 +594,57 @@ export function App() {
           </div>
         </header>
         <div className="list-bottom">
-          <label className="search">
-            <I.Search />
-            <input
-              ref={searchRef}
-              type="search"
-              data-command="app.search"
-              enterKeyHint={canStart ? "go" : "search"}
-              placeholder={scope === "trash" ? "Search the Trash" : scope === "flagged" ? "Search flagged items" : "Search or start a note"}
-              aria-label={scope === "trash" ? "Search the Trash" : "Search or start a note"}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  // A second Escape (or the first, on an empty field) goes back to the list.
-                  if (!query) focusPane("list");
-                  setQuery("");
-                }
-                if (e.key === "ArrowDown" && !e.shiftKey && focusPane("list")) e.preventDefault();
-                if (e.key !== "Enter" || !q || scope === "flagged") return;
-                e.preventDefault();
-                if (canStart) void startFromSearch(!(e.metaKey || e.ctrlKey));
-                else if (titleMatch) select(titleMatch.id);
-              }}
-            />
+          <SearchField
+            inputRef={searchRef}
+            value={query}
+            onChange={setQuery}
+            folders={folders}
+            enterKeyHint={canStart ? "go" : "search"}
+            placeholder={scope === "trash" ? "Search the Trash" : scope === "flagged" ? "Search flagged items" : "Search or start a note"}
+            label={scope === "trash" ? "Search the Trash" : "Search or start a note"}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                // A second Escape (or the first, on an empty field) goes back to the list.
+                if (!query) focusPane("list");
+                setQuery("");
+              }
+              if (e.key === "ArrowDown" && !e.shiftKey && focusPane("list")) e.preventDefault();
+              if (e.key !== "Enter" || !q || scope === "flagged") return;
+              e.preventDefault();
+              if (canStart) void startFromSearch(!(e.metaKey || e.ctrlKey));
+              else if (titleMatch) {
+                rememberSearch(q);
+                select(titleMatch.id);
+              }
+            }}
+          >
             {!q && (
               <button className="kbd-btn hide-touch" onClick={() => run("app.commands")} aria-label="Commands" title="Commands" data-command="app.commands">
                 <kbd>{keysOf("app.commands")}</kbd>
               </button>
             )}
-          </label>
+          </SearchField>
           {scope !== "trash" && (
             <button className="compose-btn mobile-only" onClick={() => run("note.new")} aria-label={folder ? `New note in ${folder.name}` : "New note"} data-command="note.new">
               <I.Compose />
             </button>
           )}
         </div>
+        {canSearchAll && (
+          <div className="search-scope" role="radiogroup" aria-label="Search in">
+            {[false, true].map((all) => (
+              <button
+                key={String(all)}
+                role="radio"
+                aria-checked={searchAll === all}
+                className={"scope-choice" + (searchAll === all ? " on" : "")}
+                onClick={() => setSearchAll(all)}
+              >
+                {all ? "All Notes" : scopeName}
+              </button>
+            ))}
+          </div>
+        )}
         {canStart && scope !== "flagged" && (
           <button className="start-row" onClick={() => void startFromSearch(true)}>
             <I.Plus width={16} height={16} />
@@ -625,12 +669,14 @@ export function App() {
           ) : visible.length ? (
             <NoteList
               notes={visible}
+              terms={terms}
               label={scopeName}
               openId={selectedId}
               picked={pickedSet}
               view={prefs}
               onPick={pick}
               onEnter={(id) => {
+                if (q) rememberSearch(q);
                 if (id !== selectedId || pickedSet.size) select(id);
                 if (!isMobile()) id === selectedId ? focusPane("editor") : focusEditorSoon();
               }}
@@ -665,6 +711,7 @@ export function App() {
           folders={folders}
           backLabel={scopeName}
           reveal={reveal?.noteId === selected.id ? reveal : null}
+          searchTerm={q && terms.length && visible.some((n) => n.id === selected.id) ? terms[0] : null}
           onBack={() => goBack("note")}
         />
       ) : (
@@ -726,6 +773,8 @@ export function App() {
 function emptyText(scope: Scope, searching: boolean): string {
   if (searching) return scope === "trash" ? "Nothing in the Trash matches." : "No notes match. Press Return to start one.";
   if (scope === "all") return "No notes yet. Type a title in the field above and press Return to start one.";
+  if (scope === "today") return "Notes you edit today, or with a reminder today, show up here.";
+  if (scope === "todo") return "Notes with unchecked items show up here. Type [] and a space to start a checklist.";
   if (scope === "notes") return "Notes that aren't in a folder show up here.";
   if (scope === "trash") return "The Trash is empty.";
   if (scope === "assistants") return "Notes that Claude or ChatGPT write or change show up here. Connect them in Settings.";

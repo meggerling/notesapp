@@ -49,7 +49,17 @@ function createWindow() {
     minWidth: 380,
     minHeight: 420,
     title: "Quill Notes",
-    backgroundColor: "#f5f4f0",
+    // No title bar: the traffic lights sit over the sidebar, which lets the desktop show through a
+    // little (the page makes room for them and paints everything else: apps/web/src/styles.css).
+    ...(process.platform === "darwin"
+      ? {
+          titleBarStyle: "hiddenInset",
+          trafficLightPosition: { x: 18, y: 22 },
+          vibrancy: "sidebar",
+          visualEffectState: "followWindow",
+          backgroundColor: "#00000000",
+        }
+      : { backgroundColor: "#f5f4f0" }),
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, preload: path.join(__dirname, "preload.cjs") },
   });
@@ -90,25 +100,32 @@ const menuModels = new Map(); // webContents id → model
 const str = (v, max = 120) => (typeof v === "string" ? v.slice(0, max) : "");
 const ACCELERATOR = /^[\w+\[\]\/',.;=`\\-]+$/;
 
-/** Turns the web app's menu entries into Electron's, accepting only what's expected. */
-function toItems(entries, depth = 0) {
+/** The default for menu bar items: the command goes to the window it's for. */
+const sendToWindow = (id, arg, win, event) => {
+  const target = win ?? BrowserWindow.getFocusedWindow();
+  target?.webContents.send("quill:command", { id, arg, byKey: !!event?.triggeredByAccelerator });
+};
+
+/**
+ * Turns the web app's menu entries into Electron's, accepting only what's expected. `pick` is called
+ * with what's chosen; `keys: false` leaves the shortcuts out (right-click menus don't show them).
+ */
+function toItems(entries, depth = 0, opts = {}) {
+  const { pick = sendToWindow, keys = true } = opts;
   if (!Array.isArray(entries) || depth > 2) return [];
   return entries.slice(0, 80).map((e) => {
     if (!e || typeof e !== "object") return { type: "separator" };
     if (e.separator) return { type: "separator" };
-    if (Array.isArray(e.submenu)) return { label: str(e.label), enabled: e.enabled !== false, submenu: toItems(e.submenu, depth + 1) };
+    if (Array.isArray(e.submenu)) return { label: str(e.label), enabled: e.enabled !== false, submenu: toItems(e.submenu, depth + 1, opts) };
     const id = str(e.id, 60);
     const arg = e.arg === null || ["string", "number", "boolean"].includes(typeof e.arg) ? e.arg : undefined;
-    const accelerator = typeof e.accelerator === "string" && ACCELERATOR.test(e.accelerator) ? e.accelerator : undefined;
+    const accelerator = keys && typeof e.accelerator === "string" && ACCELERATOR.test(e.accelerator) ? e.accelerator : undefined;
     return {
       label: str(e.label),
       enabled: e.enabled !== false,
       ...(accelerator ? { accelerator } : {}),
       ...(typeof e.checked === "boolean" ? { type: "checkbox", checked: e.checked } : {}),
-      click: (_item, win, event) => {
-        const target = win ?? BrowserWindow.getFocusedWindow();
-        target?.webContents.send("quill:command", { id, arg, byKey: !!event?.triggeredByAccelerator });
-      },
+      click: (_item, win, event) => pick(id, arg, win, event),
     };
   });
 }
@@ -197,6 +214,24 @@ ipcMain.on("quill:menu", (event, model) => {
 });
 
 app.on("browser-window-focus", (_event, win) => buildMenu(menuModels.get(win.webContents.id)));
+
+// ---- Right-click menus ---------------------------------------------------------------------
+// The web app describes the menu for what was right-clicked (a note, a folder); the native one shows at
+// the pointer, and what's chosen goes back as the answer, so the page runs it while that's the target.
+ipcMain.handle("quill:popup", (event, entries) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return new Promise((resolve) => {
+    let chosen = null;
+    const items = toItems(entries, 0, { keys: false, pick: (id, arg) => (chosen = { id, arg }) });
+    try {
+      // The item's click comes before the menu's close callback; the extra turn is to be sure of it.
+      Menu.buildFromTemplate(items).popup({ window: win ?? undefined, callback: () => setImmediate(() => resolve(chosen)) });
+    } catch (err) {
+      console.error("Couldn't show the menu", err);
+      resolve(null);
+    }
+  });
+});
 app.on("web-contents-created", (_event, contents) => {
   const id = contents.id;
   contents.on("destroyed", () => menuModels.delete(id));

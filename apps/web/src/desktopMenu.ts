@@ -3,7 +3,21 @@
  * and shortcuts as the ⌘K bar and the shortcut list, enabled as they are right now. The Electron
  * shell (desktop/preload.cjs) builds the native menus from this and sends back what's chosen.
  */
-import { command, currentContext, isEnabled, nameOf, primaryKey, run, runFromMenu, titleOf, type Command, type CommandContext } from "./commands";
+import { FOLDER_ICONS, FOLDER_INKS, folderInk } from "@quill/shared";
+import {
+  ICON_NAMES,
+  INK_NAMES,
+  command,
+  currentContext,
+  isEnabled,
+  nameOf,
+  primaryKey,
+  run,
+  runFromMenu,
+  titleOf,
+  type Command,
+  type CommandContext,
+} from "./commands";
 
 export type MenuEntry =
   | { id: string; arg?: unknown; label: string; accelerator?: string; enabled: boolean; checked?: boolean }
@@ -16,8 +30,12 @@ export interface MenuModel {
 }
 
 interface DesktopBridge {
+  /** The window has no title bar (Mac): the page makes room for its buttons (styles.css). */
+  titleBar?: "inset";
   setMenu(model: MenuModel): void;
   onCommand(cb: (msg: { id: string; arg?: unknown; byKey: boolean }) => void): () => void;
+  /** Shows a native context menu at the pointer; resolves with what was chosen, once it closes. (Mac apps from Phase 6 on.) */
+  popup?(entries: MenuEntry[]): Promise<{ id: string; arg?: unknown } | null>;
 }
 declare global {
   interface Window {
@@ -86,7 +104,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
     label: "Note",
     items: ["note.pin", "note.moveTo", "note.duplicate", "-", "note.copyLink", "note.copyMarkdown", "-", "note.trash", "note.restore", "note.deleteForever", "-", "trash.empty"],
   },
-  { label: "View", items: ["view.sidebar", "-", "view.sort", "view.groupByDate"] },
+  { label: "View", items: ["view.sidebar", "-", "view.sort", "view.groupByDate", "view.compact", "view.pinned"] },
   { label: "Go", items: ["nav.back", "nav.forward", "-", "go.scope"] },
   { label: "Help", items: ["app.shortcuts"] },
 ];
@@ -166,6 +184,66 @@ function build(ctx: CommandContext): MenuModel {
       ...LAYOUT.map((m) => ({ label: m.label, items: items(m.items) })),
     ],
   };
+}
+
+const sep: MenuEntry = { separator: true };
+
+/**
+ * Shows a native right-click menu (Mac app) and runs what's chosen from it, while what the menu was
+ * for is still the target (the caller clears that once this settles).
+ */
+export async function popupMenu(entries: MenuEntry[]): Promise<void> {
+  const picked = await window.quillDesktop?.popup?.(entries);
+  if (picked) runFromMenu(picked.id, picked.arg, false);
+}
+
+/** A note's right-click menu (the same as its ••• menu: menus.tsx NoteMenuItems), for the Mac app. */
+export function noteMenuEntries(ctx = currentContext()): MenuEntry[] {
+  const e = (id: string) => entry(command(id), ctx);
+  if (ctx.targets.length && ctx.targets.every((n) => n.trashedAt !== null)) {
+    return [e("note.restore"), e("note.copyMarkdown"), sep, e("note.deleteForever")];
+  }
+  return [
+    e("note.pin"),
+    e("note.moveTo"),
+    e("note.duplicate"),
+    sep,
+    ...(ctx.signedIn ? [e("note.copyLink")] : []),
+    e("note.copyMarkdown"),
+    sep,
+    e("note.trash"),
+  ];
+}
+
+/** A folder's right-click menu (menus.tsx FolderMenuItems), for the Mac app: its ink and icon as submenus. */
+export function folderMenuEntries(ctx = currentContext()): MenuEntry[] {
+  const folder = ctx.folder;
+  if (!folder) return [];
+  const e = (id: string, label?: string) => ({ ...entry(command(id), ctx), ...(label ? { label } : {}) }) as MenuEntry;
+  const ink = folderInk(folder);
+  return [
+    e("note.new"),
+    e("folder.rename", "Rename Folder"),
+    {
+      label: "Ink",
+      enabled: true,
+      submenu: FOLDER_INKS.map((i) => ({ id: "folder.ink", arg: i, label: INK_NAMES[i], enabled: true, checked: i === ink })),
+    },
+    {
+      label: "Icon",
+      enabled: true,
+      submenu: [
+        { id: "folder.icon", arg: "none", label: "Dot", enabled: true, checked: !folder.icon },
+        sep,
+        ...FOLDER_ICONS.map((i) => ({ id: "folder.icon", arg: i, label: ICON_NAMES[i], enabled: true, checked: i === folder.icon })),
+      ],
+    },
+    sep,
+    e("folder.moveUp"),
+    e("folder.moveDown"),
+    sep,
+    e("folder.delete", "Delete Folder"),
+  ];
 }
 
 /**

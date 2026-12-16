@@ -1,13 +1,16 @@
-import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { folderInk } from "@quill/shared";
 import { db, type LocalFolder } from "./db";
-import { createFolder } from "./actions";
+import { createFolder, moveFolder } from "./actions";
 import { syncNow, syncStatus, type SyncState } from "./sync";
 import * as I from "./icons";
 import { ContextMenu, Tip } from "./ui";
 import { focusPane, isMobile, nextRow } from "./panes";
-import { keysOf, run } from "./commands";
+import { currentContext, keysOf, run } from "./commands";
+import { canDrag, dragged, endDrag, startDrag } from "./dnd";
+import { PaneResizer } from "./PaneResizer";
+import { folderMenuEntries, popupMenu } from "./desktopMenu";
 
 export type Scope = string;
 
@@ -16,6 +19,10 @@ export interface Counts {
   notes: number;
   trash: number;
   flagged: number;
+  /** Notes with unchecked items (Open To-dos). */
+  todo: number;
+  /** Notes edited today, or with a reminder today. */
+  today: number;
   assistants: number;
   unread: number;
   folders: Record<string, number>;
@@ -40,6 +47,9 @@ export function Sidebar(props: {
 }) {
   const { scope, folders, counts, onScope, naming, onNaming: setNaming } = props;
   const treeRef = useRef<HTMLUListElement>(null);
+  // Where a drag would drop: onto a view (notes), or before or after a folder (a folder).
+  const [drop, setDrop] = useState<{ scope: Scope; where: "into" | "before" | "after" } | null>(null);
+  const draggable = canDrag();
 
   const item = (key: Scope, label: string, glyph: ReactNode, count: ReactNode, isFolder = false) => (
     <li key={key} role="none">
@@ -50,8 +60,12 @@ export function Sidebar(props: {
         tabIndex={scope === key ? 0 : -1}
         data-scope={key}
         data-folder={isFolder || undefined}
+        data-drop={drop?.scope === key ? drop.where : undefined}
         data-command="go.scope"
         onClick={() => onScope(key)}
+        draggable={isFolder && draggable}
+        onDragStart={isFolder ? (e) => startDrag(e, { kind: "folder", id: key }, label) : undefined}
+        onDragEnd={isFolder ? () => (endDrag(), setDrop(null)) : undefined}
       >
         <span className="glyph-slot">{glyph}</span>
         <span className="folder-name">{label}</span>
@@ -82,9 +96,62 @@ export function Sidebar(props: {
     }
   };
 
+  /** Where what's being dragged would land over `e`'s row, or null if it can't go there. */
+  const dropAt = (e: DragEvent): { scope: Scope; where: "into" | "before" | "after" } | null => {
+    const what = dragged();
+    const row = (e.target as Element).closest<HTMLElement>("[data-scope]");
+    const key = row?.dataset.scope;
+    if (!what || !row || !key) return null;
+    if (what.kind === "notes") {
+      // Into a folder, Unfiled or the Trash; not a view that only shows notes (Flagged, Today…).
+      return row.dataset.folder || key === "notes" || key === "trash" ? { scope: key, where: "into" } : null;
+    }
+    // A folder goes before or after another folder (or first, just below Unfiled).
+    if (key === what.id || !(row.dataset.folder || key === "notes")) return null;
+    if (key === "notes") return { scope: key, where: "after" };
+    const r = row.getBoundingClientRect();
+    return { scope: key, where: e.clientY < r.top + r.height / 2 ? "before" : "after" };
+  };
+  const onDragOver = (e: DragEvent) => {
+    const at = dropAt(e);
+    if (at) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+    }
+    if (at?.scope !== drop?.scope || at?.where !== drop?.where) setDrop(at);
+  };
+  const onDrop = (e: DragEvent) => {
+    const at = dropAt(e);
+    const what = dragged();
+    setDrop(null);
+    endDrag();
+    if (!at || !what) return;
+    e.preventDefault();
+    if (what.kind === "notes") {
+      const ctx = { ...currentContext(), targets: what.notes };
+      if (at.scope === "trash") run("note.trash", undefined, ctx);
+      else run("note.moveTo", at.scope === "notes" ? null : at.scope, ctx);
+      return;
+    }
+    const rest = folders.filter((f) => f.id !== what.id);
+    const i = rest.findIndex((f) => f.id === at.scope);
+    void moveFolder(what.id, at.scope === "notes" ? 0 : at.where === "before" ? i : i + 1);
+  };
+
   const tree = (
-    <ul className="folder-list" role="tree" aria-label="Folders" ref={treeRef} onKeyDown={onKeyDown}>
+    <ul
+      className="folder-list"
+      role="tree"
+      aria-label="Folders"
+      ref={treeRef}
+      onKeyDown={onKeyDown}
+      onDragOver={onDragOver}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDrop(null)}
+      onDrop={onDrop}
+    >
       {item("all", "Everything", <I.Pages width={18} height={18} />, count(counts.all))}
+      {item("today", "Today", <I.Calendar width={18} height={18} />, count(counts.today))}
+      {item("todo", "Open To-dos", <I.Checklist width={18} height={18} />, count(counts.todo))}
       {item("flagged", "Flagged", <I.Flag width={18} height={18} />, count(counts.flagged))}
       {props.showAssistants &&
         item(
@@ -103,7 +170,7 @@ export function Sidebar(props: {
         Folders
       </li>
       {item("notes", "Unfiled", <i className="dot hollow" />, count(counts.notes))}
-      {folders.map((f) => item(f.id, f.name, <i className="dot" data-ink={folderInk(f)} />, count(counts.folders[f.id] ?? 0), true))}
+      {folders.map((f) => item(f.id, f.name, <FolderGlyph folder={f} />, count(counts.folders[f.id] ?? 0), true))}
       {naming && (
         <li role="none">
           <NewFolderField
@@ -139,6 +206,7 @@ export function Sidebar(props: {
         itemAt={(target) => target.closest<HTMLElement>("[data-folder]")?.dataset.scope ?? null}
         onOpen={props.onFolderMenu}
         menu={props.folderMenu}
+        native={() => popupMenu(folderMenuEntries())}
       />
       <footer className="sidebar-footer">
         <SyncDrop onSignIn={props.onSignIn} />
@@ -154,7 +222,17 @@ export function Sidebar(props: {
           </button>
         </span>
       </footer>
+      <PaneResizer pane="sidebar" />
     </nav>
+  );
+}
+
+/** A folder's symbol in its ink, or its ink dot. */
+export function FolderGlyph({ folder, size = 18 }: { folder: LocalFolder; size?: number }) {
+  return folder.icon ? (
+    <I.FolderSymbol icon={folder.icon} className="folder-symbol" data-ink={folderInk(folder)} width={size} height={size} />
+  ) : (
+    <i className="dot" data-ink={folderInk(folder)} />
   );
 }
 

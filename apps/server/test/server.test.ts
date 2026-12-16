@@ -221,6 +221,35 @@ describe("sync", () => {
     assert.equal((await stored()).color, null, "unknown inks aren't stored");
   });
 
+  test("folder order and icons sync, devices from before them keep both, and assistants see the order", async () => {
+    const t = await signup("rosa");
+    const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const folder = (id: string, over: object) => ({ id, name: "F", updatedAt: 1000, deleted: false, ...over });
+    const sendFolders = (fs: object[]) => post("/api/sync", { folders: fs, notes: [] }, t).then(json);
+    const stored = async (id: string) => (await pull(t)).folders.find((f: { id: string }) => f.id === id);
+    await sendFolders([
+      folder(ids[0], { name: "Zebra", sortOrder: 0, icon: "book" }),
+      folder(ids[1], { name: "Apple", sortOrder: 1 }),
+      folder(ids[2], { name: "Mango" }), // never placed: after the placed ones
+    ]);
+    assert.deepEqual([(await stored(ids[0])).sortOrder, (await stored(ids[0])).icon], [0, "book"]);
+    assert.deepEqual([(await stored(ids[2])).sortOrder, (await stored(ids[2])).icon], [null, null]);
+    // A device from before folder order renames it: the order and icon stay.
+    await sendFolders([{ id: ids[0], name: "Zebras", color: null, updatedAt: 2000, deleted: false }]);
+    assert.deepEqual([(await stored(ids[0])).name, (await stored(ids[0])).sortOrder, (await stored(ids[0])).icon], ["Zebras", 0, "book"]);
+    await sendFolders([folder(ids[1], { name: "Apple", sortOrder: 1, icon: "rocket", updatedAt: 3000 })]);
+    assert.equal((await stored(ids[1])).icon, null, "unknown icons aren't stored");
+
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const listed = parse(await client.callTool({ name: "list_folders", arguments: {} }));
+    assert.deepEqual(
+      listed.map((f: { name: string }) => f.name),
+      ["Unfiled", "Zebras", "Apple", "Mango"],
+    );
+    await client.close();
+  });
+
   test("users only ever see their own notes", async () => {
     const a = await signup("grace");
     const b = await signup("heidi");

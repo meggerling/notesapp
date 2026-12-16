@@ -1,4 +1,5 @@
 import type { SVGProps } from "react";
+import type { FolderIcon as FolderIconName } from "@quill/shared";
 
 const base = (props: SVGProps<SVGSVGElement>) => ({
   width: 20,
@@ -237,5 +238,41 @@ export const Bell = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
     <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+  </svg>
+);
+export const Calendar = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="5" width="17" height="15" rx="2.5" />
+    <path d="M3.5 10h17M8 3v4M16 3v4" />
+  </svg>
+);
+export const Rows = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+  </svg>
+);
+
+/** The folder symbols (FOLDER_ICONS in @quill/shared), as stroke paths on the same 24-unit grid. */
+const FOLDER_PATHS: Record<FolderIconName, string[]> = {
+  book: ["M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5Z", "M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5Z"],
+  utensils: ["M7 3v18", "M4.5 3v5a2.5 2.5 0 0 0 5 0V3", "M17 21V3c-2 1.5-3 4-3 7v3h3"],
+  briefcase: ["M3.5 8.5a1.5 1.5 0 0 1 1.5-1.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5Z", "M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7", "M3.5 12.5h17"],
+  home: ["M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1Z"],
+  cart: ["M3 4h2.5l2.2 10.5a1.5 1.5 0 0 0 1.5 1.2h7.6a1.5 1.5 0 0 0 1.5-1.1L20 8H6.4", "M9.5 20h.01M17 20h.01"],
+  plane: ["M10.5 13.5 3 11l1.5-1.5 8 .5 4-4.5a2.1 2.1 0 0 1 3 3L15 12.5l.5 8L14 22l-2.5-7.5", "M6 17.5 4 20m2-2.5 2.5 2"],
+  heart: ["M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.4 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10Z"],
+  star: ["m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z"],
+  bulb: ["M9 18h6M10 21h4", "M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3Z"],
+  code: ["m8.5 8-4 4 4 4M15.5 8l4 4-4 4M13.5 5l-3 14"],
+  music: ["M9 18V5.5l11-2V16", "M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM20 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z"],
+  leaf: ["M5 19c0-8 5-14 15-14 0 10-6 15-14 15", "M5 19c3-4 6-7 9.5-9"],
+};
+
+/** A folder's symbol (drawn in currentColor; the sidebar tints it with the folder's ink). */
+export const FolderSymbol = ({ icon, ...p }: SVGProps<SVGSVGElement> & { icon: FolderIconName }) => (
+  <svg {...base(p)}>
+    {FOLDER_PATHS[icon].map((d) => (
+      <path key={d} d={d} />
+    ))}
   </svg>
 );

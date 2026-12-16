@@ -4,6 +4,8 @@ import { dirname } from "node:path";
 import {
   ASSISTANT_NAMES,
   FOLDER_INKS,
+  isFolderIcon,
+  sortFolders,
   type Assistant,
   type Folder,
   type FolderInk,
@@ -156,6 +158,9 @@ export class NotesDB {
     addColumn("users", "email", "TEXT");
     addColumn("users", "email_verified", "INTEGER NOT NULL DEFAULT 0");
     addColumn("notes", "remind_at", "INTEGER");
+    // Where a folder goes in the sidebar, and its symbol.
+    addColumn("folders", "sort_order", "REAL");
+    addColumn("folders", "icon", "TEXT");
     this.db.exec(`
       -- A verified address belongs to one account; unverified claims can overlap until one is verified.
       CREATE UNIQUE INDEX IF NOT EXISTS users_verified_email ON users(email) WHERE email_verified = 1;
@@ -442,7 +447,15 @@ export class NotesDB {
   // ---- rows <-> objects ---------------------------------------------------
 
   private static folder(r: any): Folder {
-    return { id: r.id, name: r.name, color: inkOrNull(r.color), updatedAt: r.updated_at, deleted: !!r.deleted };
+    return {
+      id: r.id,
+      name: r.name,
+      color: inkOrNull(r.color),
+      sortOrder: typeof r.sort_order === "number" ? r.sort_order : null,
+      icon: isFolderIcon(r.icon) ? r.icon : null,
+      updatedAt: r.updated_at,
+      deleted: !!r.deleted,
+    };
   }
 
   private static note(r: any): Note {
@@ -470,15 +483,18 @@ export class NotesDB {
     const existing = this.db.prepare("SELECT * FROM folders WHERE id = ?").get(f.id) as any;
     if (existing && existing.user_id !== userId) return null;
     if (existing && existing.updated_at > f.updatedAt) return NotesDB.folder(existing);
-    // Clients from before folder colours leave `color` out: keep the stored one.
+    // Clients from before folder colours, order or icons leave those out: keep the stored ones.
     const color = f.color === undefined ? inkOrNull(existing?.color) : inkOrNull(f.color);
+    const order = f.sortOrder === undefined ? (existing?.sort_order ?? null) : f.sortOrder;
+    const sortOrder = typeof order === "number" && Number.isFinite(order) ? order : null;
+    const icon = f.icon === undefined ? (isFolderIcon(existing?.icon) ? existing.icon : null) : isFolderIcon(f.icon) ? f.icon : null;
     this.db
       .prepare(
-        `INSERT INTO folders (id, user_id, name, color, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, updated_at=excluded.updated_at,
-           deleted=excluded.deleted, seq=excluded.seq`,
+        `INSERT INTO folders (id, user_id, name, color, sort_order, icon, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order,
+           icon=excluded.icon, updated_at=excluded.updated_at, deleted=excluded.deleted, seq=excluded.seq`,
       )
-      .run(f.id, userId, f.name, color, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
+      .run(f.id, userId, f.name, color, sortOrder, icon, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
     this.onChange?.(userId, origin, []);
     return null;
   }
@@ -576,11 +592,9 @@ export class NotesDB {
 
   // ---- queries used by the MCP tools ---------------------------------------
 
+  /** In sidebar order. */
   listFolders(userId: string): Folder[] {
-    return this.db
-      .prepare("SELECT * FROM folders WHERE user_id = ? AND deleted = 0 ORDER BY name COLLATE NOCASE")
-      .all(userId)
-      .map(NotesDB.folder);
+    return sortFolders(this.db.prepare("SELECT * FROM folders WHERE user_id = ? AND deleted = 0").all(userId).map(NotesDB.folder));
   }
 
   findFolder(userId: string, idOrName: string): Folder | undefined {

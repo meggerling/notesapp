@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Menu as Base } from "@base-ui/react/menu";
 import { ContextMenu as BaseContext } from "@base-ui/react/context-menu";
 import * as I from "../icons";
@@ -55,11 +56,25 @@ export function ContextMenu<T>(props: {
   onOpen: (item: T) => void;
   onClose?: () => void;
   menu: ReactNode;
+  /**
+   * In the Mac app, a right-click shows a native menu instead (docs/ux-plan.md §9): this shows it,
+   * once `onOpen` has run, and settles once it's closed and what was chosen has run (desktopMenu.ts).
+   */
+  native?: () => Promise<void>;
 }) {
   const pressed = useRef<T | null>(null);
-  const check = (e: { target: EventTarget; preventBaseUIHandler(): void }) => {
+  const check = (e: { type: string; target: EventTarget; preventDefault(): void; preventBaseUIHandler(): void }) => {
     pressed.current = e.target instanceof Element ? props.itemAt(e.target) : null;
-    if (pressed.current === null) e.preventBaseUIHandler();
+    if (pressed.current === null) return e.preventBaseUIHandler();
+    const bridge = window.quillDesktop;
+    if (e.type === "contextmenu" && bridge?.popup && props.native) {
+      e.preventBaseUIHandler();
+      e.preventDefault();
+      const item = pressed.current;
+      // Make it the target first, so the menu describes what it's for.
+      flushSync(() => props.onOpen(item));
+      void props.native().finally(() => props.onClose?.());
+    }
   };
   return (
     <BaseContext.Root
@@ -195,7 +210,18 @@ export function MenuRadioGroup<T extends string>(props: {
   );
 }
 
-export function MenuRadioItem(props: { value: string; label: string; className?: string; [data: `data-${string}`]: string | undefined }) {
-  const { value, label, className, ...data } = props;
-  return <Base.RadioItem className={className} value={value} label={label} aria-label={label} title={label} closeOnClick={false} {...data} />;
+export function MenuRadioItem(props: {
+  value: string;
+  label: string;
+  className?: string;
+  /** What it shows (a symbol); without it, CSS draws it (an ink swatch). */
+  children?: ReactNode;
+  [data: `data-${string}`]: string | undefined;
+}) {
+  const { value, label, className, children, ...data } = props;
+  return (
+    <Base.RadioItem className={className} value={value} label={label} aria-label={label} title={label} closeOnClick={false} {...data}>
+      {children}
+    </Base.RadioItem>
+  );
 }

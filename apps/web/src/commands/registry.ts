@@ -103,6 +103,8 @@ export interface Command {
   single?: (string | [keys: string, arg: unknown])[];
   /** Its single keys work only with focus in this pane (or nowhere): Delete in the note list trashes a note. */
   singleIn?: Pane;
+  /** Its keys (with ⌘) work only with focus in this pane: ⌥⌘↑ moves a folder from the sidebar. */
+  keysIn?: Pane;
   icon?: ComponentType<SVGProps<SVGSVGElement>>;
   /** Extra words the ⌘K bar matches. */
   keywords?: string;
@@ -283,6 +285,7 @@ function handler(list: [Command, unknown][], single = false): Handler {
     if (e.defaultPrevented) return;
     for (const [c, arg] of list) {
       if (single && c.singleIn && e.target !== document.body && paneOf(e.target) !== c.singleIn) continue;
+      if (!single && c.keysIn && paneOf(e.target) !== c.keysIn) continue;
       if (run(c.id, arg)) {
         e.preventDefault();
         return;

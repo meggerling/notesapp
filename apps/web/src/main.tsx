@@ -18,6 +18,8 @@ if (isNative) {
 
 // Mac app: sync when its window comes back to the front (switching apps doesn't hide the page).
 if (import.meta.env.VITE_DESKTOP) window.addEventListener("focus", () => void syncNow());
+// Its window has no title bar: make room for the traffic lights, and let the sidebar show the desktop through.
+if (window.quillDesktop?.titleBar) document.documentElement.dataset.titlebar = window.quillDesktop.titleBar;
 
 // Browsers may clear site storage under pressure; notes written offline live only there until they sync.
 if (!isNative) void navigator.storage?.persist?.().catch(() => {});

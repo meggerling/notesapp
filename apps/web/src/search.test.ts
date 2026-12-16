@@ -1,0 +1,91 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { LocalNote } from "./db";
+import { applySuggestion, compileSearch, matchRanges, snippetAround, suggest, tokenize } from "./search";
+
+const folders = [
+  { id: "f1", name: "Recipes" },
+  { id: "f2", name: "Road trips" },
+];
+let seq = 0;
+const note = (body: string, over: Partial<LocalNote> = {}): LocalNote => ({
+  id: `n${++seq}`,
+  folderId: null,
+  body,
+  pinned: false,
+  createdAt: 0,
+  updatedAt: 0,
+  trashedAt: null,
+  deleted: false,
+  dirty: 0,
+  ...over,
+});
+const checklist = (...items: [string, boolean, string?][]) =>
+  `<ul data-type="taskList">${items
+    .map(([t, done, flag]) => `<li data-type="taskItem" data-checked="${done}"${flag ? ` data-priority="${flag}"` : ""}><p>${t}</p></li>`)
+    .join("")}</ul>`;
+
+test("words, quoted words and operators, with where each is", () => {
+  const t = tokenize('milk in:"Road trips" "two words" flag:red is:nope', folders);
+  assert.deepEqual(
+    t.map((x) => (x.kind === "op" ? `${x.op}:${x.value}${x.valid ? "" : "?"}` : x.text)),
+    ["milk", "in:Road trips", "two words", "flag:red", "is:nope?"],
+  );
+  assert.deepEqual([t[1].start, t[1].end], [5, 20]);
+  // Not an operator: a time or a link stays a word.
+  assert.deepEqual(
+    tokenize("10:30 https://x.test", folders).map((x) => x.kind),
+    ["word", "word"],
+  );
+});
+
+test("every word must be there; operators narrow it down", () => {
+  const pancakes = note("<h1>Pancakes</h1><p>Flour, milk, eggs.</p>", { folderId: "f1", pinned: true });
+  const shopping = note(`<h1>Shopping</h1>${checklist(["Milk", false], ["Eggs", false, "red"])}`);
+  const packing = note(`<h1>Packing</h1>${checklist(["Passport", true])}<p><a href="https://x.test">site</a></p>`, { folderId: "f2", remindAt: 5 });
+  const all = [pancakes, shopping, packing];
+  const find = (q: string) => all.filter(compileSearch(q, folders).test).map((n) => n.id);
+
+  assert.deepEqual(find("MILK eggs"), [pancakes.id, shopping.id]);
+  assert.deepEqual(find("milk in:recipes"), [pancakes.id]);
+  assert.deepEqual(find('in:"road trips"'), [packing.id]);
+  assert.deepEqual(find("in:unfiled"), [shopping.id]);
+  assert.deepEqual(find("is:pinned"), [pancakes.id]);
+  assert.deepEqual(find("has:checklist"), [shopping.id, packing.id]);
+  assert.deepEqual(find("todo:open"), [shopping.id]);
+  assert.deepEqual(find("todo:done"), [packing.id]);
+  assert.deepEqual(find("flag:red"), [shopping.id]);
+  assert.deepEqual(find("flag:any has:link"), []);
+  assert.deepEqual(find("has:link has:reminder"), [packing.id]);
+  // An operator that isn't known yet (still being typed) doesn't hide everything.
+  assert.deepEqual(find("in:Rec"), all.map((n) => n.id));
+  assert.deepEqual(compileSearch("milk in:Recipes", folders).terms, ["milk"]);
+});
+
+test("suggestions complete the operator being typed", () => {
+  const s = suggest("milk in:r", 9, folders);
+  assert.deepEqual(
+    s?.items.map((i) => i.text),
+    ["in:Recipes", 'in:"Road trips"'],
+  );
+  assert.deepEqual(applySuggestion("milk in:r", s!, s!.items[1]), { text: 'milk in:"Road trips" ', caret: 21 });
+  assert.deepEqual(
+    suggest("to", 2, folders)?.items.map((i) => i.text),
+    ["todo:open", "todo:done"],
+  );
+  assert.equal(suggest("m", 1, folders), null, "one letter isn't enough");
+  assert.equal(suggest("todo:open", 9, folders), null, "already complete");
+  assert.equal(suggest("in:r milk", 4, folders)?.items.length, 2, "in the middle of the search");
+});
+
+test("highlight ranges and a preview that starts near the match", () => {
+  assert.deepEqual(matchRanges("Milk and more milk", ["milk", "and m"]), [
+    [0, 4],
+    [5, 10],
+    [14, 18],
+  ]);
+  assert.deepEqual(matchRanges("Milk and more", ["milk", "lk an"]), [[0, 7]], "overlapping matches merge");
+  const text = "A long first sentence that goes on and on before the word we searched for appears";
+  assert.equal(snippetAround(text, ["searched"]), "…the word we searched for appears");
+  assert.equal(snippetAround("short searched", ["searched"]), "short searched");
+});

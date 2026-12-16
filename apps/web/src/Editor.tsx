@@ -37,7 +37,7 @@ import { isMobile, setEditorFocus } from "./panes";
 import { byTouch } from "./motion";
 import { haptic } from "./haptics";
 import { Sections } from "./sections";
-import { FindInNote } from "./findInNote";
+import { FindInNote, getFind } from "./findInNote";
 import { SlashMenu } from "./slash";
 import { editorUi, useEditorUi } from "./editorUi";
 import { BlockMenu, FindBar, FormatPanel, LinkPopover, SelectionToolbar, SlashMenuView, usePopup } from "./EditorPopovers";
@@ -65,13 +65,15 @@ interface Props {
   /** Where the back button goes on phones, e.g. "Everything". */
   backLabel: string;
   reveal: Reveal | null;
+  /** The note was found by searching all notes for this: its matches show in the find bar. */
+  searchTerm?: string | null;
   onBack: () => void;
 }
 
 const presetFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
+export function Editor({ note, folders, backLabel, reveal, searchTerm = null, onBack }: Props) {
   const trashed = note.trashedAt !== null;
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -264,6 +266,19 @@ export function Editor({ note, folders, backLabel, reveal, onBack }: Props) {
     }, 80);
     return () => clearTimeout(t);
   }, [editor, reveal]);
+
+  // Found by a search of all notes: show where it matched (the find bar, without the focus), so ⌘G
+  // steps through the matches. Clearing the search closes it again, unless it's been used since.
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const f = getFind(editor.state);
+    if (searchTerm) {
+      if (f.open && !f.fromSearch) return; // in use for something else
+      if (!(f.open && f.query === searchTerm)) editor.commands.openFind({ query: searchTerm, fromSearch: true });
+    } else if (f.open && f.fromSearch) {
+      editor.commands.closeFind();
+    }
+  }, [editor, searchTerm]);
 
   const folderOf = (id: string | null) => (id ? folders.find((f) => f.id === id) : undefined);
   const current = folderOf(note.folderId);

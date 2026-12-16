@@ -1,4 +1,4 @@
-import { escapeHtml, htmlToText, newId, type FolderInk } from "@quill/shared";
+import { escapeHtml, htmlToText, newId, sortFolders, type FolderIcon, type FolderInk } from "@quill/shared";
 import { db, type LocalNote } from "./db";
 import { RANK } from "./listTools";
 import { settings } from "./settings";
@@ -113,11 +113,44 @@ export async function discardEmptyNotes(keep: string | null) {
   for (const n of blank) await deleteForever(n.id);
 }
 
+/** A new folder goes at the end of the sidebar (once folders have been put in order; until then they go by name). */
 export async function createFolder(name: string): Promise<string> {
   const id = newId();
-  await db.folders.add({ id, name: name.trim() || "New Folder", color: null, updatedAt: now(), deleted: false, dirty: 1 });
+  const orders = (await db.folders.filter((f) => !f.deleted).toArray()).map((f) => f.sortOrder).filter((o) => typeof o === "number");
+  const sortOrder = orders.length ? Math.max(...orders) + 1 : null;
+  await db.folders.add({ id, name: name.trim() || "New Folder", color: null, sortOrder, icon: null, updatedAt: now(), deleted: false, dirty: 1 });
   scheduleSync();
   return id;
+}
+
+/**
+ * Puts a folder at `index` among the others (as they are without it). The first time, every folder
+ * gets a place, in the order the sidebar shows; after that only the moved one changes, to halfway
+ * between its new neighbours, so two devices moving different folders don't undo each other.
+ */
+export async function moveFolder(id: string, index: number) {
+  const all = sortFolders(await db.folders.filter((f) => !f.deleted).toArray());
+  const moving = all.find((f) => f.id === id);
+  if (!moving) return;
+  const rest = all.filter((f) => f.id !== id);
+  const at = Math.max(0, Math.min(index, rest.length));
+  const before = rest[at - 1]?.sortOrder;
+  const after = rest[at]?.sortOrder;
+  const placed = rest.every((f) => typeof f.sortOrder === "number");
+  // No room left between two neighbours (after very many moves): number them all again.
+  const cramped = typeof before === "number" && typeof after === "number" && after - before < 1e-6;
+  await db.transaction("rw", db.folders, async () => {
+    if (!placed || cramped) {
+      const order = [...rest];
+      order.splice(at, 0, moving);
+      for (const [i, f] of order.entries()) if (f.sortOrder !== i) await db.folders.update(f.id, { sortOrder: i, updatedAt: now(), dirty: 1 });
+      return;
+    }
+    const sortOrder =
+      typeof before === "number" && typeof after === "number" ? (before + after) / 2 : typeof before === "number" ? before + 1 : (after ?? 0) - 1;
+    await db.folders.update(id, { sortOrder, updatedAt: now(), dirty: 1 });
+  });
+  scheduleSync();
 }
 
 export async function renameFolder(id: string, name: string) {
@@ -128,6 +161,12 @@ export async function renameFolder(id: string, name: string) {
 /** null goes back to the ink picked from the folder's id. */
 export async function setFolderColor(id: string, color: FolderInk | null) {
   await db.folders.update(id, { color, updatedAt: now(), dirty: 1 });
+  scheduleSync();
+}
+
+/** null goes back to a plain ink dot. */
+export async function setFolderIcon(id: string, icon: FolderIcon | null) {
+  await db.folders.update(id, { icon, updatedAt: now(), dirty: 1 });
   scheduleSync();
 }
 

@@ -25,11 +25,16 @@ export interface FindState {
   current: number;
   /** Changes whenever the bar should take the focus (⌘F again while it's open). */
   focusAt: number;
+  /**
+   * Opened by searching all notes, to show where the search matched: the bar shows the matches but
+   * leaves the focus where it was (the search field, the note list).
+   */
+  fromSearch: boolean;
   decos: DecorationSet;
 }
 
 type Meta =
-  | { open: true; query?: string; replacing?: boolean }
+  | { open: true; query?: string; replacing?: boolean; fromSearch?: boolean }
   | { close: true }
   | { query: string }
   | { step: 1 | -1 }
@@ -40,8 +45,11 @@ export const findKey = new PluginKey<FindState>("find");
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     find: {
-      /** Opens the find bar (or focuses it), optionally with a query and with Replace showing. */
-      openFind: (opts?: { query?: string; replacing?: boolean }) => ReturnType;
+      /**
+       * Opens the find bar (or focuses it), optionally with a query and with Replace showing. With
+       * `fromSearch`, it shows the matches of a search of all notes without taking the focus.
+       */
+      openFind: (opts?: { query?: string; replacing?: boolean; fromSearch?: boolean }) => ReturnType;
       closeFind: () => ReturnType;
       setFindQuery: (query: string) => ReturnType;
       /** Selects the next (1) or previous (-1) match. */
@@ -53,7 +61,7 @@ declare module "@tiptap/core" {
   }
 }
 
-const CLOSED: Omit<FindState, "decos"> = { open: false, query: "", replacing: false, matches: [], current: -1, focusAt: 0 };
+const CLOSED: Omit<FindState, "decos"> = { open: false, query: "", replacing: false, matches: [], current: -1, focusAt: 0, fromSearch: false };
 
 /** Every place `query` occurs, ignoring case, within one paragraph or heading at a time. */
 export function findMatches(doc: PMNode, query: string): Match[] {
@@ -199,7 +207,8 @@ export const FindInNote = Extension.create({
             let next = { ...prev };
             if (meta && "close" in meta) return { ...CLOSED, query: prev.query, decos: DecorationSet.empty };
             if (meta && "open" in meta) {
-              next = { ...next, open: true, focusAt: next.focusAt + 1 };
+              const quiet = !!meta.fromSearch;
+              next = { ...next, open: true, fromSearch: quiet, focusAt: quiet ? next.focusAt : next.focusAt + 1 };
               if (meta.query !== undefined) next.query = meta.query;
               if (meta.replacing !== undefined) next.replacing = meta.replacing;
             }

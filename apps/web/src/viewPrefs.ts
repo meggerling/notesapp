@@ -4,9 +4,13 @@ export interface ViewPrefs {
   sort: SortBy;
   /** Headings like Today, Yesterday, This week (date sorts only). */
   groupByDate: boolean;
+  /** One line per note: its title and when (no preview, folder or progress). */
+  compact: boolean;
+  /** The Pinned shelf is folded away to its heading. */
+  pinnedCollapsed: boolean;
 }
 
-export const DEFAULT_VIEW: ViewPrefs = { sort: "edited", groupByDate: true };
+export const DEFAULT_VIEW: ViewPrefs = { sort: "edited", groupByDate: true, compact: false, pinnedCollapsed: false };
 export const SORT_NAMES: Record<SortBy, string> = { edited: "Date Edited", created: "Date Created", title: "Title" };
 
 const KEY = "quill.views";

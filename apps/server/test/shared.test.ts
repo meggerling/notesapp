@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { folderInk, FOLDER_INKS, htmlToText, markdownToHtml, noteStats } from "@quill/shared";
+import { folderInk, FOLDER_INKS, htmlToText, markdownToHtml, noteStats, sortFolders } from "@quill/shared";
 
 test("flagged checklist items round-trip through Markdown", () => {
   const md = "- [ ] 🔴 Call the bank\n- [x] 🟢 Buy milk\n- [ ] Plain";
@@ -42,6 +42,18 @@ test("folderInk keeps a chosen ink and otherwise picks a stable one from the id"
   assert.ok(FOLDER_INKS.includes(picked));
   assert.equal(folderInk({ id: "1f6d0c8e-2b1e-4b8a-9c39-3f8e7d2a9b10", color: null }), picked);
   assert.equal(folderInk({ id: "x", color: "neon" as never }), folderInk({ id: "x" }), "unknown inks fall back");
+});
+
+test("sortFolders: placed folders in their order, then the rest by name", () => {
+  const order = sortFolders([
+    { name: "beta", sortOrder: null },
+    { name: "Zed", sortOrder: 2 },
+    { name: "alpha" },
+    { name: "Middle", sortOrder: 0.5 },
+    { name: "Folder 10" },
+    { name: "Folder 9" },
+  ]).map((f) => f.name);
+  assert.deepEqual(order, ["Middle", "Zed", "alpha", "beta", "Folder 9", "Folder 10"]);
 });
 
 // ---- Markdown round trips (docs/ux-plan.md §10): what an assistant reads, edits and sends back ----
