@@ -183,7 +183,7 @@ Then open the site and create your account.
 | `DATA_DIR` | `./data` | SQLite database + generated token |
 | `ALLOW_SIGNUPS` | `true` | Set to `false` to stop new accounts (the first account always can be created) |
 | `QUILL_TOKEN` | unset | Legacy shared token, still accepted on `/mcp` as the first account |
-| `POSTMARK_TOKEN`, `MAIL_FROM` | unset | Turn on email: verification codes and "Forgot password?". Without them, a local server prints emails to its log and a hosted one (Render, or `NODE_ENV=production`) leaves email off |
+| `RESEND_API_KEY`, `MAIL_FROM` | unset | Turn on email: verification codes and "Forgot password?". Without them, a local server prints emails to its log and a hosted one (Render, or `NODE_ENV=production`) leaves email off |
 | `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants |
 
 ## Tests

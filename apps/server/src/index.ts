@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { NotesDB } from "./db.ts";
 import { createApp } from "./app.ts";
 import { AppleAuth } from "./apple.ts";
-import { consoleMailer, postmarkMailer, type Mailer } from "./mail.ts";
+import { consoleMailer, resendMailer, type Mailer } from "./mail.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const PORT = Number(process.env.PORT ?? 8787);
@@ -32,13 +32,13 @@ const apple =
         privateKey: appleKey,
       })
     : undefined;
-// Email (verification and password-reset codes): POSTMARK_TOKEN and MAIL_FROM turn it on.
+// Email (verification and password-reset codes): RESEND_API_KEY and MAIL_FROM turn it on.
 // Running locally without them, emails are printed to this log instead; on a hosted server they're off.
 const hosted = process.env.NODE_ENV === "production" || !!process.env.RENDER;
 let mailer: Mailer | undefined;
-if (process.env.POSTMARK_TOKEN && process.env.MAIL_FROM) mailer = postmarkMailer(process.env.POSTMARK_TOKEN, process.env.MAIL_FROM);
+if (process.env.RESEND_API_KEY && process.env.MAIL_FROM) mailer = resendMailer(process.env.RESEND_API_KEY, process.env.MAIL_FROM);
 else if (!hosted) mailer = consoleMailer();
-const MAIL_STATUS = process.env.POSTMARK_TOKEN && process.env.MAIL_FROM ? `Postmark, from ${process.env.MAIL_FROM}` : mailer ? "printed to this log (dev)" : "off (set POSTMARK_TOKEN and MAIL_FROM)";
+const MAIL_STATUS = process.env.RESEND_API_KEY && process.env.MAIL_FROM ? `Resend, from ${process.env.MAIL_FROM}` : mailer ? "printed to this log (dev)" : "off (set RESEND_API_KEY and MAIL_FROM)";
 
 mkdirSync(DATA_DIR, { recursive: true });
 

@@ -1,4 +1,4 @@
-// Outgoing email. Postmark in production; in development, codes are printed to the server log.
+// Outgoing email. Resend in production; in development, codes are printed to the server log.
 
 export interface Mail {
   to: string;
@@ -10,20 +10,16 @@ export interface Mailer {
   send(mail: Mail): Promise<void>;
 }
 
-/** Sends through Postmark's API: https://postmarkapp.com/developer/api/email-api */
-export function postmarkMailer(serverToken: string, from: string): Mailer {
+/** Sends through Resend's API: https://resend.com/docs/api-reference/emails/send-email */
+export function resendMailer(apiKey: string, from: string): Mailer {
   return {
     async send({ to, subject, text }) {
-      const res = await fetch("https://api.postmarkapp.com/email", {
+      const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-Postmark-Server-Token": serverToken,
-        },
-        body: JSON.stringify({ From: from, To: to, Subject: subject, TextBody: text, MessageStream: "outbound" }),
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to: [to], subject, text }),
       });
-      if (!res.ok) throw new Error(`Postmark ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw new Error(`Resend ${res.status}: ${await res.text()}`);
     },
   };
 }
