@@ -5,6 +5,7 @@ import { App as CapApp } from "@capacitor/app";
 import { startSyncLoop, syncNow } from "./sync";
 import { purgeOldTrash } from "./actions";
 import { isNative } from "./settings";
+import { startNotifications } from "./notifications";
 import "./styles.css";
 
 if (isNative) {
@@ -21,6 +22,7 @@ if (!isNative) void navigator.storage?.persist?.().catch(() => {});
 
 void purgeOldTrash();
 startSyncLoop();
+startNotifications();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

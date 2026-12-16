@@ -33,18 +33,48 @@ For development with hot reload: `npm run dev` (web on http://localhost:5173, AP
 
 ## Accounts
 
-- Username and password. Passwords are hashed with scrypt; sessions are random tokens stored hashed,
-  last 6 months, and extend while in use.
+- Username and password, or **Sign in with Apple** in the iOS app. Passwords are hashed with scrypt;
+  sessions are random tokens stored hashed, last 6 months, and extend while in use.
 - Sign-in attempts are rate-limited per IP and per username.
 - **Signing out removes that account's notes from the device** (they stay on the server). If there are
   unsynced changes, you're warned first.
 - **Changing your password signs out your other devices.**
 - **Settings → Delete Account…** permanently deletes the account with all its notes, folders, sessions
-  and connector link (after asking for the password). Deleting the first account also retires the old
-  `QUILL_TOKEN` link, so it can never reach another account.
+  and connector link (after asking for the password, or a fresh Sign in with Apple for Apple accounts).
+  Deleting the first account also retires the old `QUILL_TOKEN` link, so it can never reach another account.
 - Set `ALLOW_SIGNUPS=false` to stop new accounts from being created (the first account always can be).
+  This covers Sign in with Apple too: existing Apple accounts can still sign in.
 - Locked out with no email on the account? On the server, run `npm run reset-password -w @quill/server -- <username>`.
-- Sign in with Apple, Google and Microsoft is planned.
+- Google and Microsoft sign-in are planned.
+
+### Sign in with Apple
+
+The iOS app shows an Apple button when the server has it on (it is by default). The server checks
+Apple's identity token (signature against Apple's published keys, issuer, audience = bundle ID,
+expiry, and a one-time nonce) and links the account to the Apple ID's stable user ID, never its email,
+which people can hide or change. A new Apple ID gets a new account with a username made from the
+first name Apple shares (e.g. `michael`, or `michael-4821` if taken) and no password.
+
+To delete an Apple account, the app asks for Sign in with Apple again, and the server tells Apple to
+revoke Quill's access (App Store guideline 5.1.1(v)). Revoking needs a **Sign in with Apple key**:
+
+1. developer.apple.com → Certificates, Identifiers & Profiles → **Keys** → **+** → name it, tick
+   **Sign in with Apple**, Configure → primary App ID `com.meggerling.notes` → Save → Continue → Register.
+2. Download the `.p8` file (only possible once) and note the **Key ID**.
+3. Set these on the server (on Render: Environment; never commit the key):
+
+| Variable | Value |
+| --- | --- |
+| `APPLE_TEAM_ID` | Your team ID (`VB3R8K9HGL`) |
+| `APPLE_KEY_ID` | The key's ID, e.g. `ABC123DEFG` |
+| `APPLE_PRIVATE_KEY_PATH` | Path to the `.p8` file (on Render: add it as a Secret File, which lands in `/etc/secrets/<name>`) |
+| `APPLE_PRIVATE_KEY` | Or the `.p8` file's contents instead of a path (`\n` for line breaks is fine) |
+| `APPLE_CLIENT_IDS` | Accepted token audiences, comma-separated. Default `com.meggerling.notes`; add a Services ID if the web app gets the button |
+| `APPLE_SIGN_IN` | `false` to turn Sign in with Apple off |
+
+Without the key, sign-in still works, but deleting an account can't revoke access at Apple (the
+server logs a warning at startup and on each deletion). The server stores each Apple account's
+refresh token, which is what revocation uses.
 
 ## Online & offline
 
@@ -114,6 +144,43 @@ The bundle id is `com.meggerling.notes` (set in `apps/web/capacitor.config.ts` a
 The sign-in screen also lets you change the server. iOS only allows plain `http` for local-network
 addresses (App Transport Security).
 
+## Reminders & push notifications
+
+- **Reminders.** Tap the bell in a note to set a reminder (later today, tomorrow morning, next week, or
+  any time). The time is synced with the note, and each iPhone schedules its own local notification
+  for it, so reminders fire with no connection. Tapping a reminder opens the note. Claude and ChatGPT
+  can set them too (`reminder` on `create_note` / `update_note`). Reminders set on the web appear on
+  your iPhone; the web app itself doesn't show notifications.
+- **Staying in sync.** When a device (or Claude/ChatGPT) changes a note, the server sends a silent push
+  to your *other* iPhones so they sync in the background. Edits are batched: a push goes out once
+  writes pause for 3 s (at most 15 s after the first), so typing doesn't send dozens.
+  **Settings → Notifications → Notes Changed on Other Devices** (off by default) also shows a visible
+  notification naming the note.
+- Push tokens are tied to the session that registered them, so signing out, a revoked or expired
+  session (e.g. after a password change) and deleting the account all remove them.
+
+Push needs an **APNs authentication key** on the server; without one, everything else (including
+reminders) still works. To set it up:
+
+1. In the Apple Developer site: **Certificates, Identifiers & Profiles → Keys → +**, tick **Apple Push
+   Notifications service (APNs)**, and download the `.p8` file (you can only download it once). Note the
+   **Key ID**. Never commit the key.
+2. Give the server these environment variables:
+
+| Env var | Example | |
+|---|---|---|
+| `APNS_KEY_ID` | `ABC123DEFG` | Key ID of the `.p8` key |
+| `APNS_TEAM_ID` | `VB3R8K9HGL` | Your Apple Developer team ID |
+| `APNS_KEY_PATH` | `/etc/secrets/AuthKey.p8` | Path to the `.p8` file (on Render: a **Secret File**) |
+| `APNS_KEY` | `-----BEGIN PRIVATE KEY-----\n…` | Alternative to `APNS_KEY_PATH`: the key's text; `\n` is read as a line break |
+| `APNS_BUNDLE_ID` | `com.meggerling.notes` | Default shown |
+| `APNS_ENV` | `production` | `production` for TestFlight/App Store builds (default); `sandbox` for builds run from Xcode |
+
+On start the server logs `Push: APNs production (…)` or `Push: off`. A server talks to one APNs
+environment: point a test server at `sandbox` to try push with an app run from Xcode. A device whose
+token belongs to the other environment is dropped when APNs rejects it, and registers again the next
+time the app starts.
+
 ## Mac app
 
 ```bash
@@ -153,8 +220,9 @@ Then open the site and create your account.
 | `DATA_DIR` | `./data` | SQLite database + generated token |
 | `ALLOW_SIGNUPS` | `true` | Set to `false` to stop new accounts (the first account always can be created) |
 | `QUILL_TOKEN` | unset | Legacy shared token, still accepted on `/mcp` as the first account |
-| `POSTMARK_TOKEN`, `MAIL_FROM` | unset | Turn on email: verification codes and "Forgot password?". Without them, a local server prints emails to its log and a hosted one (Render, or `NODE_ENV=production`) leaves email off |
+| `RESEND_API_KEY`, `MAIL_FROM` | unset | Turn on email: verification codes and "Forgot password?". Without them, a local server prints emails to its log and a hosted one (Render, or `NODE_ENV=production`) leaves email off |
 | `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants |
+| `APNS_*` | unset | Push notifications; see [Reminders & push notifications](#reminders--push-notifications) |
 
 ## Tests
 

@@ -33,6 +33,37 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
     }
 
+    // MARK: Push notifications
+
+    // Hand the APNs device token (or the failure) to the Capacitor push plugin.
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications, object: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
+    }
+
+    /// A silent push (`content-available: 1`): a note changed on another device. Tell the web app to
+    /// sync, and give it a few seconds of background time to do so before reporting back to iOS.
+    /// If iOS launched the app in the background just for this, the web view may not be running;
+    /// the app then syncs when it is next opened.
+    func application(_ application: UIApplication,
+                     didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        let bridge = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.windows.first?.rootViewController as? CAPBridgeViewController }
+            .first?.bridge
+        guard let bridge = bridge else {
+            completionHandler(.noData)
+            return
+        }
+        bridge.triggerWindowJSEvent(eventName: "quillRemoteChange")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+            completionHandler(.newData)
+        }
+    }
+
     func application(_ application: UIApplication,
                      configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
