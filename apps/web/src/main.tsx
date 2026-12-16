@@ -14,6 +14,9 @@ if (isNative) {
   void CapApp.addListener("appStateChange", ({ isActive }) => isActive && void syncNow());
 }
 
+// Mac app: sync when its window comes back to the front (switching apps doesn't hide the page).
+if (import.meta.env.VITE_DESKTOP) window.addEventListener("focus", () => void syncNow());
+
 // Browsers may clear site storage under pressure; notes written offline live only there until they sync.
 if (!isNative) void navigator.storage?.persist?.().catch(() => {});
 

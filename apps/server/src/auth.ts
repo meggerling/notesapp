@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 
 // ---- passwords (scrypt, built into Node) ----------------------------------------
 
@@ -57,6 +57,18 @@ export const PASSWORD_MIN = 8;
 
 export function validateUsername(u: unknown): string | null {
   return typeof u === "string" && /^[A-Za-z0-9._-]{3,32}$/.test(u) ? null : `Username must be ${USERNAME_RULE}.`;
+}
+
+/** Trimmed and lower-cased, or null if it doesn't look like an email address. */
+export function normalizeEmail(e: unknown): string | null {
+  if (typeof e !== "string") return null;
+  const v = e.trim().toLowerCase();
+  return v.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : null;
+}
+
+/** A 6-digit one-time code, as a string with leading zeros. */
+export function newCode(): string {
+  return String(randomInt(0, 1_000_000)).padStart(6, "0");
 }
 
 export function validatePassword(p: unknown): string | null {

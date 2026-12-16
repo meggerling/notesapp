@@ -2,10 +2,18 @@ import { db } from "./db";
 import { api, NetworkError } from "./api";
 import { settings } from "./settings";
 import { resetForNewServer, syncNow } from "./sync";
+import { type AppleProof, authorizeWithApple } from "./appleSignIn";
+
+export interface AccountUser {
+  id: string;
+  username: string;
+  email: string | null;
+  emailVerified: boolean;
+}
 
 interface AuthResponse {
   token: string;
-  user: { id: string; username: string };
+  user: AccountUser;
 }
 
 /** Which account the notes on this device belong to (unset = none yet). */
@@ -21,10 +29,34 @@ async function clearLocalData() {
   });
 }
 
-export async function signIn(mode: "login" | "signup", serverUrl: string, username: string, password: string) {
-  const base = serverUrl.trim().replace(/\/$/, "");
-  const res = await api<AuthResponse>(`/api/auth/${mode}`, { base, token: "", body: { username: username.trim(), password } });
+const cleanBase = (serverUrl: string) => serverUrl.trim().replace(/\/$/, "");
 
+/** `login` is an email or a username. `email` is only used when creating an account. */
+export async function signIn(mode: "login" | "signup", serverUrl: string, login: string, password: string, email = "") {
+  const base = cleanBase(serverUrl);
+  const body = mode === "signup" ? { username: login.trim(), password, email: email.trim() || undefined } : { username: login.trim(), password };
+  await finishSignIn(base, await api<AuthResponse>(`/api/auth/${mode}`, { base, token: "", body }));
+}
+
+/** Shows Apple's sheet, then signs into (or creates) the account linked to that Apple ID. */
+export async function signInWithApple(serverUrl: string) {
+  const base = cleanBase(serverUrl);
+  const proof = await authorizeWithApple();
+  await finishSignIn(base, await api<AuthResponse>("/api/auth/apple", { base, token: "", body: proof }), true);
+}
+
+/** Emails a 6-digit reset code if the address belongs to an account. */
+export async function requestPasswordReset(serverUrl: string, email: string) {
+  await api(`/api/auth/forgot`, { base: cleanBase(serverUrl), token: "", body: { email: email.trim() } });
+}
+
+/** Sets a new password with the emailed code, and signs in. */
+export async function resetPassword(serverUrl: string, email: string, code: string, password: string) {
+  const base = cleanBase(serverUrl);
+  await finishSignIn(base, await api<AuthResponse>(`/api/auth/reset`, { base, token: "", body: { email: email.trim(), code, password } }));
+}
+
+async function finishSignIn(base: string, res: AuthResponse, appleAccount = false) {
   const previous = await localAccount();
   if (previous && previous !== res.user.id) {
     // Notes on this device belong to a different account; never mix them.
@@ -40,13 +72,14 @@ export async function signIn(mode: "login" | "signup", serverUrl: string, userna
     token: res.token,
     username: res.user.username,
     userId: res.user.id,
+    appleAccount,
     localOnly: false,
     offline: false,
   });
   await syncNow();
 }
 
-export async function authConfig(serverUrl: string): Promise<{ allowSignups: boolean }> {
+export async function authConfig(serverUrl: string): Promise<{ allowSignups: boolean; email?: boolean; apple?: boolean }> {
   return api(`/api/auth/config`, { base: serverUrl.trim().replace(/\/$/, ""), token: "" });
 }
 
@@ -68,8 +101,8 @@ export async function signOut() {
  * Permanently deletes the account on the server (notes, folders, connector link, every session),
  * then clears this device the same way signing out does.
  */
-export async function deleteAccount(password: string) {
-  await api("/api/me", { method: "DELETE", body: { password } });
+export async function deleteAccount(confirm: { password: string } | { apple: AppleProof }) {
+  await api("/api/me", { method: "DELETE", body: confirm });
   await clearLocalData();
   settings.set({ token: "", userId: "", username: "", localOnly: false, offline: false });
 }
@@ -83,7 +116,27 @@ export interface ConnectorInfo {
 }
 
 export async function connectorInfo(): Promise<ConnectorInfo | null> {
-  return (await api<{ connectorKey: ConnectorInfo | null }>("/api/me")).connectorKey;
+  const me = await api<{ connectorKey: ConnectorInfo | null; auth?: { password: boolean; apple: boolean } }>("/api/me");
+  // Keep track of whether this account signs in with Apple (and has no password), for Settings.
+  if (me.auth) settings.set({ appleAccount: me.auth.apple && !me.auth.password });
+  return me.connectorKey;
+}
+
+export async function currentUser(): Promise<AccountUser> {
+  return (await api<{ user: AccountUser }>("/api/me")).user;
+}
+
+/** Adds or changes the account's email (needs the password). A code is emailed to verify it. */
+export async function setEmail(email: string, password: string): Promise<AccountUser> {
+  return (await api<{ user: AccountUser }>("/api/me/email", { body: { email: email.trim(), password } })).user;
+}
+
+export async function verifyEmail(code: string): Promise<AccountUser> {
+  return (await api<{ user: AccountUser }>("/api/me/email/verify", { body: { code } })).user;
+}
+
+export async function resendEmailCode() {
+  await api("/api/me/email/resend", { method: "POST", body: {} });
 }
 
 /** Creates (or replaces) this account's AI connector link. The key is only ever shown now. */

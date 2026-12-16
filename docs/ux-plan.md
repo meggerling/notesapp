@@ -1,0 +1,767 @@
+# Quill Notes — UX, Design System & Interaction Plan
+
+_December 2026. Scope: the web app (`apps/web`), which is also the iPhone app (Capacitor) and the Mac app (Electron)._
+
+## Summary
+
+Quill's foundations (offline-first sync, Apple Notes structure, list flags with auto-sort) are strong. What holds
+it back is interaction: there are **no app-level keyboard shortcuts**, several shortcuts collide or steal standard
+text keys, core flows use browser `prompt()`/`confirm()` popups, deletes can't be undone, nothing animates
+(checked items "teleport"), and on iPhone the formatting bar is probably hidden behind the keyboard.
+
+The plan, in one paragraph: build a small design system (**"Quill UI"**) on **Base UI** primitives,
+**Motion** for animation and **CSS design tokens** (with contrast fixed), drive everything from **one command
+registry** so every action has a button, a shortcut, a menu entry and a command-palette entry, adopt **Apple
+Notes' keyboard map** as the baseline (with browser-safe variants on the web), make **lists the fastest thing in
+the app** (check all, delete checked, collapse completed, progress counts, swipe-to-indent, animated sorting),
+and give iPhone real native behaviors (toolbar above the keyboard, swipe back, swipe actions, long-press menus,
+haptics).
+
+Delivery is seven phases (0–6, about 12 weeks of focused work) plus a backlog, starting with a few days of quick wins that
+fix the worst problems immediately. See [§8](#8-roadmap).
+
+### How this fits with the other plans in `docs/`
+
+| Plan | Covers | Relationship to this one |
+|---|---|---|
+| [roadmap.md](roadmap.md) | Product scope: data safety, CRDT note bodies, capture, AI, import, sharing | This plan details its "feels native", "writing feels great" and keyboard items. Its CRDT decision constrains list sorting (see §12). |
+| [redesign/plan.md](redesign/plan.md) | Visual identity: ink palette, Paper/Midnight themes, Fraunces titles, Quill's own wording, new checkbox and flag styling | **Complementary.** That plan decides how Quill *looks*; this one decides how it *behaves* and how components are built. Its tokens slot into the token roles in §4.3. Its "Feel" phase (own menus and dialogs, Undo toast, format bar above the keyboard) and "⌘K command bar" are the same work as this plan's Phases 0–2: build them once, on the components and command registry described here. |
+
+Where the plans differ, this one defers to the redesign on **visual values and wording** (palette, fonts,
+labels like "Everything" and "Trash", flag tabs instead of dots) and to the roadmap on **data and sync**.
+
+---
+
+## 1. Where Quill is today
+
+### Keep (already good)
+
+- Offline-first behavior and the honest sync pill (`App.tsx` `SyncPill`).
+- Apple Notes structure: folders → list → editor; date groups; pinned section; Recently Deleted with 30-day purge.
+- List flags with auto-sort, "move checked to bottom", drag handle, item menu (`listTools.ts`). This is already
+  beyond what Apple Notes offers.
+- Dark mode, safe-area handling, system font.
+
+### Gaps found in the audit
+
+| # | Area | What happens today | Where |
+|---|---|---|---|
+| 1 | Keyboard | **No app-level shortcuts at all.** You can't create a note, search, switch notes, move between panes, pin or delete from the keyboard. Only TipTap's built-in keys and the list tools' keys work. | `App.tsx` (no key handling) |
+| 2 | Keyboard | **Same keys, two meanings.** ⌥⌘1/2/3/0 flag a list item red/yellow/green/clear *inside a list*, but set Heading 1/2/3/body *outside a list* (TipTap defaults). ⇧⌘↑/↓ move list items, which **steals the standard "select to start/end of document"** text shortcut. ⌘↵ inserts a line break instead of ticking a checkbox. | `listTools.ts:245–255`, TipTap Heading/Paragraph/HardBreak |
+| 3 | Discoverability | Toolbar tooltips show the name only, never the shortcut. Tab/⇧Tab indent works but nothing says so, and an iPhone has no Tab key. | `Editor.tsx:183` |
+| 4 | Dialogs | Core flows use the browser's `prompt()`/`confirm()`: new folder, rename, delete folder, empty trash, delete forever, sign out. They block the app, ignore the theme and look foreign on iPhone and Mac. Folder actions are a native `<select>` styled as "•••". | `App.tsx:144,229,255–276`, `Editor.tsx:104` |
+| 5 | Safety | Deleting a note has no undo. It disappears; getting it back means finding Recently Deleted. | `Editor.tsx:141` |
+| 6 | Note list | No arrow-key navigation, multi-select, right-click/long-press menu, swipe actions or drag-into-folder. Folders can't be reordered, nested, colored or renamed inline. | `App.tsx` `NoteList`, `Sidebar` |
+| 7 | Motion | Effectively none (4 transitions in 1,088 lines of CSS). On iPhone, panes swap instantly via `display:none`. Menus and sheets pop in. When you check or flag an item the list re-sorts and **the item teleports**; pinning teleports a note between sections. | `styles.css:116–131` |
+| 8 | iPhone | The format bar is `position: fixed; bottom: 0` and the app uses neither `@capacitor/keyboard` nor `visualViewport`, so it is very likely **hidden behind the keyboard while typing** (verify on device). The list drag handle is 18×24 px and sits ~4 px from the screen edge, inside iOS's back-swipe zone and under the 44 pt minimum touch target. Checkboxes are 20 px. No haptics. | `styles.css:136`, `listTools.ts:417` |
+| 9 | Contrast | Light mode fails WCAG AA: accent text `#c99400` is **2.6:1** (needs 4.5:1), muted text `#86868b` is **3.2–3.5:1** and only **2.5:1** on a selected note, the yellow flag ring is **1.7:1** (needs 3:1). Dark mode passes. | `styles.css:2–16, 921–924` |
+| 10 | Note list | Snippets show raw flag emoji ("🔴 Water plants 🟡 Bread…") because previews are built from the Markdown-style plain text. | `shared/src/index.ts` `noteSnippet` |
+| 11 | Search | Substring match that re-converts every note's HTML on every keystroke; no highlighted matches, no jump-to-match, no operators, no recent searches. | `App.tsx:61–72` |
+| 12 | Editor | No numbered-list, indent/outdent, undo/redo, link, highlight, quote, divider or collapsible-section controls. No slash menu, no selection toolbar. | `Editor.tsx` `FormatBar` |
+| 13 | Lists | No check all / uncheck all / delete checked, no "3 of 7 done", no collapsing of completed items, no bulk "turn into". | `listTools.ts` |
+| 14 | Hygiene | Empty "New Note"s pile up if the app closes before you switch away (discarding only happens on switching notes). | `actions.ts:47`, `App.tsx:85` |
+| 15 | Accessibility | Note list and folders are plain buttons (not a listbox/tree); no `aria-selected`/`aria-current`; no live region for sync status. | `App.tsx` |
+
+---
+
+## 2. What the best apps do
+
+Four research passes covered Apple Notes (macOS/iOS 27), Bear 2, Craft, Evernote 11, Notion, Obsidian,
+Google Keep, Todoist, OneNote, UpNote, Linear, Things 3, Superhuman, Raycast, Apple's Human Interface Guidelines
+and current animation practice. Sources are listed in [§13](#13-sources).
+
+### 2.1 What Quill borrows from each
+
+| App | Known for | What Quill takes |
+|---|---|---|
+| **Apple Notes** | The baseline Quill imitates | Its **Mac keymap** (⇧⌘L checklist, ⇧⌘U check item, ⌃⌘↑/↓ move item, ⇧⌘T/H/J/B styles). Checklist menu: **Check All, Uncheck All, Delete Checked, sort checked**. **⌘-click a checkbox to toggle all.** iPhone: **swipe an item right/left to indent/outdent**, swipe a note right to pin and left to delete, long-press menus, a scrollable format strip above the keyboard. Collapsible sections under headings, highlight colors, `>>` note links, tags + Smart Folders, list sort options (edited/created/title, group by date). |
+| **Bear 2** | Typography and calm, fast UI | Live Markdown shortcuts; **a "Todo" view and per-note todo progress** in the note list; ←/→ to move between panes; ⇧⌘P pin, ⌘⌫ delete; nested `#tags`; table of contents from headings. |
+| **Craft** | Blocks, slash menu, polish | A slash menu that **converts** the current block as well as inserting new ones; **Move to top/bottom**; iPhone **swipe while editing to indent/outdent**; floating selection toolbar; `[]` / `[x]` typed to-dos. |
+| **Notion** | Blocks and slash commands | **⌘↵ toggles a to-do**; the ⋮⋮ handle menu (Turn into, Duplicate, Move, Delete); slash menu with **recently used first**; typed shortcuts (`[]`, `1.`, `>`, `---`). |
+| **Obsidian** | Power-user navigation | Quick switcher that **shows recent notes when empty and creates a note when nothing matches**; command palette with recent and pinned commands; **searchable, rebindable hotkeys**. A cautionary tale: a 2026 update changed how "move line" treats nested list items and users revolted. Decide the behavior up front. |
+| **Evernote** | Search and tasks | **Search operators** like `todo:false` (notes with open to-dos) and saved searches. Avoid what reviewers punish: paywalled basics, AI pushed everywhere, slow loads. |
+| **Google Keep** | Simple lists | "Uncheck all", "Delete checked items", "Move checked to bottom"; drag an item right to indent. |
+| **Todoist** | Quick capture | **Natural-language dates** ("tom morning") shown as a highlighted token you can click to undo; **keyboard pick-up-and-move** (⇧Space, arrows, Space). |
+| **Linear** | Keyboard-first, fast | **One command system** behind shortcuts, ⌘K and right-click menus; ⌘K is contextual and shows each command's shortcut; **⌘K with text selected makes a link**; `?` shortcut sheet; single-key shortcuts when a list has focus; X to select, ⇧-click range; **undo instead of confirm**; optimistic UI. |
+| **Things 3** | Delight and motion | "Just start typing" to jump (type travel); Quick Entry from anywhere; calm, purposeful motion. |
+| **Superhuman / Raycast** | Teaching shortcuts | Shortcuts **shown in tooltips and palette rows**, plus gentle "next time, press E" hints. Superhuman found onboarding tours "yielded zero impact". Raycast's action panel: Enter = primary action, ⌘↵ = secondary. |
+
+### 2.2 Conventions users expect without reading docs
+
+- ⌘B/I/U, ⌘K link, ⌘N new note, ⌘F find, ⌘Z/⇧⌘Z undo/redo, Tab/⇧Tab indent.
+- Typing `- `, `* `, `1. `, `[] ` at the start of a line makes a list; `---` makes a divider.
+- Move an item with ⌘ + modifier + ↑/↓ (Apple uses ⌃⌘, Bear and Craft use ⌥⌘). Supporting both is cheap.
+- A fuzzy quick-open (⌘K/⌘P) and a `/` menu.
+- On iPhone: drag to reorder, swipe right/left on a list item to indent/outdent, swipe actions on note rows,
+  long-press for a menu, swipe from the left edge to go back.
+- Delete is undoable.
+
+### 2.3 What to avoid
+
+- Animating keyboard-driven or very frequent actions (switching notes, j/k). It makes the app feel slow.
+- Single-key shortcuts that fire while typing or that can't be turned off (WCAG 2.1.4).
+- Repurposing standard text shortcuts (Quill's current ⇧⌘↑/↓ does this).
+- Commands that exist only in the palette; everything needs a visible path too.
+- Database-style pages, per-block colors everywhere, dashboard widgets, big template galleries, AI sprinkled
+  through the UI (Quill's MCP connector already covers AI well).
+
+---
+
+## 3. Design principles for Quill
+
+1. **Every action has a click, a shortcut and a palette entry.** One registry of commands feeds all three, plus
+   right-click menus, the Mac menu bar and the shortcut sheet. Nothing is keyboard-only or mouse-only; nothing is
+   defined twice.
+2. **Undo, don't ask.** Do the thing and offer Undo (toast + ⌘Z). Confirm only what can't be undone
+   (empty Recently Deleted, delete forever, delete account).
+3. **Motion explains, never decorates.** Animate to show where something went: a checked item sliding to the
+   bottom, a pinned note rising into Pinned, a pane pushing in. Keep it short (≤ 250 ms on desktop),
+   interruptible, and skip it for keyboard actions and under Reduce Motion.
+4. **Native on each platform.** Mac conventions in the Mac app (menu bar, ⌘N), iOS conventions on iPhone
+   (swipe back, swipe actions, long-press, toolbar above the keyboard, haptics), browser-safe keys on the web.
+5. **Lists are first-class.** Building, ordering, checking and cleaning up lists is the fastest thing in the app,
+   by keyboard and by touch.
+6. **Quiet by default, powerful on demand.** The UI stays as calm as Apple Notes; power appears on hover,
+   selection, `/`, ⌘K and right-click.
+
+---
+
+## 4. Design system: "Quill UI"
+
+### 4.1 Approach
+
+A "tried and true design system" here means three proven layers, each doing one job:
+
+| Layer | Choice | Job |
+|---|---|---|
+| **Conventions** | Apple Human Interface Guidelines | Layout, wording, menus, shortcuts, touch targets, motion feel. Quill is an Apple Notes–style app; HIG is the right rulebook. |
+| **Behavior** | **Base UI** primitives | Accessible, keyboard-complete, touch-aware components (menus, context menus, dialogs, popovers, tooltips, toasts, sheets). Unstyled, so they take Quill's look. |
+| **Look** | Quill's own **CSS tokens** | Colors, type, spacing, radii, elevation and motion as CSS custom properties, light and dark. |
+| **Movement** | **Motion** | Layout (FLIP) animations for lists, enter/exit, springs for gestures, reduced-motion handling. |
+
+**Not adopting shadcn/ui or Tailwind.** shadcn requires Tailwind and the app is ~1,100 lines of clean plain CSS;
+converting would cost weeks for no user benefit. shadcn's Base UI component source is still a useful reference
+for structure and accessibility details.
+
+### 4.2 Stack (versions checked on npm, Dec 15 2026)
+
+| Need | Pick | Size (gzip) | Why | Rejected |
+|---|---|---|---|---|
+| Primitives | `@base-ui/react` 1.9 (MIT) | tree-shaken per component | Has every component Quill needs, including **ContextMenu with touch long-press**, **Drawer** (iOS-style sheet with snap points and keyboard handling), **Toast with an action slot** (Undo), Toolbar, Autocomplete. Stable since 1.0 (Dec 2025), monthly releases. Styled by data-attributes, so plain CSS works. | Radix (no Drawer/Combobox; shadcn moved its default to Base UI), React Aria (excellent but no ContextMenu component, Toast unstable, heavier to restyle), Ark UI (6.0 churn) |
+| Animation | `motion` 15 (MIT), via `LazyMotion` + `m` | ~5 KB + 24 KB on first animation | Layout animations for re-sorting lists, AnimatePresence for enter/exit, springs, `MotionConfig reducedMotion="user"`. | — |
+| Desktop pane transitions | React 19.3 `<ViewTransition>` | 0 | Native, cheap, good for discrete swaps on Mac/web. **Not** for iOS push/pop (can't follow a swipe-back finger). | — |
+| Command palette | Base UI `Dialog` + `Autocomplete`, Quill's own ranking | 0 extra | Quill owns the registry already; avoids a dormant dependency. | `cmdk` (no release since Mar 2025, pulls in Radix), `kbar` (own registry duplicates ours) |
+| Toasts | Base UI `Toast` | 0 extra | Undo action; can be fired from outside React (after Dexie writes). | Sonner (fine, but a second styling system) |
+| Sheets | Base UI `Drawer` | 0 extra | Snap points, swipe to dismiss. | Vaul (marked unmaintained) |
+| Drag & drop (note list, folders) | `@dnd-kit/react` 0.5 (MIT) | ~34 KB | Pointer-event based, the same code on web/iOS/Mac; tunable touch activation; drop-into-folder targets. **0.x: pin the version.** | Pragmatic DnD (iOS behavior controlled by the system), Motion Reorder (single list only) |
+| Drag in the editor | Keep Quill's own list handle; add `@tiptap/extension-drag-handle-react` 3.35 (MIT) for other blocks | small | The custom list handle already respects flag groups. | — |
+| Shortcuts | `tinykeys` 4 (MIT) + Quill registry | ~1 KB | `$mod` (⌘/Ctrl), sequences ("g a"), scoped to elements. | react-hotkeys-hook (fine), TanStack Hotkeys (beta) |
+| Editor additions | TipTap 3.35 (all MIT): `@tiptap/suggestion` (slash menu, note links), `@tiptap/extension-details` (collapsible sections), `-highlight`, `-typography`, BubbleMenu from `@tiptap/react/menus`; later `-table`, `-image`, `-file-handler` | per extension | All free; the only paid TipTap pieces (AI, comments, their slash-menu UI kit) aren't needed. | — |
+| Long lists | `content-visibility: auto` first; `@tanstack/react-virtual` 3 if profiling demands | 0 / 12 KB | Most people have hundreds of notes, not tens of thousands. | — |
+| iOS native | `@capacitor/keyboard@8`, `@capacitor/haptics@8`, `@capacitor/status-bar@8` | — | Toolbar above the keyboard, haptics, status bar style. **Install with `@8`: npm's `latest` is now Capacitor 9.** | — |
+| Icons | `lucide-react` (ISC), tree-shaken | ~1 KB per icon | Same 24-px, round-stroke style as today's hand-drawn icons, with the ~40 more the plan needs. | — |
+
+Budget: the additions above come to roughly **60–80 KB gzipped**, loaded lazily where possible (palette, drag
+and drop and Motion's layout features load on first use).
+
+### 4.3 Tokens
+
+All tokens live in `src/ui/tokens.css` as custom properties, with a dark-mode override block. Names describe
+**roles**, not colors, so dark mode and future themes only swap values.
+
+**Color roles.** The roles are what matters; the values depend on the visual direction:
+
+- **If the redesign is adopted** ([redesign/plan.md](redesign/plan.md)), map its palette onto these roles
+  (paper → `--surface-app` and `--surface-raised`, desk → `--surface-list`, cover → `--surface-sidebar`,
+  ink → `--text-primary`, muted → `--text-secondary`, ultramarine → `--accent-fill`/`--accent-text`,
+  wash → `--selection`) and keep the contrast test. Its values already pass 4.5:1.
+- **If the current Apple-style yellow look stays**, use the corrected values below, which fix every contrast
+  failure from the audit.
+
+| Token | Light (current look, corrected) | Dark | Use | Contrast check |
+|---|---|---|---|---|
+| `--surface-app` | `#fbfaf7` | `#1e1e1e` | Editor background | — |
+| `--surface-list` | `#f7f6f2` | `#222222` | Note list | — |
+| `--surface-sidebar` | `#f1efea` | `#252525` | Sidebar (vibrancy on Mac) | — |
+| `--surface-raised` | `#ffffff` | `#2c2c2e` | Menus, sheets, popovers | — |
+| `--text-primary` | `#1d1d1f` | `#f2f2f7` | Body | ≥ 14:1 |
+| `--text-secondary` | **`#6b6b70`** (was `#86868b`) | `#98989d` | Dates, snippets, counts | ≥ 4.6:1 on every surface |
+| `--text-on-selection-secondary` | `#5c4a12` | `rgba(255,255,255,.7)` | Snippet in a selected row | ≥ 5.9:1 |
+| `--accent-fill` | `#ffcc00` | `#ffd60a` | Checked checkbox, selection, primary buttons (dark glyphs on it) | fill only |
+| `--accent-text` | **`#8a6500`** (was `#c99400`) | `#ffd60a` | Back buttons, text buttons, active icons | ≥ 4.6:1 on every surface |
+| `--selection` / `--selection-strong` | `#fbe9a6` / `#f5d36a` | `#5a4a14` / `#7a6312` | Selected folder / note | — |
+| `--flag-red/yellow/green` | `#e0281e` / **`#a67c00`** ring + `#ffcc00` tint / `#248a3d` | `#ff453a` / `#ffd60a` / `#32d74b` | Flags | rings ≥ 3:1 |
+| `--danger`, `--success`, `--warning` | `#d70015`, `#248a3d`, `#c93400` | `#ff453a`, `#32d74b`, `#ff9f0a` | Status | ≥ 4.5:1 |
+| `--focus-ring` | `#0a64d6` | `#4c9bff` | Keyboard focus (blue, distinct from yellow selection, like macOS) | ≥ 3:1 |
+
+A small test (`tokens.test.ts`) parses `tokens.css` and asserts every text/surface pair ≥ 4.5:1 and every
+UI/surface pair ≥ 3:1 in both modes, so contrast can't regress.
+
+**Typography** (system font for UI; sizes in px, matching Apple's text styles; the redesign swaps titles to
+Fraunces without changing the scale):
+
+| Token | Size / line height / weight | Use |
+|---|---|---|
+| `--type-title` | 28 / 1.2 / 700, −0.02em | Note title (H1) |
+| `--type-heading` | 21 / 1.3 / 650 | Heading (H2) |
+| `--type-subheading` | 17 / 1.35 / 650 | Subheading (H3) |
+| `--type-body` | 16 / 1.55 / 400 | Note body (user-adjustable: 14–20) |
+| `--type-list-title` | 15 / 1.3 / 650 | Note row title |
+| `--type-callout` | 14 / 1.4 / 400 | Menus, settings rows |
+| `--type-footnote` | 13 / 1.35 / 400 | Snippets, dates, section headers |
+| `--type-caption` | 12 / 1.3 / 500 | Counts, badges, shortcut hints (tabular numbers) |
+
+**Spacing:** 4-pt scale `--space-1…8` = 2, 4, 8, 12, 16, 20, 24, 32 px.
+**Radius:** `--radius-sm` 6 (chips, kbd), `--radius-md` 8 (buttons), `--radius-lg` 10 (rows, inputs),
+`--radius-xl` 14 (menus, popovers), `--radius-2xl` 20 (sheets, dialogs), `--radius-full`.
+**Elevation:** `--shadow-1` (hairline + 1 px, rows on drag), `--shadow-2` (menus, popovers),
+`--shadow-3` (sheets, dialogs, palette).
+**Layers:** `--z-sticky 10`, `--z-dropdown 50`, `--z-sheet 60`, `--z-dialog 70`, `--z-toast 80`, `--z-tooltip 90`.
+**Touch targets:** `@media (pointer: coarse)` raises every interactive element to ≥ 44 × 44 px (hit area can
+extend past the visual).
+
+### 4.4 Motion spec
+
+Tokens: `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)`, `--ease-in-out: cubic-bezier(0.65, 0, 0.35, 1)`,
+`--ease-ios: cubic-bezier(0.32, 0.72, 0, 1)`, `--dur-fast: 120ms`, `--dur-base: 180ms`, `--dur-slow: 250ms`,
+`--dur-sheet: 450ms`. Motion springs: `spring.layout = { type: "spring", duration: 0.35, bounce: 0 }`,
+`spring.gesture = { type: "spring", duration: 0.5, bounce: 0.15 }`.
+
+| Interaction | Duration | Easing | Notes |
+|---|---|---|---|
+| Anything triggered by the keyboard (switch note, j/k, palette open, keyboard reorder) | **0** | — | Move instantly; a keyboard reorder briefly tints the moved row instead. |
+| Hover states | 0–120 ms | ease | Only on `(hover: hover)` devices. |
+| Button press | 120 ms | `--ease-out` | `scale(0.97)` on `:active`; never scale from 0. |
+| Tooltip | 150 ms after a 500 ms delay | `--ease-out` | Once one is open, neighbors open instantly (no delay, no animation). |
+| Menu, context menu, popover | 180 ms in / 140 ms out | `--ease-out` | From `scale(0.96)` + fade, `transform-origin` at the trigger. |
+| Dialog, command palette | 200 ms (palette: 0 when opened by keyboard) | `--ease-out` | From `scale(0.96)`. |
+| iPhone sheet (Drawer) | 450 ms | `--ease-ios` | Follows the finger; flick to dismiss. |
+| iPhone push / pop (list ↔ note) | 450–500 ms | `--ease-ios` / gesture spring | New page from the right, old page shifts −30%; must track an edge swipe and be interruptible. |
+| Desktop pane / sidebar collapse | 250 ms | `--ease-in-out` | Animate `transform`, not `width`. |
+| List re-sort (check sinks, flag rises, pin moves) | 250–350 ms | `spring.layout` | FLIP (transform only). |
+| Checkbox tick | 150 ms | `--ease-out` | Tick draws in; then a **settle delay of ~700 ms** before the item slides, and checks in quick succession reset the timer so items move together. |
+| New/removed row in the note list | 200 ms | `--ease-out` | Fade + slide 8 px; removal collapses its height via FLIP on the rows below. |
+| Drag lift / drop | follows pointer, then `spring.gesture` | — | Lift: `scale(1.02)` + `--shadow-2` + haptic. |
+| Toast | 300 ms in / 200 ms out | `--ease-out` | Slide 100% from the bottom. |
+
+Rules: animate only `transform` and `opacity` (layout properties jank in WKWebView); every animation is
+interruptible; `prefers-reduced-motion` replaces movement with fades (opacity and color stay); a hidden
+setting slows all motion ×5 for review.
+
+### 4.5 Component inventory
+
+Built once in `src/ui/`, styled with tokens, used everywhere:
+
+| Component | Built on | Replaces / used for |
+|---|---|---|
+| `Button`, `IconButton`, `ToggleButton` | native + tokens | All buttons; `IconButton` takes a command id and renders its tooltip with the shortcut. |
+| `Tooltip` | Base UI Tooltip | "Bold ⌘B" hints. |
+| `Menu`, `MenuItem`, `MenuCheckboxItem`, `MenuSub`, `Kbd` | Base UI Menu | "•••" note menu, folder menu (replaces the `<select>`), checklist menu, sort/view menu. |
+| `ContextMenu` | Base UI ContextMenu (500 ms long-press on touch) | Right-click / long-press on notes, folders, list items. Native menus in the Mac app (see §9.2). |
+| `Popover` | Base UI Popover | Aa format panel (desktop), flag picker, sync details. |
+| `Dialog`, `AlertDialog` | Base UI | New/rename folder (desktop fallback), confirmations that can't be undone. |
+| `Sheet` | Base UI Drawer | iPhone: Move to folder, Aa format panel, Settings, note actions. |
+| `Toast` + `useUndoToast()` | Base UI Toast | Undo after delete/move/bulk ops; sync errors. |
+| `CommandPalette` | Base UI Dialog + Autocomplete | ⌘K / ⌘P. |
+| `InlineRename` | native input | Folder names in the sidebar. |
+| `SegmentedControl`, `Switch` | Base UI ToggleGroup / Switch | Settings, view options. |
+| `Toolbar` | Base UI Toolbar | Format bar and iPhone keyboard strip (arrow-key navigation between buttons). |
+| `SwipeRow` | Motion drag | iPhone note rows (swipe actions) and checklist items (swipe to indent). |
+| `EmptyState` | tokens | "No notes in Recipes · New Note ⌘N". |
+
+---
+
+## 5. Interaction architecture
+
+### 5.1 One command registry
+
+Today commands are scattered across `onClick`s, TipTap `addKeyboardShortcuts` and menus. Introduce
+`apps/web/src/commands/`:
+
+```ts
+// commands/registry.ts
+export interface Command {
+  id: string;                     // "note.new", "list.checkAll", "format.title"
+  title: string;                  // "New Note"
+  group: "Note" | "Edit" | "Format" | "List" | "Go" | "View" | "Folder" | "App";
+  keys?: string[];                // ["$mod+n"]; see §7.1 for platform variants
+  keysWeb?: string[];             // browser-safe override, e.g. ["$mod+Alt+n"]
+  listKey?: string;               // single key when the note list or sidebar has focus, e.g. "n"
+  icon?: IconName;
+  when?: (ctx: CommandContext) => boolean;     // enabled/visible
+  checked?: (ctx: CommandContext) => boolean;  // toggles (Bold, Pinned)
+  run: (ctx: CommandContext, arg?: unknown) => void | Promise<void>;
+}
+export interface CommandContext {
+  pane: "sidebar" | "list" | "editor";
+  editor?: TiptapEditor;          // when a note is open
+  note?: LocalNote;               // the open note
+  selection: string[];            // selected note ids (multi-select)
+  scope: Scope;                   // current folder / All / Trash
+  platform: "web" | "pwa" | "mac" | "ios";
+}
+```
+
+Everything reads the same registry:
+
+| Consumer | How it uses commands |
+|---|---|
+| Keyboard | One `tinykeys` listener resolves keys → command. Editor commands are also registered as a TipTap extension so ProseMirror sees them first and they respect the cursor position. |
+| Command palette | Lists commands whose `when` is true, grouped, each row showing its shortcut; also notes and folders. |
+| Toolbars | `<CommandButton id="format.bold" />` renders icon, `aria-pressed` from `checked`, tooltip "Bold ⌘B". |
+| Menus | Built from id arrays: `noteMenu = ["note.pin", "note.moveTo", "note.duplicate", "note.copyLink", "-", "note.trash"]`. |
+| Mac menu bar | Renderer sends the menu model (ids, titles, accelerators, enabled/checked) to Electron over IPC; clicks send the id back. |
+| Help sheet | `?` / ⌘/ renders the registry as a searchable shortcut reference. |
+| Settings (later) | Rebind shortcuts (Obsidian-style searchable list), stored per device. |
+
+### 5.2 Focus model (panes)
+
+- Three focus regions: **Sidebar**, **Note list**, **Editor**. The active region shows a subtle indicator.
+- When not editing text: ←/→ move between regions (Bear), Tab cycles them (Apple). **Esc** in the editor returns
+  focus to the note list with the note still selected. **Return** in the list puts the cursor in the note.
+- Within the list and sidebar: ↑/↓ (and j/k) move; Home/End; typing letters jumps to a matching title (type travel).
+- Roles: sidebar = `tree` (folders can nest later), note list = `listbox` with `aria-multiselectable`, roving
+  `tabindex` so Tab moves between regions instead of through every row.
+
+### 5.3 Selection model (note list)
+
+- Click = select and open. ⌘-click = add/remove. ⇧-click and ⇧↑/↓ = range. ⌘A (list focused) = all. Esc = clear.
+- With 2+ selected, the editor pane shows a **selection summary** ("3 notes selected") with Move to…, Pin and
+  Delete. The same actions are in the right-click menu and the palette, and they act on the whole selection.
+
+### 5.4 Undo model
+
+- **Editor:** ProseMirror history (already there). Add visible Undo/Redo buttons to the iPhone toolbar.
+- **App actions** (trash, move, pin, delete folder, bulk ops, Delete Checked): each returns its inverse, pushed on
+  an app-level undo stack, with a toast "Note deleted · Undo". ⌘Z outside the editor undoes the last app action.
+  Undo toasts stay 6 s, pause on hover/focus/hidden tab, and are announced politely to screen readers. Undo never
+  lives only in the toast.
+- Confirmation dialogs remain only for Empty Recently Deleted, Delete Forever, Delete Account and Sign Out with
+  unsynced changes, as styled `AlertDialog`s.
+
+---
+
+## 6. Features by area
+
+Priority: **P1** = needed for the redesign to feel right, **P2** = strong improvement, **P3** = later.
+
+### 6.1 Command palette and quick switcher — P1
+
+- **⌘K** opens the palette. Empty: recent notes, then suggested commands for the context (e.g. list commands
+  when the cursor is in a checklist). Typing: fuzzy-matched notes, folders and commands in one ranked list.
+  `>` restricts to commands. Each command row shows its shortcut on the right. Recently used commands rank first.
+- **⌘P** opens it in "Go to note" mode (notes only). Enter opens; **⌘↵ creates a new note with the typed title**
+  when nothing matches (Obsidian). ↓ then Enter flips to the previous note.
+- With text selected in the editor, ⌘K is **Add Link** instead (Apple Notes, Linear).
+- Clicking the palette button (toolbar) opens it anchored as a dropdown; via keyboard it appears centered and
+  instantly.
+
+### 6.2 Menus — P1
+
+- **Note "•••" menu** in the editor toolbar: Pin, Move to…, Duplicate, Copy Link, Copy as Markdown, Export…,
+  Note Info (dates, word count), Delete. The same list appears on right-click/long-press of a note row.
+- **Folder menu** (header "•••" and right-click on a folder): New Note, Rename, Color & Icon (P2), New Subfolder (P3),
+  Delete Folder (undoable).
+- **Checklist menu** (right-click inside a list, item handle menu, palette): Check All, Uncheck All,
+  Delete Checked Items, Sort Now (flags first, checked last), Collapse Completed, Turn Into ▸.
+- **View menu** (list header): Sort by Date Edited / Date Created / Title; Group by Date; Show Folder; Density.
+
+### 6.3 Lists — the centerpiece
+
+**Building (P1)**
+- Typed shortcuts at line start: `- ` / `* ` bullets, `1. ` numbers, `[] ` or `[ ] ` checklist, `[x] ` checked
+  item, and the existing `!!! ` / `!! ` / `! ` flags.
+- **Paste lines → items:** pasting multi-line text into a list creates one item per line, recognizing `- [ ]`,
+  `- [x]`, `•`, `1.` and flag emoji. Pasting Markdown outside a list converts it to rich text (Apple Notes iOS 27).
+- Return on an empty item leaves the list; Backspace at the start of an item outdents, then turns it into a paragraph.
+- **Turn into** for the whole list or the selected items: bullets ↔ numbers ↔ checklist ↔ plain text (slash menu,
+  Aa panel, handle menu, palette).
+
+**Managing (P1)**
+- Check with a click, **⇧⌘U** or **⌘↵**. **⌘-click a checkbox** toggles every item in that list (Apple).
+- **Check All / Uncheck All / Delete Checked Items** (undoable) in the checklist menu and palette.
+- **Commands act on every item the selection touches:** select five items and flag, check, move or delete them at once.
+- **Animated sorting:** when an item is checked or flagged, it stays put with its new state for ~700 ms, then
+  slides to its new place (FLIP). Checking several in a row moves them together. Keyboard moves are instant.
+- **Collapse completed (P2):** in a checklist with checked items at the bottom, those items fold into a row
+  "✓ 7 completed" that expands on click (per list, per device). Pairs with "Move checked items to bottom".
+- **Progress (P2):** note rows show a small "3/7" with a ring for notes with checklists (Bear's progress bar);
+  the note header shows "3 of 7 done" while the cursor is in a checklist.
+- **Reordering:** drag handle (bigger on touch, haptic tick per slot); ⌃⌘↑/↓ and ⌥⌘↑/↓ move one place;
+  ⌥⇧⌘↑/↓ move to top/bottom; item menu "Move to Top/Bottom". Moving an item always carries its nested items
+  (it's one node); indent/outdent changes structure. Decide and document this now (Obsidian's lesson).
+- **Keyboard pick-up (P2, accessibility):** the drag handle becomes keyboard-focusable; Space on it picks the
+  item up, ↑/↓ moves it with a live drop line, Space or Return drops, Esc cancels (Todoist, dnd-kit). Not ⌥Space:
+  Raycast and Alfred use it system-wide.
+- **Flags:** keep red/yellow/green and ⌥⌘1/2/3/0. Render them as colored dots, not emoji, in snippets. Add
+  `flag:red` search (P2) and a "Flagged" smart view (P3).
+
+**On iPhone (P1–P2)**
+- **Swipe an item right to indent, left to outdent** (Apple Notes, Craft), with a haptic tick.
+- Long-press the checkbox circle or handle to drag (Apple); the handle moves ≥ 16 px from the screen edge.
+- The keyboard toolbar has indent, outdent, move up/down and flag buttons.
+
+**Later (P3)**
+- **Dates on items:** type "tomorrow", "fri 5pm" or "in 3 days" and it becomes a date chip you can click to turn back
+  into text (Todoist). Overdue items get a red date. Stored as `data-due`; Markdown `📅 2026-12-20`. Reminders
+  (notifications) come after that.
+
+### 6.4 Editor — P1/P2
+
+- **Aa format panel (P1):** a popover (desktop) or sheet (iPhone) with Title / Heading / Subheading / Body /
+  Monostyled, B I U S + highlight, list types, indent/outdent: everything in one place, like Apple Notes. The
+  toolbar keeps the most-used buttons (Aa, checklist, bullets, flag) plus overflow.
+- **Slash menu (P1):** `/` at the start of a block or after a space. Filters as you type, accepts aliases
+  (`/todo`, `/task`, `/check`), shows recently used first, ↑↓ + Return, Esc to close, **works inside lists**
+  (Evernote's doesn't). It both **inserts** and **converts the current block** (Craft). Groups: Text styles, Lists,
+  Insert (divider, date, link to note), Actions (Duplicate, Move to…, Delete).
+- **Selection toolbar (P2):** on desktop, selecting text shows B I U S, highlight, link and Turn into.
+- **Block handle for every block (P2):** extend the list handle idea to paragraphs and headings: drag to move,
+  click for Turn into / Duplicate / Move up/down / Delete (Notion's ⋮⋮).
+- **New content types (P1–P2):** numbered lists, block quote, divider, code block, highlight, underline, links
+  (paste a URL over a selection to link it), smart punctuation. All must round-trip through Markdown (§10).
+- **Collapsible sections (P2):** a chevron beside every Title/Heading/Subheading folds the content beneath (Apple
+  iOS 18). Collapse state is per device.
+- **Find in note (P2):** ⌘F / ⌘G with highlighted matches; Replace is a toggle in the find bar (⌥⌘F stays
+  "Search all notes", as in Apple Notes).
+- **Copy as Markdown / paste Markdown (P2).**
+- **Note links (P3):** `[[` or `>>` autocompletes note titles; linked notes show "Linked from" at the bottom.
+
+### 6.5 Note list — P1/P2
+
+- **Rows:** title; time + snippet (flags as colored dots); checklist progress; folder chip in All Notes; unsynced dot.
+  Density setting: compact / comfortable (two-line snippet).
+- **Keyboard navigation and multi-select** (§5.2, §5.3). **Context menu** = the note "•••" menu.
+- **Sort and group** per folder: Date Edited (default), Date Created, Title; Group by Date on/off (Apple).
+  Pinned section stays on top and can collapse.
+- **Drag notes onto a sidebar folder** to move them (desktop, iPad); iPhone uses the Move sheet.
+- **Motion:** a new note slides in at the top; a deleted note's row collapses; pinning animates the row up into
+  Pinned; selection changes instantly.
+- **Empty states with an action:** "No notes in Recipes" + New Note button showing its shortcut.
+- **Hygiene:** discard empty notes on launch and when the app goes to the background, not just when switching notes.
+- **Gallery view (P3):** cards with the first lines and checklist progress, like Apple Notes.
+
+### 6.6 Sidebar and organization — P1/P2/P3
+
+- **P1:** inline folder creation and rename (no popups): New Folder adds an editable row; Return or double-click
+  renames; Esc cancels. Folder delete is undoable (notes return to the folder on undo).
+- **P2:** reorder folders by drag; folder color and icon; collapse the sidebar (⌃⌘S); resizable panes on desktop
+  (drag the divider, double-click to reset).
+- **P2 smart views:** "Open To-dos" (notes with unchecked items, Bear's Todo / Evernote's `todo:false`) and "Today".
+- **P3:** nested folders; `#tags` with a Tags section (Apple Notes and Bear style); Smart Folders from saved
+  searches (tags, dates, checklists, flags).
+
+### 6.7 Search — P1/P2
+
+- **P1:** cache a lowercased plain-text copy of each note in Dexie when it's saved, so search stops re-converting
+  HTML per keystroke. Highlight matches in titles and snippets. Opening a result scrolls to and highlights the first
+  match in the note; ⌘G goes to the next.
+- **P2:** operators with suggestions and token highlighting as you type: `in:Recipes`, `is:pinned`,
+  `has:checklist`, `todo:open`, `flag:red`, `#tag`; recent searches; "This folder / All notes" scope toggle.
+- **P3:** save a search as a Smart Folder.
+
+### 6.8 Feedback and states — P1
+
+- **Toasts:** bottom-center on desktop, above the toolbar on iPhone; at most 3 stacked; undo toasts 6 s.
+- **Sync pill:** keep it; clicking opens a popover with the details and **Sync Now** (instead of syncing blindly).
+- **Haptics (iPhone):** light impact on drag lift, selection tick per reorder slot and per swipe threshold, success
+  on check, warning on delete.
+
+### 6.9 Settings — P1/P2
+
+- **Appearance:** Light / Dark / System; text size; reduce motion (follows the system by default).
+- **Lists:** Move checked items to bottom (exists); Collapse completed items; Paste lines as items.
+- **Keyboard:** Single-key shortcuts on/off (WCAG 2.1.4); View all shortcuts; later, rebinding.
+- **Note list:** Sort, Group by date, Density, Show folder.
+
+---
+
+## 7. Keyboard map
+
+### 7.1 Platform rules
+
+- `$mod` = ⌘ on Apple platforms, Ctrl on Windows/Linux. ⌥ combinations are matched by `event.code`
+  (⌥+letter types special characters on a Mac).
+- **Mac app and iPhone/iPad with a hardware keyboard:** Mac conventions. In Electron the **menu bar owns the
+  accelerators**; the renderer doesn't also bind them, so nothing fires twice.
+- **Web browser tab:** browsers keep ⌘N, ⇧⌘N, ⌘T, ⇧⌘T, ⌘W, ⇧⌘W, ⌘Q and the tab-switching keys (Chrome lists
+  these as reserved; `preventDefault` does nothing). **Rule: on the web, a reserved shortcut gets ⌥ added**
+  (⌘N → ⌥⌘N). Also avoid ⌘L, ⌘R, ⌘D, ⌘1–9 outside the editor. An **installed PWA window** reserves none, so it
+  uses the Mac keys.
+- **Single-key shortcuts** work only when the sidebar or note list has focus, never in the editor or a text field,
+  never during IME composition, and can be switched off in Settings. The second key of a `g` sequence never
+  reuses a single-key shortcut; the registry checks for ambiguous or duplicate bindings at startup (and in a unit test).
+- **TipTap defaults that change:** Heading `Mod-Alt-1…6` and Paragraph `Mod-Alt-0` are removed (those keys are
+  flags), Blockquote moves from ⇧⌘B to ⌘', list toggles move to Apple's ⇧⌘7/⇧⌘9/⇧⌘L, and ⌘↵ toggles a checkbox
+  (hard break stays on ⇧↵).
+- **Restored standard keys:** ⇧⌘↑/↓ go back to "select to start/end"; item moves use ⌃⌘↑/↓ and ⌥⌘↑/↓.
+
+### 7.2 App and navigation
+
+| Action | Mac app / iPad | Web (if different) | List or sidebar focused | Convention |
+|---|---|---|---|---|
+| New note | ⌘N | ⌥⌘N | N | Apple / Linear |
+| New folder | ⇧⌘N | ⌥⇧⌘N | — | Apple |
+| Command palette | ⌘K | | | Linear |
+| Go to note | ⌘P (⌘O also in the Mac app) | ⌘P | | Notion, Obsidian, Bear |
+| Search all notes | ⌥⌘F (⇧⌘F also works) | | / | Apple / Bear, roadmap |
+| Shortcut help | ⌘/ | | ? | Evernote / Linear |
+| Show or hide sidebar | ⌃⌘S | | | Apple |
+| Move between panes (not while editing; in the editor Tab indents) | Tab / ⇧Tab | | ← / → | Apple / Bear |
+| Leave the editor (focus the list) | Esc | | | |
+| Start editing the selected note | Return | | Return | Apple |
+| Back / forward (notes visited) | ⌥⌘[ / ⌥⌘] | | | Apple linked-note nav |
+| Go to All Notes / Recently Deleted | | | g a / g d | Linear sequences |
+| Undo / redo last app action | ⌘Z / ⇧⌘Z | | | |
+| Settings | ⌘, | palette | | macOS |
+
+### 7.3 Note list
+
+| Action | Keys (list focused) | Convention |
+|---|---|---|
+| Move highlight | ↑ / ↓, or j / k | |
+| Extend selection | ⇧↑ / ⇧↓, ⇧-click | Finder |
+| Add to / remove from selection | ⌘-click, or X | Linear |
+| Select all | ⌘A | |
+| Open | Return | |
+| Pin / unpin | ⇧⌘P (web: P) | Bear |
+| Move to folder… | M | |
+| Duplicate | ⌘D (Mac app; elsewhere via menu) | Apple |
+| Delete | ⌘⌫ or Delete | Bear / Linear |
+| Rename folder (sidebar) | Return | Finder |
+| Jump by title | just type | Things type travel |
+
+### 7.4 Editor: text and styles
+
+| Action | Mac app / iPad | Web (if different) | Convention |
+|---|---|---|---|
+| Bold / Italic / Underline | ⌘B / ⌘I / ⌘U | | universal |
+| Strikethrough | ⇧⌘S | | TipTap default (kept) |
+| Highlight | ⇧⌘E | | new |
+| Inline code | ⌘E | | TipTap / Notion |
+| Add link (with text selected) | ⌘K | | Apple / Linear |
+| Title / Heading / Subheading / Body | ⇧⌘T / ⇧⌘H / ⇧⌘J / ⇧⌘B | Title: ⌥⇧⌘T | Apple |
+| Monostyled (code block) | ⇧⌘M | | Apple |
+| Block quote | ⌘' | | Apple |
+| Divider | ⌘L | type `---` | Apple |
+| Collapse / expand section | ⌥⌘← / ⌥⌘→ (unverified against Apple) | chevron or palette | Apple |
+| Find in note / next | ⌘F / ⌘G | | |
+| Slash menu | `/` | | Notion / Craft |
+| Soft line break | ⇧Return | | Apple |
+| Undo / redo | ⌘Z / ⇧⌘Z | | |
+
+### 7.5 Lists
+
+| Action | Keys | Convention |
+|---|---|---|
+| Bulleted / numbered list | ⇧⌘7 / ⇧⌘9 | Apple |
+| Checklist | ⇧⌘L | Apple |
+| Check / uncheck item | ⇧⌘U or ⌘Return | Apple / Notion |
+| Check / uncheck all in a list | ⌘-click any checkbox | Apple |
+| Indent / outdent | Tab / ⇧Tab, or ⌘] / ⌘[ | universal / Apple |
+| Move item up / down | ⌃⌘↑ / ⌃⌘↓, or ⌥⌘↑ / ⌥⌘↓ | Apple / Bear, Craft |
+| Move item to top / bottom | ⌥⇧⌘↑ / ⌥⇧⌘↓ | Craft (current) |
+| Flag red / yellow / green / clear | ⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘0 | current (kept) |
+| Delete item | ⇧⌘K | VS Code / Obsidian |
+| Pick up and move item | focus the handle, Space, then ↑/↓, Space to drop | Todoist / dnd-kit |
+| Typed | `- ` `* ` `1. ` `[] ` `[x] ` `!!! ` `!! ` `! ` `---` | Notion / Craft / current |
+
+---
+
+## 8. Roadmap
+
+Each phase ends in a shippable state. Estimates assume one focused developer (with Claude); they're for
+ordering, not commitments.
+
+### Phase 0 — Quick wins (≈ 3–4 days)
+
+Small, visible fixes that don't need the new architecture:
+
+1. Fix the keyboard conflicts: remove TipTap's ⌥⌘0–3 heading keys, move item moves to ⌃⌘↑/↓ + ⌥⌘↑/↓ (restoring
+   ⇧⌘↑/↓ text selection), make ⌘↵ toggle a checkbox, add ⇧⌘L / ⇧⌘U / ⇧⌘T/H/J/B.
+2. Contrast fixes: `--accent-text`, `--text-secondary`, yellow flag ring (§4.3).
+3. **iPhone: put the format bar above the keyboard** using `@capacitor/keyboard@8` (`keyboardWillShow` height) and
+   `visualViewport` on the web; add numbered list, indent, outdent, undo and redo buttons to it. Verify on a device first.
+4. Bigger touch targets on coarse pointers; move the list handle away from the screen edge.
+5. Discard empty notes on launch and on `visibilitychange`.
+6. Show flags in snippets as colored dots, not emoji.
+7. Tooltips that include the shortcut.
+
+### Phase 1 — Foundations (≈ 1.5 weeks)
+
+- `src/ui/tokens.css` and the token contrast test; restyle existing components onto tokens.
+- Install Base UI, Motion (LazyMotion), tinykeys, lucide-react; build `src/ui/` components (§4.5).
+- Command registry (`src/commands/`) with the existing actions moved into it; `CommandButton`.
+- Replace every `prompt()`/`confirm()`: inline folder create/rename, menus instead of the `<select>`,
+  `AlertDialog` for the four irreversible actions.
+- App undo stack + Undo toasts for trash, move, pin, folder delete.
+- **Done when:** no browser dialogs remain; deleting a note can be undone by toast and ⌘Z; all tokens pass the
+  contrast test in both modes.
+
+### Phase 2 — Keyboard and navigation (≈ 1.5 weeks)
+
+- Full keymap (§7) with web/PWA/Mac profiles; single-key shortcuts with the Settings toggle.
+- Pane focus model, note list keyboard navigation, multi-select with bulk actions and selection summary.
+- Command palette (⌘K) and Go to note (⌘P); shortcut help sheet (? and ⌘/).
+- Context menus on notes and folders; note "•••", folder, view menus.
+- Mac app: menu bar generated from the registry over IPC.
+- **Done when:** every action in the app can be done by mouse, keyboard and palette (a Playwright test walks
+  the registry and checks each command has a visible path).
+
+### Phase 3 — Lists (≈ 2 weeks)
+
+- Everything in §6.3 P1: typed shortcuts, paste-lines-as-items, Turn into, check/uncheck all, ⌘-click toggle all,
+  Delete Checked, selection-wide commands, animated sorting with settle delay.
+- P2: collapse completed, progress counts in rows and header, keyboard pick-up-and-move.
+- iPhone: swipe item right/left to indent/outdent, long-press-to-drag with haptics.
+- Rewrite `reorderList` so a move or sort changes only the items that move (not the whole list), and make the
+  sorting `appendTransaction` skip remote changes. Needed for the roadmap's Yjs plan, harmless without it.
+- **Done when:** a 20-item shopping list can be pasted, flagged, reordered, checked off and cleaned up entirely by
+  keyboard on Mac and entirely by touch on iPhone, with no item ever teleporting.
+
+### Phase 4 — Editor (≈ 2 weeks)
+
+- Aa format panel, slash menu, selection toolbar, block handle for all blocks.
+- Numbered lists, quote, divider, code block, highlight, links, smart punctuation; collapsible sections; find in
+  note; Markdown paste/copy.
+- Extend `markdownToHtml`/`htmlToText` in `packages/shared` and their tests for every new node and mark (§10).
+- **Done when:** every new format survives a round trip through the MCP tools (Claude edits a note and nothing is lost).
+
+### Phase 5 — iPhone feel and motion pass (≈ 2 weeks)
+
+- Push/pop transitions with interactive swipe back; large titles that collapse on scroll; bottom toolbar with
+  note count and compose button (one-handed reach), as in Apple Notes.
+- Swipe actions on note rows (right: Pin; left: Move, Delete), long-press menus, pull to sync.
+- Sheets (Drawer) for Move to folder, Aa panel, Settings; haptics map (§6.8); status bar follows theme.
+- Motion everywhere per §4.4 (menus, dialogs, toasts, list rows, pin, sidebar collapse; View Transitions for desktop
+  pane swaps); Reduce Motion fallbacks.
+- **Done when:** checked on a physical iPhone (keyboard open/closed, one-handed, swipe back mid-animation),
+  with 60 fps in Safari's timeline during list re-sorts.
+
+### Phase 6 — Organization and search (≈ 2 weeks)
+
+- Drag notes into folders; reorder folders; folder colors/icons (**server migration**: `sortOrder`, `color`, `icon`).
+- Note list sort/group/density per folder; pinned section collapse; resizable panes; ⌃⌘S sidebar.
+- Search: cached text, highlights, jump to match, operators with suggestions, recent searches, scope toggle.
+- Smart views: Open To-dos, Today.
+- Mac app: native context menus, `hiddenInset` title bar with sidebar vibrancy.
+
+### Phase 7 — Later (P3 backlog, pick by appetite)
+
+Nested folders; tags and Smart Folders; note links with "Linked from"; dates on checklist items with
+natural-language entry, then reminders; gallery view; images and attachments; tables; templates; quick capture
+(Electron global hotkey window, iOS share extension and widget); version history; rebindable shortcuts;
+virtualized note list if profiling asks for it.
+
+---
+
+## 9. Platform specifics
+
+### 9.1 iPhone (Capacitor)
+
+- **Toolbar above the keyboard:** `Keyboard.setAccessoryBarVisible({ isVisible: false })`, then position the
+  format strip with the `keyboardWillShow` height (and `visualViewport` in the PWA). The strip scrolls sideways like
+  iOS 26 Notes: Aa · checklist · bullets · numbers · indent · outdent · move up · move down · flag · undo · redo ·
+  hide keyboard.
+- **Navigation:** stack transitions with an interactive left-edge swipe (Motion drag + `--ease-ios`); nothing
+  interactive within 16 px of the left edge.
+- **Touch:** ≥ 44 pt targets; swipe actions on rows; long-press menus (Base UI ContextMenu, 500 ms) with a haptic.
+  **Prototype early:** drag activation (250 ms), long-press menus (500 ms) and iOS's own text callout compete for
+  the same gesture.
+- **Look:** a light touch of iOS 26 "Liquid Glass" only on floating bars (translucent `backdrop-filter`), never on
+  note rows or text; system keyboard, alerts and share sheets already provide the real thing.
+- **Pin Capacitor plugins to 8.x** until the app moves to Capacitor 9 deliberately (it needs iOS 16+, Xcode 27, Node 24).
+
+### 9.2 Mac app (Electron)
+
+- **Menu bar from the registry:** File (New Note, New Folder, Close), Edit (Undo, Redo, Find…), Format (Title,
+  Heading, Subheading, Body, Monostyled; Bold…; Lists ▸; Checklist ▸ Check All, Uncheck All, Delete Checked; Indent,
+  Outdent; Move Item Up/Down), Note (Pin, Move to…, Duplicate, Delete), View (Sidebar, Sort By ▸, Group by Date,
+  Text Size), Window, Help (Keyboard Shortcuts). Disabled, not hidden, when unavailable.
+- **Native context menus** via `webContents` `context-menu` + `Menu.popup({ frame })` (also brings macOS Writing
+  Tools and Services); HTML menus on web and iPhone. Both come from the same command lists.
+- **Window chrome:** `titleBarStyle: "hiddenInset"`, traffic lights over the sidebar, `vibrancy: "sidebar"`.
+- **Quick Note (P3):** a global hotkey opens a small capture window.
+
+### 9.3 Web / PWA
+
+- Browser-safe keymap (§7.1); the `?` sheet shows the web variants.
+- Installed PWA windows get the Mac keymap.
+- View Transitions for pane swaps where supported; plain fades otherwise.
+
+---
+
+## 10. Data, sync and AI-connector implications
+
+Most of this plan is UI-only. These items touch the data model and must round-trip through sync **and** the
+Markdown used by the MCP tools (`packages/shared/src/index.ts` `htmlToText`/`markdownToHtml`), or Claude/ChatGPT
+edits will silently strip them:
+
+| Feature | Storage | Markdown for MCP | Server change |
+|---|---|---|---|
+| Numbered lists, quotes, dividers, code blocks | Already in the schema (StarterKit) | `1.`, `>`, `---`, fenced code (add to `markdownToHtml`) | none |
+| Highlight | `<mark>` | `==text==` | none |
+| Links | `<a href>` (StarterKit Link) | `[text](url)` | none |
+| Collapsible sections | collapse state is per-device UI state, not synced | — | none |
+| Search text cache | new local Dexie field `text` (lowercased plain text) | — | none (Dexie schema v3) |
+| Note links | `<a data-note-id="…">` | `[[Note title]]` (resolved by title on write) | none |
+| Tags | parsed from `#tag` text | `#tag` as-is | none; optional tag index for an MCP `list_tags` |
+| Dates on checklist items | `data-due="2026-12-20"` on `<li>` | `📅 2026-12-20` suffix | none |
+| Folder order, color, icon, nesting | new `Folder` fields `sortOrder`, `color`, `icon`, `parentId` | `list_folders` returns them | DB migration + sync fields |
+| Note list sort/grouping, density, shortcut settings | local settings per device | — | none |
+
+Every new node or mark gets a round-trip test in `apps/server/test/shared.test.ts`.
+
+---
+
+## 11. Quality bar and testing
+
+- **Playwright e2e** for every command: run via shortcut, via palette and via menu; assert the same result.
+  Keymap tests run against the web and the Mac profiles.
+- **Accessibility:** axe in CI; a VoiceOver pass on Mac and iPhone per phase; the token contrast test.
+- **Motion:** everything respects `prefers-reduced-motion`; a debug setting slows motion ×5 for review.
+- **Performance budgets:** 60 fps scrolling 5,000 notes; search results in < 50 ms for 5,000 notes; open a note in
+  < 100 ms; added JavaScript ≤ ~80 KB gzipped, lazy-loaded where possible.
+- **Devices per phase:** a physical iPhone (keyboard open/closed, one-handed, swipe back), the Mac app, Safari, Chrome.
+
+---
+
+## 12. Risks and decisions
+
+**Decisions to confirm before Phase 1** (recommendations in bold):
+
+0. Visual direction: the redesign's ink look or the current Apple-style yellow. **This plan works with either**
+   (§4.3); decide before Phase 1 so tokens are only restyled once.
+1. Primitive library: **Base UI** (vs Radix or React Aria).
+2. Flags keep **⌥⌘1/2/3/0**; text styles move to Apple's **⇧⌘T/H/J/B**. (The alternative is moving flags to ⌃⌘1–3.)
+3. Single-key shortcuts (N, /, j/k, g-sequences) **on by default**, list-focused only, with an off switch.
+4. Mac app context menus: **native** (vs the same HTML menus as web).
+5. Organization scope for 2027: **folder colors/order first**; tags and nested folders later (they change sync and MCP).
+
+**Risks**
+
+- **CRDT compatibility** (roadmap §4): today `reorderList` replaces a list's whole contents, which under Yjs would
+  lose or duplicate concurrent edits, and two devices would both re-sort. Phase 3 fixes this up front.
+- `@dnd-kit/react` is 0.x: pin it and wrap it behind Quill's own `useDraggableRow` so a swap stays local.
+- Touch gesture collisions on iPhone (drag vs long-press vs text callout): prototype in Phase 3 on a device.
+- Markdown round-trip: any format not handled in `packages/shared` is lost when an assistant edits a note.
+- Capacitor 9 is now `latest` on npm: installing plugins without `@8` breaks the iOS build.
+- View Transitions need iOS 18+; feature-detect and fall back.
+- Electron accelerators and renderer key handlers firing twice: the menu owns accelerators on Mac (test it).
+- Animation jank in WKWebView: transform/opacity only, measured in Safari's timeline on a real device.
+
+---
+
+## 13. Sources
+
+- Apple Notes Mac shortcuts: https://support.apple.com/guide/notes/keyboard-shortcuts-apd46c25187e/mac
+- Bear shortcuts: https://bear.app/faq/mac-keyboard-shortcuts · Craft shortcuts: https://support.craft.do/en/introduction/shortcuts · Craft gestures: https://support.craft.do/en/introduction/mobile-features/gestures
+- Notion: https://www.notion.com/help/keyboard-shortcuts · Obsidian: https://obsidian.md/help/Plugins/Quick%20switcher, https://obsidian.md/help/hotkeys, https://forum.obsidian.md/t/separate-commands-for-moving-indenting-a-single-list-item-vs-all-of-its-children-or-add-toggle-to-change-the-behavior/121647
+- Evernote: https://evernote.com/blog/command-control-essential-evernote-shortcuts/, https://evernote.com/blog/11-advanced-search-techniques/
+- Google Keep: https://support.google.com/keep/answer/12862970 · Todoist: https://www.todoist.com/help/articles/use-task-quick-add-in-todoist-va4Lhpzz, https://www.todoist.com/help/articles/use-keyboard-shortcuts-in-todoist-Wyovn2
+- Linear: https://linear.app/docs/creating-issues.md, https://linear.app/changelog/2019-10-07-contextual-command-menu, https://linear.app/changelog/undo-actions · Things 3: https://culturedcode.com/things/support/articles/2785159/
+- Apple HIG: https://developer.apple.com/design/human-interface-guidelines/motion, https://developer.apple.com/design/human-interface-guidelines/keyboards · WWDC23 springs: https://developer.apple.com/videos/play/wwdc2023/10158/
+- Animation practice: https://emilkowal.ski/ui/you-dont-need-animations, https://emilkowal.ski/ui/good-vs-great-animations · iOS transition curves: https://github.com/ionic-team/ionic-framework/blob/main/core/src/utils/transition/ios.transition.ts
+- Undo over warnings: https://alistapart.com/article/neveruseawarning · Accessible toasts: https://www.scottohara.me/blog/2019/07/08/a-toast-to-a11y-toasts.html · WCAG 2.1.4: https://www.w3.org/WAI/WCAG21/Understanding/character-key-shortcuts
+- Browser-reserved keys: Chromium `chrome/browser/ui/accelerator_table.cc` (`kReservedCommandIds`)
+- Libraries: https://base-ui.com, https://github.com/mui/base-ui/releases, https://motion.dev/docs/react-reduce-bundle-size, https://github.com/clauderic/dnd-kit, https://github.com/jamiebuilds/tinykeys, https://github.com/ueberdosis/tiptap/tree/main/packages, https://capacitorjs.com/docs/apis/keyboard, https://www.electronjs.org/docs/latest/api/menu

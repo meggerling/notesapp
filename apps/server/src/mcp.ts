@@ -1,21 +1,37 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { type Note, composeBody, htmlToText, markdownToHtml, newId, noteSnippet, noteTitle } from "@quill/shared";
+import { type Assistant, type Note, composeBody, htmlToText, markdownToHtml, newId, noteSnippet, noteTitle } from "@quill/shared";
 import type { NotesDB } from "./db.ts";
+
+/** Notes outside any folder. */
+const UNFILED = "Unfiled";
+
+/**
+ * Which assistant is calling, from the HTTP User-Agent. The MCP endpoint is stateless, so the client's
+ * name from the initialize handshake isn't available when a tool runs.
+ */
+export function assistantFromUserAgent(ua: string | undefined): Assistant {
+  const s = (ua ?? "").toLowerCase();
+  if (s.includes("openai") || s.includes("chatgpt")) return "chatgpt";
+  if (s.includes("claude") || s.includes("anthropic")) return "claude";
+  return "assistant";
+}
 
 /**
  * MCP tools for Claude (custom connectors / Claude Code / Claude Desktop) and
  * ChatGPT (developer-mode connectors / Apps SDK). `search` and `fetch` follow
  * the shape ChatGPT uses for deep research and company knowledge; the rest are
  * full read/write tools.
+ *
+ * Builds the MCP server for one user; every tool only sees that user's notes. Notes it writes are
+ * marked as edited by `assistant`, so the apps can show what the assistant changed.
  */
-/** Builds the MCP server for one user; every tool only sees that user's notes. */
-export function createMcpServer(db: NotesDB, userId: string, publicUrl: string): McpServer {
+export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, assistant: Assistant = "assistant"): McpServer {
   const server = new McpServer(
     { name: "quill-notes", version: "0.1.0" },
     {
       instructions:
-        "Quill Notes is the user's personal notes app (an Apple Notes-style app). " +
+        "Quill Notes is the user's personal notes app. " +
         "Use search_notes or list_notes to find notes, get_note to read one, and create_note / update_note to write. " +
         "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic). " +
         "List and checklist items can be flagged by starting their text with 🔴 (urgent), 🟡 or 🟢, " +
@@ -25,7 +41,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
 
   const noteUrl = (id: string) => `${publicUrl}/#/note/${id}`;
   const folderName = (id: string | null) =>
-    id ? (db.listFolders(userId).find((f) => f.id === id)?.name ?? "Notes") : "Notes";
+    id ? (db.listFolders(userId).find((f) => f.id === id)?.name ?? UNFILED) : UNFILED;
   const summary = (n: Note) => ({
     id: n.id,
     title: noteTitle(n.body),
@@ -53,7 +69,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
   const fail = (msg: string) => ({ content: [{ type: "text" as const, text: msg }], isError: true });
 
   const resolveFolder = (folder?: string): { id: string | null } | { error: string } => {
-    if (!folder || folder.toLowerCase() === "notes") return { id: null };
+    // Notes outside any folder: "Unfiled" in the apps ("Notes" before the redesign).
+    if (!folder || ["unfiled", "notes"].includes(folder.trim().toLowerCase())) return { id: null };
     const f = db.findFolder(userId, folder);
     return f ? { id: f.id } : { error: `No folder named "${folder}". Use list_folders or create_folder first.` };
   };
@@ -99,11 +116,11 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
     "list_folders",
     {
       title: "List folders",
-      description: "List the user's note folders. 'Notes' is the default folder.",
+      description: "List the user's note folders. 'Unfiled' holds notes that aren't in a folder.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async () => json([{ id: null, name: "Notes" }, ...db.listFolders(userId).map((f) => ({ id: f.id, name: f.name }))]),
+    async () => json([{ id: null, name: UNFILED }, ...db.listFolders(userId).map((f) => ({ id: f.id, name: f.name }))]),
   );
 
   server.registerTool(
@@ -163,7 +180,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
       inputSchema: {
         title: z.string().describe("Note title (shown as the first line)"),
         content: z.string().default("").describe("Note body in Markdown"),
-        folder: z.string().optional().describe("Folder name or id; defaults to 'Notes'"),
+        folder: z.string().optional().describe("Folder name or id; defaults to 'Unfiled' (no folder)"),
         pinned: z.boolean().optional(),
         reminder: reminderArg,
       },
@@ -184,6 +201,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
         trashedAt: null,
         deleted: false,
         remindAt: remindAt ?? null,
+        editedBy: assistant,
       };
       db.putNote(userId, note);
       return json({ created: summary(note), url: noteUrl(note.id) });
@@ -218,6 +236,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
       } else if (content) {
         next.body = n.body + markdownToHtml(content);
       }
+      if (next.body !== n.body) next.editedBy = assistant;
       if (folder !== undefined) {
         const r = resolveFolder(folder);
         if ("error" in r) return fail(r.error);
@@ -234,7 +253,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string):
     "delete_note",
     {
       title: "Delete note",
-      description: "Move a note to Recently Deleted (recoverable from the app for 30 days).",
+      description: "Move a note to the Trash (recoverable from the app for 30 days).",
       inputSchema: { id: z.string() },
       annotations: { destructiveHint: true },
     },

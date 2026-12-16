@@ -8,6 +8,8 @@ export interface Settings {
   /** Signed-in account (kept after sign-out to prefill the sign-in form). */
   username: string;
   userId: string;
+  /** The account signs in with Apple and has no password (deleting it needs Apple, not a password). */
+  appleAccount: boolean;
   /** User chose "Work Offline": never contact the server. */
   offline: boolean;
   /** User chose to use the app without an account (notes stay on this device). */
@@ -40,6 +42,7 @@ function read(): Settings {
     token: s.token ?? "",
     username: s.username ?? "",
     userId: s.userId ?? "",
+    appleAccount: !!s.appleAccount,
     offline: !!s.offline,
     localOnly: !!s.localOnly,
     sinkChecked: s.sinkChecked ?? true,

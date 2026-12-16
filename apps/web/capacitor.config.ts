@@ -6,8 +6,11 @@ const config: CapacitorConfig = {
   webDir: "dist",
   ios: {
     contentInset: "never",
-    backgroundColor: "#f5f4f0",
+    backgroundColor: "#f4f3ef",
   },
+  // Live reload (npm run ios:live): load the Vite dev server instead of the bundled copy.
+  // Unset for normal builds, so `npm run ios` always ships the bundled app.
+  ...(process.env.CAP_LIVE_URL ? { server: { url: process.env.CAP_LIVE_URL, cleartext: true } } : {}),
 };
 
 export default config;

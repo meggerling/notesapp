@@ -2,7 +2,11 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
+  ASSISTANT_NAMES,
+  FOLDER_INKS,
+  type Assistant,
   type Folder,
+  type FolderInk,
   type Note,
   type PushNote,
   type SyncPullResponse,
@@ -31,7 +35,29 @@ export interface User {
   id: string;
   username: string;
   createdAt: number;
+  /** Lower-cased. Unverified until the owner enters the code we emailed. */
+  email: string | null;
+  emailVerified: boolean;
 }
+
+export interface AppleLink {
+  sub: string;
+  userId: string;
+  clientId: string;
+  refreshToken: string | null;
+}
+
+export type UserWithHash = User & { passwordHash: string };
+export type CodePurpose = "verify" | "reset";
+
+const toUser = (r: any): UserWithHash => ({
+  id: r.id,
+  username: r.username,
+  createdAt: r.created_at,
+  email: r.email ?? null,
+  emailVerified: !!r.email_verified,
+  passwordHash: r.password_hash,
+});
 
 /**
  * Every write gets a monotonically increasing `seq`. Clients remember the
@@ -88,6 +114,15 @@ export class NotesDB {
         created_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL
       );
+      -- Sign in with Apple: the Apple ID's stable subject, never its email. Accounts made this
+      -- way have an empty password_hash. The refresh token lets deletion revoke access at Apple.
+      CREATE TABLE IF NOT EXISTS apple_accounts (
+        sub TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+        client_id TEXT NOT NULL,
+        refresh_token TEXT,
+        created_at INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS connector_keys (
         key_hash TEXT PRIMARY KEY,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -111,9 +146,30 @@ export class NotesDB {
       const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
       if (!cols.some((c) => c.name === "user_id")) this.db.exec(`ALTER TABLE ${table} ADD COLUMN user_id TEXT`);
     }
-    const noteCols = this.db.prepare("PRAGMA table_info(notes)").all() as { name: string }[];
-    if (!noteCols.some((c) => c.name === "remind_at")) this.db.exec("ALTER TABLE notes ADD COLUMN remind_at INTEGER");
+    // Who made a note's latest change (an AI assistant, or NULL for the user), and folder colours.
+    const addColumn = (table: string, column: string, type: string) => {
+      const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    };
+    addColumn("notes", "edited_by", "TEXT");
+    addColumn("folders", "color", "TEXT");
+    addColumn("users", "email", "TEXT");
+    addColumn("users", "email_verified", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("notes", "remind_at", "INTEGER");
     this.db.exec(`
+      -- A verified address belongs to one account; unverified claims can overlap until one is verified.
+      CREATE UNIQUE INDEX IF NOT EXISTS users_verified_email ON users(email) WHERE email_verified = 1;
+      CREATE INDEX IF NOT EXISTS users_email ON users(email);
+      -- One live code per account and purpose. Only a hash is stored.
+      CREATE TABLE IF NOT EXISTS email_codes (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        email TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, purpose)
+      );
       CREATE INDEX IF NOT EXISTS notes_user_seq ON notes(user_id, seq);
       CREATE INDEX IF NOT EXISTS folders_user_seq ON folders(user_id, seq);
     `);
@@ -148,14 +204,28 @@ export class NotesDB {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
   }
 
-  /** Creates a user. The very first account also takes ownership of notes from before accounts existed. */
-  createUser(id: string, username: string, passwordHash: string): User {
+  /**
+   * Creates a user. The very first account also takes ownership of notes from before accounts existed.
+   * With `apple`, the account is linked to that Apple ID in the same transaction (and has no password).
+   */
+  createUser(
+    id: string,
+    username: string,
+    passwordHash: string,
+    email: string | null = null,
+    apple?: { sub: string; clientId: string },
+  ): User {
     return this.tx(() => {
       const first = this.userCount() === 0;
       const now = Date.now();
       this.db
-        .prepare("INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)")
-        .run(id, username, passwordHash, now);
+        .prepare("INSERT INTO users (id, username, password_hash, created_at, email) VALUES (?, ?, ?, ?, ?)")
+        .run(id, username, passwordHash, now, email);
+      if (apple) {
+        this.db
+          .prepare("INSERT INTO apple_accounts (sub, user_id, client_id, created_at) VALUES (?, ?, ?, ?)")
+          .run(apple.sub, id, apple.clientId, now);
+      }
       if (first) {
         // Bump seq so devices that already synced these rows see them again under the new owner.
         for (const table of ["notes", "folders"]) {
@@ -165,24 +235,79 @@ export class NotesDB {
           }
         }
       }
-      return { id, username, createdAt: now };
+      return { id, username, createdAt: now, email, emailVerified: false };
     });
   }
 
-  findUserByName(username: string): (User & { passwordHash: string }) | undefined {
+  findUserByName(username: string): UserWithHash | undefined {
     const r = this.db.prepare("SELECT * FROM users WHERE username = ?").get(username) as any;
-    return r ? { id: r.id, username: r.username, createdAt: r.created_at, passwordHash: r.password_hash } : undefined;
+    return r ? toUser(r) : undefined;
   }
 
-  getUser(id: string): (User & { passwordHash: string }) | undefined {
+  getUser(id: string): UserWithHash | undefined {
     const r = this.db.prepare("SELECT * FROM users WHERE id = ?").get(id) as any;
-    return r ? { id: r.id, username: r.username, createdAt: r.created_at, passwordHash: r.password_hash } : undefined;
+    return r ? toUser(r) : undefined;
+  }
+
+  /** The account that has verified this address, if any. */
+  findUserByVerifiedEmail(email: string): UserWithHash | undefined {
+    const r = this.db.prepare("SELECT * FROM users WHERE email = ? AND email_verified = 1").get(email) as any;
+    return r ? toUser(r) : undefined;
+  }
+
+  /** Accounts that entered this address but haven't verified it yet (a few at most). */
+  findUsersByUnverifiedEmail(email: string): UserWithHash[] {
+    return (this.db.prepare("SELECT * FROM users WHERE email = ? AND email_verified = 0 LIMIT 5").all(email) as any[]).map(toUser);
+  }
+
+  /** Sets a new, unverified address and drops any codes sent to the old one. */
+  setEmail(userId: string, email: string) {
+    this.tx(() => {
+      this.db.prepare("UPDATE users SET email = ?, email_verified = 0 WHERE id = ?").run(email, userId);
+      this.db.prepare("DELETE FROM email_codes WHERE user_id = ?").run(userId);
+    });
+  }
+
+  /** Marks the address verified, and removes the same unverified address from any other account. */
+  markEmailVerified(userId: string, email: string) {
+    this.tx(() => {
+      this.db.prepare("UPDATE users SET email = NULL WHERE email = ? AND email_verified = 0 AND id != ?").run(email, userId);
+      this.db.prepare("UPDATE users SET email_verified = 1 WHERE id = ? AND email = ?").run(userId, email);
+    });
+  }
+
+  /** Stores a one-time code (its hash), replacing any earlier one for the same purpose. */
+  putEmailCode(userId: string, purpose: CodePurpose, codeHash: string, email: string, ttlMs: number) {
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO email_codes (user_id, purpose, code_hash, email, expires_at, attempts) VALUES (?, ?, ?, ?, ?, 0)",
+      )
+      .run(userId, purpose, codeHash, email, Date.now() + ttlMs);
+  }
+
+  getEmailCode(userId: string, purpose: CodePurpose) {
+    const r = this.db.prepare("SELECT * FROM email_codes WHERE user_id = ? AND purpose = ?").get(userId, purpose) as any;
+    if (!r) return undefined;
+    return { codeHash: r.code_hash as string, email: r.email as string, expiresAt: r.expires_at as number, attempts: r.attempts as number };
+  }
+
+  countEmailCodeAttempt(userId: string, purpose: CodePurpose) {
+    this.db.prepare("UPDATE email_codes SET attempts = attempts + 1 WHERE user_id = ? AND purpose = ?").run(userId, purpose);
+  }
+
+  deleteEmailCode(userId: string, purpose: CodePurpose) {
+    this.db.prepare("DELETE FROM email_codes WHERE user_id = ? AND purpose = ?").run(userId, purpose);
+  }
+
+  /** Signs out every device (after a password reset). */
+  deleteAllSessions(userId: string) {
+    this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
   }
 
   /** The earliest account: the owner of data from the single-user days. */
   firstUser(): User | undefined {
     const r = this.db.prepare("SELECT * FROM users ORDER BY created_at, rowid LIMIT 1").get() as any;
-    return r ? { id: r.id, username: r.username, createdAt: r.created_at } : undefined;
+    return r ? toUser(r) : undefined;
   }
 
   /**
@@ -206,8 +331,22 @@ export class NotesDB {
       this.db.prepare("DELETE FROM devices WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM apple_accounts WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM email_codes WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     });
+  }
+
+  /** The Apple ID linked to an account, looked up by Apple's `sub` or by user. */
+  appleLink(by: { sub: string } | { userId: string }): AppleLink | undefined {
+    const r = ("sub" in by
+      ? this.db.prepare("SELECT * FROM apple_accounts WHERE sub = ?").get(by.sub)
+      : this.db.prepare("SELECT * FROM apple_accounts WHERE user_id = ?").get(by.userId)) as any;
+    return r ? { sub: r.sub, userId: r.user_id, clientId: r.client_id, refreshToken: r.refresh_token ?? null } : undefined;
+  }
+
+  setAppleRefreshToken(sub: string, refreshToken: string) {
+    this.db.prepare("UPDATE apple_accounts SET refresh_token = ? WHERE sub = ?").run(refreshToken, sub);
   }
 
   setPassword(userId: string, passwordHash: string) {
@@ -303,7 +442,7 @@ export class NotesDB {
   // ---- rows <-> objects ---------------------------------------------------
 
   private static folder(r: any): Folder {
-    return { id: r.id, name: r.name, updatedAt: r.updated_at, deleted: !!r.deleted };
+    return { id: r.id, name: r.name, color: inkOrNull(r.color), updatedAt: r.updated_at, deleted: !!r.deleted };
   }
 
   private static note(r: any): Note {
@@ -317,6 +456,7 @@ export class NotesDB {
       trashedAt: r.trashed_at ?? null,
       deleted: !!r.deleted,
       remindAt: r.remind_at ?? null,
+      editedBy: assistantOrNull(r.edited_by),
     };
   }
 
@@ -330,13 +470,15 @@ export class NotesDB {
     const existing = this.db.prepare("SELECT * FROM folders WHERE id = ?").get(f.id) as any;
     if (existing && existing.user_id !== userId) return null;
     if (existing && existing.updated_at > f.updatedAt) return NotesDB.folder(existing);
+    // Clients from before folder colours leave `color` out: keep the stored one.
+    const color = f.color === undefined ? inkOrNull(existing?.color) : inkOrNull(f.color);
     this.db
       .prepare(
-        `INSERT INTO folders (id, user_id, name, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at,
+        `INSERT INTO folders (id, user_id, name, color, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, updated_at=excluded.updated_at,
            deleted=excluded.deleted, seq=excluded.seq`,
       )
-      .run(f.id, userId, f.name, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
+      .run(f.id, userId, f.name, color, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
     this.onChange?.(userId, origin, []);
     return null;
   }
@@ -364,13 +506,21 @@ export class NotesDB {
     // Clients from before reminders existed don't send the field: keep the stored reminder.
     if (n.remindAt === undefined) n = { ...n, remindAt: existing?.remind_at ?? null };
     const remindAt = n.deleted || typeof n.remindAt !== "number" || !Number.isFinite(n.remindAt) ? null : n.remindAt;
+    // Clients from before `editedBy` leave it out: the assistant stays credited unless the text changed.
+    const editedBy =
+      n.editedBy !== undefined
+        ? assistantOrNull(n.editedBy)
+        : existing && existing.body === body
+          ? assistantOrNull(existing.edited_by)
+          : null;
     this.db
       .prepare(
-        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, remind_at, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, edited_by, remind_at, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id, body=excluded.body, title=excluded.title,
            plain=excluded.plain, pinned=excluded.pinned, updated_at=excluded.updated_at,
-           trashed_at=excluded.trashed_at, deleted=excluded.deleted, remind_at=excluded.remind_at, seq=excluded.seq`,
+           trashed_at=excluded.trashed_at, deleted=excluded.deleted, edited_by=excluded.edited_by,
+           remind_at=excluded.remind_at, seq=excluded.seq`,
       )
       .run(
         n.id,
@@ -384,11 +534,12 @@ export class NotesDB {
         n.updatedAt,
         n.trashedAt,
         n.deleted ? 1 : 0,
+        editedBy,
         remindAt,
         this.nextSeq(),
       );
     this.onChange?.(userId, origin, [n.id]);
-    return adjusted ? { ...n, body, remindAt } : null;
+    return adjusted ? { ...n, body, editedBy, remindAt } : null;
   }
 
   // ---- sync -----------------------------------------------------------------
@@ -475,4 +626,12 @@ export class NotesDB {
       .all(userId, ...args, args[0], limit)
       .map(NotesDB.note);
   }
+}
+
+function inkOrNull(v: unknown): FolderInk | null {
+  return typeof v === "string" && (FOLDER_INKS as readonly string[]).includes(v) ? (v as FolderInk) : null;
+}
+
+function assistantOrNull(v: unknown): Assistant | null {
+  return typeof v === "string" && v in ASSISTANT_NAMES ? (v as Assistant) : null;
 }

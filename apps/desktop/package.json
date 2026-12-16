@@ -1,0 +1,30 @@
+{
+  "name": "@quill/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Quill Notes for Mac",
+  "author": "Quill Notes",
+  "main": "main.cjs",
+  "scripts": {
+    "build:web": "npm run build:desktop -w @quill/web",
+    "start": "npm run build:web && electron .",
+    "dev": "QUILL_DEV_URL=http://localhost:5173 electron .",
+    "dist": "npm run build:web && electron-builder --mac"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.meggerling.notes.desktop",
+    "productName": "Quill Notes",
+    "directories": { "output": "release" },
+    "files": ["main.cjs", "web/**/*"],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "../web/public/icon-512.png",
+      "target": [{ "target": "dmg", "arch": ["arm64"] }, { "target": "zip", "arch": ["arm64"] }],
+      "identity": null
+    }
+  }
+}
