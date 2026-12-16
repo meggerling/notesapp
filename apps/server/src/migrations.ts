@@ -63,6 +63,31 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 2,
+    name: "sharing: invites by email",
+    up(db) {
+      db.exec(`
+        -- An invite to an address with no account (yet). Claimed when an account verifies that
+        -- address, or through the emailed link by an account that has verified it. Only the
+        -- link token's hash is stored. One pending invite per note and address.
+        CREATE TABLE note_invites (
+          id          TEXT PRIMARY KEY,
+          note_id     TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+          email       TEXT NOT NULL,
+          role        TEXT NOT NULL,
+          token_hash  TEXT NOT NULL UNIQUE,
+          invited_by  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          created_at  INTEGER NOT NULL,
+          expires_at  INTEGER NOT NULL,
+          accepted_by TEXT,
+          accepted_at INTEGER
+        );
+        CREATE INDEX note_invites_email ON note_invites(email);
+        CREATE UNIQUE INDEX note_invites_pending ON note_invites(note_id, email) WHERE accepted_at IS NULL;
+      `);
+    },
+  },
 ];
 
 /** Applies the migrations this database hasn't had yet. */

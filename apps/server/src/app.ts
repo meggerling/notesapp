@@ -6,6 +6,7 @@ import { newId, type DeviceRegistration, type SyncPushRequest, type SyncPushRequ
 import type { CodePurpose, NotesDB, User } from "./db.ts";
 import type { Mailer } from "./mail.ts";
 import { assistantFromUserAgent, createMcpServer } from "./mcp.ts";
+import { sharingRoutes } from "./sharing.ts";
 import { type AppleAuth, type AppleIdentity, AppleAuthError } from "./apple.ts";
 import { Notifier, type PushSender } from "./push.ts";
 import {
@@ -40,6 +41,8 @@ export interface AppOptions {
   sessionTtlMs?: number;
   /** Sign in with Apple. Without it the endpoint answers 404 and the app hides the button. */
   apple?: AppleAuth;
+  /** Allow sharing notes with edit access (off until note bodies merge; see sharing.ts). */
+  editSharing?: boolean;
   /** Sends verification and reset codes. Without one, email features are switched off. */
   mailer?: Mailer;
   /** Auth attempts allowed per 15 minutes: per client IP (all calls) and per username (failed logins). */
@@ -78,6 +81,7 @@ export function createApp({
   pushSender,
   pushTiming,
   apple,
+  editSharing = false,
 }: AppOptions) {
   const app = express();
   // Every accepted write tells the user's other devices to sync.
@@ -400,6 +404,7 @@ export function createApp({
     const owner = db.findUserByVerifiedEmail(result.email);
     if (owner && owner.id !== user.id) return fail(res, 409, "That email is already used by another account.");
     db.markEmailVerified(user.id, result.email);
+    db.claimInvites(user.id, result.email); // notes shared with this address before it had an account
     res.json({ user: publicUser(db.getUser(user.id)!) });
   });
 
@@ -491,6 +496,10 @@ export function createApp({
       console.error("Sign in with Apple: revoke failed:", (err as Error).message);
     }
   };
+
+  // ---- sharing -----------------------------------------------------------------------
+
+  sharingRoutes(app, { db, publicUrl, requireSession, sendMail: mailer ? sendMail : undefined, editSharing });
 
   // ---- AI connector links -------------------------------------------------------------
   // Assistants can't type a password, so each account gets a revocable key for its MCP link.

@@ -285,6 +285,26 @@ membership model everything else uses, and publish-to-web is already on the Pro 
 Playwright with two browser contexts as two users on one checklist; access removal while the other user
 is mid-edit; an old v1 client alongside a v2 client; account deletion of an owner with members.
 
+## 9a. Phase A progress
+
+**Slice 1 (server API), done.** In `apps/server/src/sharing.ts`:
+
+| Route | Who | What |
+|---|---|---|
+| `GET /api/notes/:id/sharing` | members | Your role, the members, and (owner only) pending invites and the roles you can share with |
+| `POST /api/notes/:id/sharing` `{ to, role }` | owner | Share by username or email. Same answer for an email with or without an account |
+| `DELETE /api/notes/:id/members/:userId` | owner, or yourself | Remove someone, or leave |
+| `DELETE /api/notes/:id/invites/:inviteId` | owner | Withdraw a pending email invite |
+| `GET /api/invites/:token` | anyone with the link | Who sent it, and to which address |
+| `POST /api/invites/:token/accept` | signed in | Accept, only if your verified email is the one invited |
+
+Email invites are also claimed as soon as an account verifies the invited address. Only view-only
+sharing is offered (`editSharing` turns on edit access once note bodies merge). Invites are limited to
+50 a day per sender and 5 emails a day per recipient; a note can have up to 50 people.
+
+**Next slices:** the web app on sync v2 with a "Shared with me" view and read-only notes for viewers ·
+the share sheet and a display-name setting · the `#/invite/<token>` landing flow · publish to web.
+
 ## 10. Decisions for you
 
 1. **Is sharing free or Pro?** Recommended: sharing free (it's how the app spreads: every invite is a

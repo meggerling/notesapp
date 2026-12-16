@@ -766,7 +766,11 @@ export class NotesDB {
    * Ownership can't be given this way.
    */
   addMember(noteId: string, userId: string, role: Exclude<NoteRole, "owner">, addedBy: string | null) {
-    this.tx(() => {
+    this.tx(() => this.addMemberInTx(noteId, userId, role, addedBy));
+  }
+
+  private addMemberInTx(noteId: string, userId: string, role: Exclude<NoteRole, "owner">, addedBy: string | null) {
+    {
       const note = this.db.prepare("SELECT deleted FROM notes WHERE id = ?").get(noteId) as any;
       if (!note || note.deleted) throw new Error("No such note");
       if (!this.getUser(userId)) throw new Error("No such user");
@@ -786,7 +790,7 @@ export class NotesDB {
         .run(noteId, userId, this.nextSeq());
       this.touchNote(noteId);
       this.notify(this.activeMembers(noteId), null, []);
-    });
+    }
   }
 
   /** Takes a member's access away. The owner can't be removed. */
@@ -836,6 +840,91 @@ export class NotesDB {
       const members = byNote.get(n.id);
       if (members && !n.deleted) n.members = members;
     }
+  }
+
+  /** The user's role on a note they currently have access to, if any. */
+  roleOf(noteId: string, userId: string): NoteRole | undefined {
+    const r = this.db
+      .prepare(
+        `SELECT m.role FROM note_members m JOIN notes n ON n.id = m.note_id
+         WHERE m.note_id = ? AND m.user_id = ? AND m.removed = 0 AND n.deleted = 0`,
+      )
+      .get(noteId, userId) as any;
+    return r ? roleOrViewer(r.role) : undefined;
+  }
+
+  // ---- invites by email ---------------------------------------------------------------
+
+  /**
+   * Stores an invite for an address, replacing a pending one for the same note and address (a
+   * resend gets a new link). Returns the invite's id.
+   */
+  putInvite(noteId: string, email: string, role: Exclude<NoteRole, "owner">, tokenHash: string, invitedBy: string, ttlMs: number): string {
+    return this.tx(() => {
+      this.db.prepare("DELETE FROM note_invites WHERE note_id = ? AND email = ? AND accepted_at IS NULL").run(noteId, email);
+      const id = globalThis.crypto.randomUUID();
+      const now = Date.now();
+      this.db
+        .prepare(
+          `INSERT INTO note_invites (id, note_id, email, role, token_hash, invited_by, created_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, noteId, email, role, tokenHash, invitedBy, now, now + ttlMs);
+      return id;
+    });
+  }
+
+  /** Pending, unexpired invites for a note, for its owner's share sheet. */
+  pendingInvites(noteId: string): { id: string; email: string; role: NoteRole; createdAt: number; expiresAt: number }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM note_invites WHERE note_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY created_at`,
+        )
+        .all(noteId, Date.now()) as any[]
+    ).map((r) => ({ id: r.id, email: r.email, role: roleOrViewer(r.role), createdAt: r.created_at, expiresAt: r.expires_at }));
+  }
+
+  /** Withdraws a pending invite. */
+  deleteInvite(noteId: string, inviteId: string): boolean {
+    return this.db.prepare("DELETE FROM note_invites WHERE id = ? AND note_id = ? AND accepted_at IS NULL").run(inviteId, noteId).changes > 0;
+  }
+
+  /** A pending, unexpired invite by its link token, with who sent it. */
+  inviteByToken(tokenHash: string): { id: string; noteId: string; email: string; role: NoteRole; invitedBy: string } | undefined {
+    const r = this.db
+      .prepare(
+        `SELECT i.* FROM note_invites i JOIN notes n ON n.id = i.note_id
+         WHERE i.token_hash = ? AND i.accepted_at IS NULL AND i.expires_at > ? AND n.deleted = 0`,
+      )
+      .get(tokenHash, Date.now()) as any;
+    return r ? { id: r.id, noteId: r.note_id, email: r.email, role: roleOrViewer(r.role), invitedBy: r.invited_by } : undefined;
+  }
+
+  /** Turns an invite into membership (never lowering a role the user already has). */
+  acceptInvite(inviteId: string, userId: string) {
+    this.tx(() => {
+      const inv = this.db.prepare("SELECT * FROM note_invites WHERE id = ? AND accepted_at IS NULL").get(inviteId) as any;
+      if (!inv) return;
+      this.db.prepare("UPDATE note_invites SET accepted_by = ?, accepted_at = ? WHERE id = ?").run(userId, Date.now(), inviteId);
+      const note = this.db.prepare("SELECT deleted FROM notes WHERE id = ?").get(inv.note_id) as any;
+      if (!note || note.deleted) return;
+      const current = this.roleOf(inv.note_id, userId);
+      if (current === "owner" || current === "editor") return;
+      if (current === "viewer" && inv.role === "viewer") return;
+      this.addMemberInTx(inv.note_id, userId, roleOrViewer(inv.role) as Exclude<NoteRole, "owner">, inv.invited_by);
+    });
+  }
+
+  /** Accepts every pending invite to an address, once an account has verified it. Returns the note ids. */
+  claimInvites(userId: string, email: string): string[] {
+    const ids = (
+      this.db
+        .prepare("SELECT id, note_id FROM note_invites WHERE email = ? AND accepted_at IS NULL AND expires_at > ?")
+        .all(email, Date.now()) as any[]
+    ).map((r) => ({ id: r.id as string, noteId: r.note_id as string }));
+    for (const i of ids) this.acceptInvite(i.id, userId);
+    return ids.map((i) => i.noteId);
   }
 
   // ---- sync -----------------------------------------------------------------
