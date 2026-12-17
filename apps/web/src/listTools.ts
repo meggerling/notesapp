@@ -13,6 +13,7 @@ import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } 
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { PRIORITIES, type Priority } from "@quill/shared";
 import { blockSpan, firstMovable, indexAtPos, moveSpan, posOfIndex } from "./blockTools";
+import { MultiSelectPlugin, mapThrough, pickState, recordRemap, setPicks, togglePick, topItems } from "./multiSelect";
 
 export type { Priority };
 export type MoveDir = "up" | "down" | "top" | "bottom";
@@ -56,6 +57,15 @@ declare module "@tiptap/core" {
       indentItem: (pos?: number) => ReturnType;
       /** Shift-Tab: move the list item at `pos` (or holding the cursor) out one level. */
       outdentListItem: (pos?: number) => ReturnType;
+      /**
+       * Tab / Shift-Tab for several items at once (sub-items of one of them go along with it):
+       * all nest under the item above, or all move out a level. Nothing nests if the first can't.
+       */
+      shiftItems: (dir: "in" | "out", positions: number[]) => ReturnType;
+      /** Delete every list item starting at `positions`, with their sub-items. */
+      deleteItems: (positions: number[]) => ReturnType;
+      /** Make every list item at `positions` a bullet or a checkbox. */
+      setItemsKind: (kind: "bullet" | "task", positions: number[]) => ReturnType;
     };
   }
 }
@@ -153,7 +163,9 @@ function reorderList(tr: Transaction, listPos: number, order: number[]) {
   };
   const sel = tr.selection;
   const isText = sel instanceof TextSelection;
+  const step = tr.steps.length;
   tr.replaceWith(listPos + 1, listPos + list.nodeSize - 1, Fragment.fromArray(order.map((i) => items[i])));
+  recordRemap(tr, step, remap);
   if (isText) tr.setSelection(TextSelection.create(tr.doc, remap(sel.anchor), remap(sel.head)));
 }
 
@@ -189,7 +201,18 @@ function convertItem(tr: Transaction, item: ItemRef, to: "listItem" | "taskItem"
   const sel = tr.selection;
   const end = item.pos + item.node.nodeSize;
   const inside = sel instanceof TextSelection && sel.from > item.pos && sel.to < end;
+  const step = tr.steps.length;
   tr.replaceWith(item.listPos, item.listPos + item.list.nodeSize, lists);
+  // The list's items are only regrouped: say where each lands (for picked items).
+  const oldEnd = item.listPos + item.list.nodeSize;
+  const grown = lists.reduce((s, l) => s + l.nodeSize, 0) - item.list.nodeSize;
+  const afterNew = newItemPos + converted.nodeSize + 2;
+  recordRemap(tr, step, (p) => {
+    if (p < item.pos) return p;
+    if (p >= oldEnd) return p + grown;
+    if (p < end) return newItemPos + (p - item.pos);
+    return afterNew + (p - end);
+  });
   if (inside) tr.setSelection(TextSelection.create(tr.doc, newItemPos + (sel.anchor - item.pos), newItemPos + (sel.head - item.pos)));
   return true;
 }
@@ -252,6 +275,77 @@ function flagSignature(doc: PMNode): string {
     .join(",");
 }
 
+/**
+ * The items a keyboard command acts on together, if more than one: those a text selection
+ * reaches, or the picked items when the cursor is in one of them. Null otherwise.
+ */
+export function groupAtCursor(state: EditorState): number[] | null {
+  const { from, to } = state.selection;
+  const items = selectedItems(state.doc, from, to);
+  if (items.length > 1) return items;
+  const { active, picks } = pickState(state);
+  if (!active || picks.length < 2) return null;
+  const here = findItem(state.doc, from);
+  return here && picks.includes(here.pos) ? picks : null;
+}
+
+/** Deletes the items at `top` (none inside another), and any list they leave empty. */
+function removeItems(tr: Transaction, top: number[]) {
+  for (const p of [...top].sort((a, b) => b - a)) {
+    const $p = tr.doc.resolve(p);
+    if ($p.parent.childCount === 1) tr.delete($p.before(), $p.after());
+    else tr.delete(p, p + tr.doc.nodeAt(p)!.nodeSize);
+  }
+  if (tr.doc.childCount === 0) tr.insert(0, tr.doc.type.schema.nodes.paragraph.create());
+}
+
+/**
+ * Moves the items at `positions` (with their sub-items) so they sit one after another
+ * before child `index` of the list at `listPos`, becoming that list's kind of item.
+ * Returns where the picked items are afterwards, or null if nothing moved.
+ */
+function moveItemsTo(tr: Transaction, positions: number[], listPos: number, index: number, sinkChecked: boolean): number[] | null {
+  const doc = tr.doc;
+  const top = topItems(doc, positions);
+  const list = doc.nodeAt(listPos);
+  if (top.length === 0 || !list || !LIST_TYPES.has(list.type.name)) return null;
+  let target = listPos + 1;
+  for (let i = 0; i < index; i++) target += list.child(i).nodeSize;
+  const itemType = doc.type.schema.nodes[list.type.name === "taskList" ? "taskItem" : "listItem"];
+  let moved: PMNode[];
+  try {
+    moved = top.map((p) => {
+      const n = doc.nodeAt(p)!;
+      if (n.type === itemType) return n;
+      const attrs = itemType.name === "taskItem" ? { checked: false, priority: n.attrs.priority } : { priority: n.attrs.priority };
+      return itemType.createChecked(attrs, n.content);
+    });
+  } catch {
+    return null;
+  }
+  // Picked sub-items stay picked: where they sit inside the item they move with.
+  const inner = positions
+    .map((q) => {
+      const root = top.findIndex((p) => q > p && q < p + doc.nodeAt(p)!.nodeSize);
+      return root < 0 ? null : { root, offset: q - top[root] };
+    })
+    .filter((x): x is { root: number; offset: number } => !!x);
+  const start = tr.steps.length;
+  removeItems(tr, top);
+  tr.insert(tr.mapping.slice(start).map(target), Fragment.fromArray(moved));
+  sortAllLists(tr, sinkChecked);
+  const found = new Map<PMNode, number>();
+  tr.doc.descendants((node, pos) => {
+    if (moved.includes(node) && !found.has(node)) found.set(node, pos);
+    return true;
+  });
+  const roots = moved.map((n) => found.get(n));
+  return [
+    ...roots.filter((p): p is number => p !== undefined),
+    ...inner.flatMap(({ root, offset }) => (roots[root] === undefined ? [] : [roots[root]! + offset])),
+  ];
+}
+
 // ---------- Extension -------------------------------------------------------
 
 export const ListTools = Extension.create<ListToolsOptions>({
@@ -305,7 +399,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
         ({ tr, commands }) => {
           // Several items selected: flag them all (or, if they all have this flag, clear it).
           if (pos === undefined) {
-            const items = selectedItems(tr.doc, tr.selection.from, tr.selection.to);
+            const items = groupAtCursor(this.editor.state) ?? [];
             if (items.length > 1) {
               const all = items.every((p) => tr.doc.nodeAt(p)!.attrs.priority === priority);
               return commands.setItemsPriority(all ? null : priority, items);
@@ -378,6 +472,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
             const sel = tr.selection;
             const anchor = sel.anchor - item.pos;
             const head = sel.head - item.pos;
+            const step = tr.steps.length;
             // Take the item out (or its whole list, if it was the only item)...
             if (item.list.childCount === 1) tr.delete(item.listPos, item.listPos + item.list.nodeSize);
             else tr.delete(item.pos, item.pos + item.node.nodeSize);
@@ -393,6 +488,9 @@ export const ListTools = Extension.create<ListToolsOptions>({
               tr.insert(lastContentEnd, item.list.type.create(null, item.node));
               newPos = lastContentEnd + 1;
             }
+            const moves = tr.mapping.slice(step);
+            const end = item.pos + item.node.nodeSize;
+            recordRemap(tr, step, (p) => (p >= item.pos && p < end ? newPos + (p - item.pos) : moves.map(p, 1)));
             if (sel instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, newPos + anchor, newPos + head));
           }
           return true;
@@ -421,6 +519,67 @@ export const ListTools = Extension.create<ListToolsOptions>({
           return withCursorIn(chain(), state, item)
             .first(({ commands }) => [() => commands.outdentItem(), () => commands.liftListItem(type)])
             .run();
+        },
+      shiftItems:
+        (dir, positions) =>
+        ({ state, tr, dispatch, commands }) => {
+          const top = topItems(state.doc, positions);
+          if (top.length === 0) return false;
+          if (dir === "in") {
+            const first = findItem(state.doc, 0, top[0])!;
+            if (first.index === 0 && !listAbove(state.doc, first)) return false;
+          }
+          if (!dispatch) return true;
+          const start = tr.steps.length;
+          const sel = tr.selection;
+          // Outward from the last one, so an item moving out doesn't adopt the ones after it.
+          for (const p of dir === "in" ? top : [...top].reverse()) {
+            const pos = mapThrough(tr, start, p);
+            const node = pos === null ? null : tr.doc.nodeAt(pos);
+            if (pos === null || !node || !ITEM_TYPES.has(node.type.name)) continue;
+            commands.setTextSelection(pos + 2);
+            // The shared state only catches up with the edits so far when its `tr` is read;
+            // the list commands below read its doc and selection directly.
+            void state.tr;
+            const type = node.type.name;
+            if (dir === "in") commands.sinkListItem(type) || commands.nestUnderPreviousList();
+            else commands.outdentItem() || commands.liftListItem(type);
+          }
+          // Put back the selection the items had.
+          const moves = tr.mapping.slice(start);
+          try {
+            if (sel instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, moves.map(sel.anchor), moves.map(sel.head)));
+          } catch {
+            /* keep the cursor where the last move left it */
+          }
+          return true;
+        },
+      deleteItems:
+        (positions) =>
+        ({ tr, dispatch }) => {
+          const top = topItems(tr.doc, positions);
+          if (top.length === 0) return false;
+          if (dispatch) removeItems(tr, top);
+          return true;
+        },
+      setItemsKind:
+        (kind, positions) =>
+        ({ tr, dispatch }) => {
+          const to = kind === "task" ? "taskItem" : "listItem";
+          const todo = positions.filter((p) => {
+            const n = tr.doc.nodeAt(p);
+            return !!n && ITEM_TYPES.has(n.type.name) && n.type.name !== to;
+          });
+          if (todo.length === 0) return false;
+          if (dispatch) {
+            const start = tr.steps.length;
+            for (const p of todo) {
+              const pos = mapThrough(tr, start, p);
+              const item = pos === null ? null : findItem(tr.doc, 0, pos);
+              if (item) convertItem(tr, item, to);
+            }
+          }
+          return true;
         },
       nestUnderList:
         () =>
@@ -468,8 +627,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
       "Mod-Alt-2": () => this.editor.commands.toggleItemPriority("yellow"),
       "Mod-Alt-3": () => this.editor.commands.toggleItemPriority("green"),
       "Mod-Alt-0": () => {
-        const { from, to } = this.editor.state.selection;
-        const items = selectedItems(this.editor.state.doc, from, to);
+        const items = groupAtCursor(this.editor.state) ?? [];
         return items.length > 1 ? this.editor.commands.setItemsPriority(null, items) : this.editor.commands.setItemPriority(null);
       },
       "Mod-Shift-ArrowUp": move("up"),
@@ -481,16 +639,18 @@ export const ListTools = Extension.create<ListToolsOptions>({
       Tab: () => {
         const e = this.editor;
         if (!e.isEditable || e.isActive("codeBlock")) return false;
-        const item = findItem(e.state.doc, e.state.selection.from);
-        if (item) e.commands.indentItem();
+        const group = groupAtCursor(e.state);
+        if (group) e.commands.shiftItems("in", group);
+        else if (findItem(e.state.doc, e.state.selection.from)) e.commands.indentItem();
         else e.commands.nestUnderList();
         return true;
       },
       "Shift-Tab": () => {
         const e = this.editor;
         if (!e.isEditable || e.isActive("codeBlock")) return false;
-        const item = findItem(e.state.doc, e.state.selection.from);
-        if (item) e.commands.outdentListItem();
+        const group = groupAtCursor(e.state);
+        if (group) e.commands.shiftItems("out", group);
+        else if (findItem(e.state.doc, e.state.selection.from)) e.commands.outdentListItem();
         return true;
       },
     };
@@ -537,6 +697,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
   addProseMirrorPlugins() {
     const opts = this.options;
     return [
+      MultiSelectPlugin(),
       // Keep lists sorted whenever a flag or checkbox changes (not on ordinary typing,
       // and not when a synced version replaces the note).
       new Plugin({
@@ -561,7 +722,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
             if (meta) return meta.drag;
             if (!prev) return null;
             const map = (r: DragRange) => ({ from: tr.mapping.map(r.from), to: tr.mapping.map(r.to, -1) });
-            return { ...map(prev), shift: prev.shift && { ...map(prev.shift), dy: prev.shift.dy } };
+            return { ranges: prev.ranges.map(map), shift: prev.shift && { ...map(prev.shift), dy: prev.shift.dy } };
           },
         },
         props: {
@@ -577,7 +738,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
                 }
                 return true;
               });
-            mark(drag, { class: "li-dragging" });
+            for (const r of drag.ranges) mark(r, { class: "li-dragging" });
             if (drag.shift) mark(drag.shift, { class: "li-shifted", style: `transform: translateY(${drag.shift.dy}px)` });
             return DecorationSet.create(state.doc, decos);
           },
@@ -595,7 +756,9 @@ interface DragRange {
   to: number;
 }
 
-interface DragState extends DragRange {
+interface DragState {
+  /** What's being dragged (several separate items, when dragging picked ones). */
+  ranges: DragRange[];
   /** Siblings moved by `dy` pixels to open a gap where the drop will land. */
   shift: (DragRange & { dy: number }) | null;
 }
@@ -609,7 +772,7 @@ const handleKey = new PluginKey<DragState | null>("listHandle");
  * sliding siblings don't disturb hit-testing.
  */
 interface DragPlan {
-  kind: "item" | "block";
+  kind: "item" | "block" | "multi";
   els: HTMLElement[];
   start: number;
   end: number;
@@ -623,6 +786,20 @@ interface DragPlan {
   /** For items: the list they're in. */
   listPos?: number;
   listEl?: HTMLElement;
+  /** For picked items ("multi"): which ones (none inside another), and where they may land. */
+  picks?: number[];
+  drops?: Drop[];
+}
+
+/** A place picked items may land: before child `index` of the list at `listPos`. */
+interface Drop {
+  listPos: number;
+  index: number;
+  /** In scroll-content coordinates, like DragPlan.tops. */
+  y: number;
+  /** Relative to the handle's container. */
+  left: number;
+  width: number;
 }
 
 interface DragSession {
@@ -632,6 +809,9 @@ interface DragSession {
   active: boolean;
   settling: boolean;
   slot: number | null;
+  /** For picked items: where they'd land. */
+  drop: Drop | null;
+  lastX: number;
   plan: DragPlan | null;
   ghost: HTMLElement | null;
   /** Pointer distance below the ghost's top, unzoomed. */
@@ -650,6 +830,11 @@ interface Zoom {
   top: number;
   frame: number;
 }
+
+/** How far left of an item's list its picking checkbox sits (the grip is at 22). */
+const BOX_OFFSET = 42;
+const CHECK =
+  '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const EDGE = 72; // px from the pane's top/bottom where dragging scrolls
 const MAX_SPEED = 22; // px per frame at the very edge
@@ -677,6 +862,12 @@ interface Target {
 class HandleView {
   private handle = document.createElement("button");
   private line = document.createElement("div");
+  /** The hover checkbox left of the grip, which starts picking several items. */
+  private pick = document.createElement("button");
+  /** While picking: a checkbox beside every list item, and which item each is for. */
+  private boxes: HTMLButtonElement[] = [];
+  private boxPos: number[] = [];
+  private resize = new ResizeObserver(() => this.placeBoxes());
   private container: HTMLElement;
   /** Where pointer movement is watched: the scrolling pane, so the margin counts as hovering. */
   private area: HTMLElement;
@@ -702,7 +893,18 @@ class HandleView {
       [3, 8, 13].map((y) => `<circle cx="2.5" cy="${y}" r="1.4"/><circle cx="7.5" cy="${y}" r="1.4"/>`).join("") +
       "</svg>";
     this.line.className = "li-drop-line";
-    this.container.append(this.handle, this.line);
+    this.pick.type = "button";
+    this.pick.className = "ms-box ms-hover";
+    this.pick.tabIndex = -1;
+    this.pick.setAttribute("aria-label", "Select multiple items");
+    this.pick.title = "Select · then pick more items to change or drag together";
+    this.pick.addEventListener("mousedown", (e) => e.preventDefault());
+    this.pick.addEventListener("click", () => {
+      const t = this.current;
+      if (t?.kind === "item") this.view.dispatch(togglePick(this.view.state, t.pos));
+    });
+    this.container.append(this.handle, this.line, this.pick);
+    this.resize.observe(view.dom);
 
     this.area.addEventListener("mousemove", this.onHover);
     this.area.addEventListener("mouseleave", this.onLeave);
@@ -741,6 +943,52 @@ class HandleView {
     this.view.dom.removeEventListener("contextmenu", this.onContextMenu);
     this.handle.remove();
     this.line.remove();
+    this.pick.remove();
+    for (const b of this.boxes) b.remove();
+    this.resize.disconnect();
+  }
+
+  /** A checkbox for the picking column (reused as the list changes). */
+  private newBox(): HTMLButtonElement {
+    const box = document.createElement("button");
+    box.type = "button";
+    box.className = "ms-box";
+    box.tabIndex = -1;
+    box.innerHTML = CHECK;
+    box.addEventListener("mousedown", (e) => e.preventDefault()); // keep the editor's cursor
+    box.addEventListener("click", () => {
+      const pos = this.boxPos[this.boxes.indexOf(box)];
+      if (pos !== undefined) this.view.dispatch(togglePick(this.view.state, pos));
+    });
+    this.container.append(box);
+    this.boxes.push(box);
+    return box;
+  }
+
+  /** While picking, a checkbox beside every list item (left of where the grip goes). */
+  private placeBoxes() {
+    const { active, picks } = pickState(this.view.state);
+    let n = 0;
+    if (active && this.view.editable) {
+      const c = this.container.getBoundingClientRect();
+      this.view.state.doc.descendants((node, pos) => {
+        if (!ITEM_TYPES.has(node.type.name)) return true;
+        const li = this.view.nodeDOM(pos) as HTMLElement | null;
+        if (!li?.parentElement) return true;
+        const box = this.boxes[n] ?? this.newBox();
+        this.boxPos[n++] = pos;
+        const on = picks.includes(pos);
+        box.style.left = `${li.parentElement.getBoundingClientRect().left - c.left - BOX_OFFSET}px`;
+        box.style.top = `${li.getBoundingClientRect().top - c.top + 4}px`;
+        box.style.display = "";
+        box.classList.toggle("on", on);
+        box.setAttribute("aria-pressed", String(on));
+        box.setAttribute("aria-label", on ? "Unselect item" : "Select item");
+        return true;
+      });
+    }
+    for (let i = n; i < this.boxes.length; i++) this.boxes[i].style.display = "none";
+    this.boxPos.length = n;
   }
 
   /** The editor's top-level block elements, from the first one that may move. */
@@ -778,7 +1026,7 @@ class HandleView {
   }
 
   private onHover = (e: MouseEvent) => {
-    if (this.drag || (e.target as HTMLElement).closest?.(".li-handle")) return;
+    if (this.drag || (e.target as HTMLElement).closest?.(".li-handle, .ms-box")) return;
     const next = this.view.editable ? this.targetAt(e.clientY) : null;
     if (next?.el !== this.hover?.el) {
       this.hover = next;
@@ -849,8 +1097,11 @@ class HandleView {
       if (!target && this.view.hasFocus() && this.hover === null) target = this.cursorTarget();
     }
     this.current = target;
+    this.placeBoxes();
+    const picking = pickState(this.view.state).active;
     if (!target) {
       this.handle.classList.remove("visible");
+      this.pick.classList.remove("visible");
       return;
     }
     const c = this.container.getBoundingClientRect();
@@ -862,6 +1113,13 @@ class HandleView {
     this.handle.style.left = `${left - c.left - 22}px`;
     this.handle.style.top = `${top - c.top}px`;
     this.handle.classList.add("visible");
+    // Left of the grip, a checkbox to start picking (once picking, every item has one).
+    const hoverPick = target.kind === "item" && !picking && this.hover !== null;
+    this.pick.classList.toggle("visible", hoverPick);
+    if (hoverPick) {
+      this.pick.style.left = `${left - c.left - BOX_OFFSET}px`;
+      this.pick.style.top = `${r.top - c.top + 4}px`;
+    }
   }
 
   /** The position of a top-level block element, or null if it's gone. */
@@ -877,7 +1135,8 @@ class HandleView {
     // Still gliding into place from the last drop: land it now, so this press isn't lost.
     if (this.drag?.settling) {
       window.clearTimeout(this.drag.settleTimer);
-      this.finish(this.drag.slot !== this.drag.plan?.start ? this.drag.slot : null, false);
+      const d = this.drag;
+      this.finish(d.plan?.kind === "multi" ? (d.drop ? 0 : null) : d.slot !== d.plan?.start ? d.slot : null, false);
     } else if (this.drag) {
       this.cleanup();
     }
@@ -892,9 +1151,11 @@ class HandleView {
       pointerId: e.pointerId,
       startY: e.clientY,
       lastY: e.clientY,
+      lastX: e.clientX,
       active: false,
       settling: false,
       slot: null,
+      drop: null,
       plan: null,
       ghost: null,
       grab: 0,
@@ -953,6 +1214,13 @@ class HandleView {
     const els = Array.from(this.view.dom.children) as HTMLElement[];
     if (els.length !== doc.childCount) return null;
     const blockPos = (k: number) => posOfIndex(doc, k);
+
+    // Grabbing one of several picked items: they all go, and land together.
+    const picked = pickState(state);
+    if (cur.kind === "item" && picked.active && picked.picks.includes(cur.pos)) {
+      const top = topItems(doc, picked.picks);
+      if (top.length > 1) return this.multiPlan(top);
+    }
 
     // A selection across top-level blocks: move those blocks (headings bring their sections).
     if (!sel.empty) {
@@ -1063,6 +1331,53 @@ class HandleView {
     this.zoom.frame = requestAnimationFrame(step);
   }
 
+  /** Dragging picked items: they may land in any gap between list items not inside one of them. */
+  private multiPlan(top: number[]): DragPlan | null {
+    const { doc } = this.view.state;
+    const els = top.map((p) => this.view.nodeDOM(p) as HTMLElement | null);
+    if (els.some((el) => !el)) return null;
+    const set = new Set(top);
+    const c = this.container.getBoundingClientRect();
+    const drops: Drop[] = [];
+    doc.descendants((node, pos) => {
+      if (set.has(pos)) return false;
+      if (!LIST_TYPES.has(node.type.name)) return true;
+      const listEl = this.view.nodeDOM(pos) as HTMLElement | null;
+      if (!listEl) return true;
+      const lis = Array.from(listEl.children).filter((n) => n.tagName === "LI") as HTMLElement[];
+      if (lis.length !== node.childCount) return true;
+      // A list whose items are all picked goes away: nothing can land in it.
+      let p = pos + 1;
+      let staying = false;
+      node.forEach((child) => {
+        if (!set.has(p)) staying = true;
+        p += child.nodeSize;
+      });
+      if (!staying) return true;
+      const lr = listEl.getBoundingClientRect();
+      for (let j = 0; j <= lis.length; j++) {
+        const y = j < lis.length ? lis[j].getBoundingClientRect().top : lis[lis.length - 1].getBoundingClientRect().bottom;
+        drops.push({ listPos: pos, index: j, y: this.contentY(y), left: lr.left - c.left, width: lr.width });
+      }
+      return true;
+    });
+    if (drops.length === 0) return null;
+    const tops = els.map((el) => this.contentY(el!.getBoundingClientRect().top));
+    return {
+      kind: "multi",
+      els: els as HTMLElement[],
+      start: 0,
+      end: els.length,
+      lo: 0,
+      hi: 0,
+      tops,
+      mids: [],
+      posAt: () => 0,
+      picks: top,
+      drops,
+    };
+  }
+
   /** A lifted copy of what's being dragged, which follows the pointer. */
   private makeGhost(plan: DragPlan, clientY: number) {
     // Outside the note (which may be zoomed), in a host carrying the note's classes so the
@@ -1075,15 +1390,16 @@ class HandleView {
     const inner = document.createElement("div");
     inner.className = this.view.dom.className + " drag-ghost-inner";
     let holder: HTMLElement = inner;
-    if (plan.kind === "item" && plan.listEl) {
-      holder = plan.listEl.cloneNode(false) as HTMLElement;
+    const listEl = plan.kind === "multi" ? plan.els[0].parentElement! : plan.listEl;
+    if (plan.kind !== "block" && listEl) {
+      holder = listEl.cloneNode(false) as HTMLElement;
       holder.classList.remove("li-shifted", "li-dragging");
       holder.removeAttribute("style");
       inner.append(holder);
     }
     for (let k = plan.start; k < plan.end; k++) {
       const clone = plan.els[k].cloneNode(true) as HTMLElement;
-      clone.classList.remove("li-dragging", "li-shifted");
+      clone.classList.remove("li-dragging", "li-shifted", "ms-picked");
       clone.style.transform = "";
       holder.append(clone);
     }
@@ -1091,7 +1407,7 @@ class HandleView {
     host.append(ghost);
 
     const firstRect = plan.els[plan.start].getBoundingClientRect();
-    const box = (plan.kind === "item" ? plan.listEl! : this.view.dom).getBoundingClientRect();
+    const box = (plan.kind === "block" ? this.view.dom : listEl!).getBoundingClientRect();
     const note = this.container.getBoundingClientRect();
     const PAD_X = 12;
     const left = box.left - PAD_X;
@@ -1100,7 +1416,8 @@ class HandleView {
     ghost.style.padding = `${this.padY}px ${PAD_X}px`;
     // Zoom shrinks the note toward its center line, so the copy shrinks about the same line.
     ghost.style.transformOrigin = `${note.left + note.width / 2 - left}px 0`;
-    const top = firstRect.top - this.padY;
+    // Picked items come from all over: the copy starts at the pointer.
+    const top = (plan.kind === "multi" ? clientY - 14 : firstRect.top) - this.padY;
     ghost.style.top = `${top}px`;
     document.body.append(host);
     // Lift on the next frame, so the scale-up and shadow animate.
@@ -1114,6 +1431,7 @@ class HandleView {
     const d = this.drag;
     if (!d || e.pointerId !== d.pointerId || d.settling || d.stale) return;
     d.lastY = e.clientY;
+    d.lastX = e.clientX;
     if (!d.active) {
       if (Math.abs(e.clientY - d.startY) < 4) return;
       const plan = this.makePlan();
@@ -1126,15 +1444,14 @@ class HandleView {
       d.grab = grab;
       document.body.classList.add("list-dragging");
       this.handle.classList.add("dragging");
-      this.view.dispatch(
-        this.view.state.tr.setMeta(handleKey, {
-          drag: { from: plan.posAt(plan.start), to: plan.posAt(plan.end), shift: null },
-        }),
-      );
+      this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: { ranges: this.ranges(plan), shift: null } }));
       // Something taller than half the visible note: zoom out to see where it can go.
       const r = this.area.getBoundingClientRect();
       const visible = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
-      const height = plan.tops[plan.end] - plan.tops[plan.start];
+      const height =
+        plan.kind === "multi"
+          ? plan.els.reduce((h, el) => h + el.getBoundingClientRect().height, 0)
+          : plan.tops[plan.end] - plan.tops[plan.start];
       if (height > visible * ZOOM_WHEN) {
         const target = Math.max(0.5, Math.min(0.85, (visible * 0.5) / height));
         ghost.style.maxHeight = `${(window.innerHeight * 0.6) / target}px`;
@@ -1154,6 +1471,7 @@ class HandleView {
     d.ghost.style.top = `${d.lastY - d.grab * this.zoom.s}px`;
     const p = d.plan;
     const y = this.toLayout(this.contentY(d.lastY));
+    if (p.kind === "multi") return this.followMulti(d, y);
     let slot = p.els.length;
     for (let k = 0; k < p.els.length; k++) {
       if (y < p.mids[k]) {
@@ -1170,9 +1488,48 @@ class HandleView {
     let shift: DragState["shift"] = null;
     if (slot > p.end) shift = { from: p.posAt(p.end), to: p.posAt(slot), dy: -height };
     else if (slot < p.start) shift = { from: p.posAt(slot), to: p.posAt(p.start), dy: height };
-    this.view.dispatch(
-      this.view.state.tr.setMeta(handleKey, { drag: { from: p.posAt(p.start), to: p.posAt(p.end), shift } }),
-    );
+    this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: { ranges: this.ranges(p), shift } }));
+  }
+
+  /** What the drag hides in place: the dragged range, or each picked item. */
+  private ranges(p: DragPlan): DragRange[] {
+    if (p.kind !== "multi") return [{ from: p.posAt(p.start), to: p.posAt(p.end) }];
+    const doc = this.view.state.doc;
+    return p.picks!.map((q) => ({ from: q, to: q + doc.nodeAt(q)!.nodeSize }));
+  }
+
+  /**
+   * Picked items land in the closest gap between list items, at any level; where gaps
+   * at different levels meet (the end of a sub-list), the pointer's left-right position
+   * picks the level. A line shows where they'll go.
+   */
+  private followMulti(d: DragSession, y: number) {
+    const p = d.plan!;
+    const drops = p.drops!;
+    if (drops.length === 0) return;
+    if (d.slot === null) {
+      // Starting, or the picked items' hiding was mapped away (see update): hide them again.
+      d.slot = -1;
+      this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: { ranges: this.ranges(p), shift: null } }));
+    }
+    // In the note's own (unzoomed) layout, like the measured drops.
+    const x = (d.lastX - this.container.getBoundingClientRect().left) / this.zoom.s;
+    const min = Math.min(...drops.map((b) => Math.abs(b.y - y)));
+    let best = drops[0];
+    let bestX = Infinity;
+    for (const b of drops) {
+      if (Math.abs(b.y - y) > min + 8) continue;
+      const dx = Math.abs(x - (b.left + 8));
+      if (dx < bestX) {
+        best = b;
+        bestX = dx;
+      }
+    }
+    d.drop = best;
+    this.line.style.top = `${best.y - this.zoom.top - 1}px`;
+    this.line.style.left = `${best.left}px`;
+    this.line.style.width = `${best.width}px`;
+    this.line.classList.add("visible");
   }
 
   /** Every frame while dragging: scroll when the pointer is near the pane's top or bottom. */
@@ -1216,8 +1573,10 @@ class HandleView {
     if (!d || e.pointerId !== d.pointerId || d.settling) return;
     if (d.active) {
       d.lastY = e.clientY;
+      d.lastX = e.clientX;
       this.follow();
-      this.settle(!d.stale && d.slot !== null && d.slot !== d.plan?.start);
+      const moved = d.plan?.kind === "multi" ? d.drop !== null : d.slot !== null && d.slot !== d.plan?.start;
+      this.settle(!d.stale && moved);
     } else {
       const current = this.current;
       this.cleanup();
@@ -1232,11 +1591,23 @@ class HandleView {
     d.settling = true;
     cancelAnimationFrame(d.frame);
     const p = d.plan;
+    if (p.kind === "multi") {
+      // Into the gap the line marks, or back to where the first of them was.
+      this.line.classList.remove("visible");
+      if (!commit) d.drop = null;
+      const landing = d.drop ? d.drop.y : p.tops[0];
+      const clientTop = this.toVisual(landing) - this.area.scrollTop + this.area.getBoundingClientRect().top;
+      d.ghost.classList.remove("lifted");
+      d.ghost.classList.add("settling");
+      d.ghost.style.top = `${clientTop - this.padY * this.zoom.s}px`;
+      d.settleTimer = window.setTimeout(() => this.finish(d.drop ? 0 : null), reducedMotion() ? 0 : SETTLE_MS);
+      return;
+    }
     const slot = commit ? d.slot! : p.start;
     if (!commit && d.slot !== p.start && !d.stale) {
       // Siblings slide back as the copy returns.
       this.view.dispatch(
-        this.view.state.tr.setMeta(handleKey, { drag: { from: p.posAt(p.start), to: p.posAt(p.end), shift: null } }),
+        this.view.state.tr.setMeta(handleKey, { drag: { ranges: this.ranges(p), shift: null } }),
       );
     }
     const landing = slot > p.end ? p.tops[p.start] + p.tops[slot] - p.tops[p.end] : slot < p.start ? p.tops[slot] : p.tops[p.start];
@@ -1260,7 +1631,10 @@ class HandleView {
       document.body.classList.remove("list-dragging");
       const tr = this.view.state.tr.setMeta(handleKey, { drag: null });
       if (p && slot !== null && !d.stale && this.view.state.doc.eq(d.doc)) {
-        if (p.kind === "item") {
+        if (p.kind === "multi") {
+          const picks = moveItemsTo(tr, pickState(this.view.state).picks, d.drop!.listPos, d.drop!.index, this.opts.sinkChecked());
+          if (picks) setPicks(tr, true, picks);
+        } else if (p.kind === "item") {
           const list = tr.doc.nodeAt(p.listPos!);
           if (list) {
             const order = children(list).map((_, i) => i);
@@ -1274,7 +1648,16 @@ class HandleView {
       }
       if (p && this.zoom.s !== 1) {
         const s = slot ?? p.start;
-        const y = s > p.end ? p.tops[p.start] + p.tops[s] - p.tops[p.end] : s < p.start ? p.tops[s] : p.tops[p.start];
+        const y =
+          p.kind === "multi"
+            ? slot !== null && d.drop
+              ? d.drop.y
+              : p.tops[0]
+            : s > p.end
+              ? p.tops[p.start] + p.tops[s] - p.tops[p.end]
+              : s < p.start
+                ? p.tops[s]
+                : p.tops[p.start];
         anchor = { y, clientY: this.toVisual(y) - this.area.scrollTop + this.area.getBoundingClientRect().top };
       }
       this.view.dispatch(tr);

@@ -10,6 +10,7 @@ import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPin
 import * as I from "./icons";
 import { ListTools, currentItemPriority, type MoveDir, type Priority } from "./listTools";
 import { BlockTools, Highlight, allHighlighted, blockSpan, indexAtPos, isHighlighted, selectedLines } from "./blockTools";
+import { ITEM_TYPES, pickState, setPicks, togglePick, type PickState } from "./multiSelect";
 import { isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { statsOf } from "./NoteList";
@@ -158,6 +159,21 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
     return () => clearTimeout(t);
   }, [editor, reveal]);
 
+  const picking = useEditorState({
+    editor,
+    selector: ({ editor: e }) => (e ? pickState(e.state) : null),
+    equalityFn: (a, b) => a === b,
+  });
+
+  /** The items a menu opened at `pos` acts on together, if several: the picked ones, or a selection's lines. */
+  const groupAt = (e: TEditor, pos: number): { lines: number[]; picking: boolean } | null => {
+    const { active, picks } = pickState(e.state);
+    if (active && picks.length > 1 && picks.includes(pos)) return { lines: picks, picking: true };
+    const lines = menuLines(e, pos);
+    return lines.length > 1 ? { lines, picking: false } : null;
+  };
+  const group = editor && menu ? groupAt(editor, menu.pos) : null;
+
   const folderOf = (id: string | null) => (id ? folders.find((f) => f.id === id) : undefined);
   const current = folderOf(note.folderId);
 
@@ -258,11 +274,15 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
           />
         )}
       </div>
-      {editor && !trashed && <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />}
+      {editor && !trashed && (picking?.active ? (
+        <PickBar editor={editor} state={picking} onMenu={setMenu} />
+      ) : (
+        <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />
+      ))}
       {editor &&
         menu &&
-        (menuLines(editor, menu.pos).length > 1 ? (
-          <SelectionMenu editor={editor} {...menu} lines={menuLines(editor, menu.pos)} onClose={closeMenu} />
+        (group ? (
+          <GroupMenu editor={editor} {...menu} {...group} onClose={closeMenu} />
         ) : ["listItem", "taskItem"].includes(editor.state.doc.nodeAt(menu.pos)?.type.name ?? "") ? (
           <ItemMenu editor={editor} {...menu} onClose={closeMenu} />
         ) : (
@@ -515,6 +535,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           Turn into Checkbox
         </button>
       )}
+      <SelectMultipleButton editor={editor} pos={pos} run={run} />
       <button role="menuitem" className="danger" onClick={run(() => editor.chain().focus().deleteListItem(pos).run())}>
         Delete Item
       </button>
@@ -551,6 +572,20 @@ function useFloatingMenu(editor: TEditor, anchor: DOMRect, onClose: () => void, 
   return { ref, style };
 }
 
+/** Starts picking several items with this one, or adds it to (or takes it out of) the picked ones. */
+function SelectMultipleButton({ editor, pos, run }: { editor: TEditor; pos: number; run: (fn: () => void) => () => void }) {
+  const { active, picks } = pickState(editor.state);
+  const picked = picks.includes(pos);
+  return (
+    <button role="menuitem" onClick={run(() => editor.view.dispatch(togglePick(editor.state, pos)))}>
+      <span className="menu-with-swatch">
+        <i className={"ms-swatch" + (picked ? " on" : "")} aria-hidden="true" />
+        {!active ? "Select Multiple" : picked ? "Remove from Selection" : "Add to Selection"}
+      </span>
+    </button>
+  );
+}
+
 function HighlightButton({ editor, pos, run }: { editor: TEditor; pos: number; run: (fn: () => void) => () => void }) {
   const on = isHighlighted(editor.state.doc, pos);
   return (
@@ -582,24 +617,31 @@ function menuLines(editor: TEditor, pos: number): number[] {
   return pos < to && pos + node.nodeSize > from ? lines : [];
 }
 
-/** Options for a selection across several lines: flag or highlight them all. */
-function SelectionMenu({
+/**
+ * Options for several items at once: the picked ones ("Select Multiple"), or the lines a
+ * selection spans. Flag, highlight, nest, move out, change kind or delete them all.
+ */
+function GroupMenu({
   editor,
   anchor,
   lines,
+  picking,
   onClose,
-}: MenuState & { editor: TEditor; lines: number[]; onClose: () => void }) {
-  const { ref, style } = useFloatingMenu(editor, anchor, onClose, 220);
+}: MenuState & { editor: TEditor; lines: number[]; picking: boolean; onClose: () => void }) {
+  const { ref, style } = useFloatingMenu(editor, anchor, onClose, 420);
   const doc = editor.state.doc;
-  const items = lines.filter((p) => ["listItem", "taskItem"].includes(doc.nodeAt(p)?.type.name ?? ""));
+  const items = lines.filter((p) => ITEM_TYPES.has(doc.nodeAt(p)?.type.name ?? ""));
   const flags = items.map((p) => (doc.nodeAt(p)!.attrs.priority as Priority | null) ?? null);
   const shared = flags.length > 0 && flags.every((f) => f === flags[0]) ? flags[0] : undefined;
+  const kinds = new Set(items.map((p) => doc.nodeAt(p)!.type.name));
   const on = allHighlighted(doc, lines);
   const run = (fn: () => void) => () => {
     onClose();
     fn();
   };
-  const what = items.length === lines.length ? `${lines.length} items` : `${lines.length} lines`;
+  const onlyItems = items.length === lines.length;
+  const what = onlyItems ? `${lines.length} items` : `${lines.length} lines`;
+  const c = () => editor.chain().focus();
 
   return (
     <div className="item-menu" ref={ref} style={style} role="menu" aria-label={`Options for ${what}`}>
@@ -610,7 +652,7 @@ function SelectionMenu({
             <button
               key={p}
               className={`flag-swatch flag-${p}` + (shared === p ? " on" : "")}
-              onClick={run(() => editor.chain().focus().setItemsPriority(shared === p ? null : p, items).run())}
+              onClick={run(() => c().setItemsPriority(shared === p ? null : p, items).run())}
               aria-label={`${label} flag on ${items.length} items`}
               aria-pressed={shared === p}
               title={`${label} flag (${keys})`}
@@ -621,7 +663,7 @@ function SelectionMenu({
           <button
             className="flag-swatch flag-none"
             disabled={flags.every((f) => !f)}
-            onClick={run(() => editor.chain().focus().setItemsPriority(null, items).run())}
+            onClick={run(() => c().setItemsPriority(null, items).run())}
             aria-label="Clear flags"
             title={`Clear flags (${key("⌥⌘0", "Ctrl+Alt+0")})`}
           >
@@ -633,17 +675,114 @@ function SelectionMenu({
         role="menuitemcheckbox"
         aria-checked={on}
         disabled={!editor.can().toggleLinesHighlight(lines)}
-        onClick={run(() => editor.chain().focus().toggleLinesHighlight(lines).run())}
+        onClick={run(() => c().toggleLinesHighlight(lines).run())}
       >
         <span className="menu-with-swatch">
           <i className={"highlight-swatch" + (on ? " on" : "")} aria-hidden="true" />
           {on ? "Remove Highlight" : "Highlight All"}
         </span>
       </button>
+      {items.length > 0 && (
+        <>
+          <button role="menuitem" disabled={!editor.can().shiftItems("in", items)} onClick={run(() => c().shiftItems("in", items).run())}>
+            Nest Under Item Above <kbd>⇥</kbd>
+          </button>
+          <button role="menuitem" onClick={run(() => c().shiftItems("out", items).run())}>
+            Move Out a Level <kbd>⇧⇥</kbd>
+          </button>
+          {kinds.has("listItem") && (
+            <button role="menuitem" onClick={run(() => c().setItemsKind("task", items).run())}>
+              Turn into Checkboxes
+            </button>
+          )}
+          {kinds.has("taskItem") && (
+            <button role="menuitem" onClick={run(() => c().setItemsKind("bullet", items).run())}>
+              Turn into Bullets
+            </button>
+          )}
+        </>
+      )}
+      {picking ? (
+        <button role="menuitem" onClick={run(() => editor.view.dispatch(setPicks(editor.state.tr, false)))}>
+          Done Selecting
+        </button>
+      ) : (
+        items.length > 1 && (
+          <button role="menuitem" onClick={run(() => editor.view.dispatch(setPicks(editor.state.tr, true, items)))}>
+            <span className="menu-with-swatch">
+              <i className="ms-swatch on" aria-hidden="true" />
+              Select These Items
+            </span>
+          </button>
+        )
+      )}
+      {items.length > 0 && (picking || onlyItems) && (
+        <button
+          role="menuitem"
+          className="danger"
+          onClick={run(() => {
+            c()
+              .deleteItems(items)
+              .command(({ tr }) => {
+                setPicks(tr, false);
+                return true;
+              })
+              .run();
+            toast(`${items.length} items deleted`, () => editor.chain().focus().undo().run());
+          })}
+        >
+          Delete {items.length} Items
+        </button>
+      )}
       <p className="menu-hint">
-        Drag the handle to move them together.
-        {items.length > 0 && items.length < lines.length ? " Flags apply to the list items." : ""}
+        {picking
+          ? "Drag the handle of any selected item to move them all; they land together where you drop them."
+          : "Drag the handle to move them together. Tab and Shift-Tab nest or un-nest them all."}
+        {items.length > 0 && !onlyItems ? " Flags apply to the list items." : ""}
       </p>
+    </div>
+  );
+}
+
+/** While picking items: how many, their options, select all, and Done (or Escape). */
+function PickBar({ editor, state, onMenu }: { editor: TEditor; state: PickState; onMenu: (m: MenuState) => void }) {
+  const n = state.picks.length;
+  const done = useCallback(() => editor.view.dispatch(setPicks(editor.state.tr, false)), [editor]);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      // An open menu takes Escape first.
+      if (e.key === "Escape" && !document.querySelector(".item-menu")) done();
+    };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [done]);
+  const all = () => {
+    const picks: number[] = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (ITEM_TYPES.has(node.type.name)) picks.push(pos);
+      return true;
+    });
+    editor.view.dispatch(setPicks(editor.state.tr, true, picks));
+  };
+  return (
+    <div className="capsule pick-bar" role="toolbar" aria-label="Selected items">
+      <span className="pick-count" aria-live="polite">
+        {n === 0 ? "Tick the items to select" : `${n} ${n === 1 ? "item" : "items"} selected`}
+      </span>
+      <button
+        className="cap-btn pick-text"
+        disabled={n === 0}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => onMenu({ pos: state.picks[0], anchor: e.currentTarget.getBoundingClientRect() })}
+      >
+        Options
+      </button>
+      <button className="cap-btn pick-text" onMouseDown={(e) => e.preventDefault()} onClick={all}>
+        All
+      </button>
+      <button className="cap-btn pick-text pick-done" onMouseDown={(e) => e.preventDefault()} onClick={done}>
+        Done
+      </button>
     </div>
   );
 }
