@@ -16,6 +16,7 @@ import {
 } from "./actions";
 import { syncNow, syncStatus } from "./sync";
 import { settings } from "./settings";
+import { consumeProviderResult, peekProviderResult } from "./account";
 import { isUnread, markSeen, seenStore } from "./seen";
 import { Editor, type Reveal } from "./Editor";
 import { SettingsSheet } from "./SettingsSheet";
@@ -41,7 +42,11 @@ export function App() {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<View>("list");
   const [showSettings, setShowSettings] = useState(false);
-  const [showAuth, setShowAuth] = useState(false);
+  // Back from a Google sign-in started on the sign-in screen: show that screen to finish it.
+  const [showAuth, setShowAuth] = useState(() => {
+    const r = peekProviderResult();
+    return !!r && !("linked" in r) && !settings.get().token;
+  });
   const [showCommands, setShowCommands] = useState(false);
   const [folderMenu, setFolderMenu] = useState<DOMRect | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -63,6 +68,15 @@ export function App() {
     [] as LocalFolder[],
   );
   const folder = isFolder(scope) ? folders.find((f) => f.id === scope) : undefined;
+
+  // Back from adding Google in Settings (signed in): say how it went, in Settings.
+  useEffect(() => {
+    if (!settings.get().token || !peekProviderResult()) return;
+    const r = consumeProviderResult()!;
+    if ("linked" in r) toast("Google sign-in added to your account.");
+    else if ("error" in r) toast(r.error);
+    setShowSettings(true);
+  }, []);
 
   // Links from Claude/ChatGPT look like  https://server/#/note/<id>
   useEffect(() => {

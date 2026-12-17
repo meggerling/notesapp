@@ -38,6 +38,8 @@ export interface User {
   /** Lower-cased. Unverified until the owner enters the code we emailed. */
   email: string | null;
   emailVerified: boolean;
+  /** False for accounts made with Google (or another provider) that never set a password. */
+  hasPassword: boolean;
 }
 
 export interface AppleLink {
@@ -47,8 +49,27 @@ export interface AppleLink {
   refreshToken: string | null;
 }
 
+/** passwordHash is "" when the account has no password. */
 export type UserWithHash = User & { passwordHash: string };
-export type CodePurpose = "verify" | "reset";
+export type CodePurpose = "verify" | "reset" | "confirm";
+
+/** A sign-in provider account (Google, later Apple and Microsoft) linked to a user. */
+export interface Identity {
+  provider: string;
+  subject: string;
+  userId: string;
+  email: string | null;
+  createdAt: number;
+}
+
+export interface OAuthState {
+  provider: string;
+  codeVerifier: string;
+  nonce: string;
+  returnTo: string;
+  /** Set when a signed-in user is adding this provider to their account. */
+  linkUserId: string | null;
+}
 
 const toUser = (r: any): UserWithHash => ({
   id: r.id,
@@ -56,7 +77,16 @@ const toUser = (r: any): UserWithHash => ({
   createdAt: r.created_at,
   email: r.email ?? null,
   emailVerified: !!r.email_verified,
+  hasPassword: !!r.password_hash,
   passwordHash: r.password_hash,
+});
+
+const toIdentity = (r: any): Identity => ({
+  provider: r.provider,
+  subject: r.subject,
+  userId: r.user_id,
+  email: r.email ?? null,
+  createdAt: r.created_at,
 });
 
 /**
@@ -170,6 +200,34 @@ export class NotesDB {
         attempts INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, purpose)
       );
+      -- Sign-in providers. Keyed by the provider's own account id, never by email.
+      CREATE TABLE IF NOT EXISTS identities (
+        provider TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, subject),
+        UNIQUE (user_id, provider)
+      );
+      -- A sign-in in progress (a few minutes at most). Kept here, not in a cookie, because
+      -- Apple returns with a cross-site POST that drops SameSite cookies.
+      CREATE TABLE IF NOT EXISTS oauth_states (
+        state_hash TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        code_verifier TEXT NOT NULL,
+        nonce TEXT NOT NULL,
+        return_to TEXT NOT NULL,
+        link_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
+      -- One-time codes the app swaps for a session after a provider sign-in, so session
+      -- tokens never appear in a URL.
+      CREATE TABLE IF NOT EXISTS login_codes (
+        code_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS notes_user_seq ON notes(user_id, seq);
       CREATE INDEX IF NOT EXISTS folders_user_seq ON folders(user_id, seq);
     `);
@@ -235,7 +293,7 @@ export class NotesDB {
           }
         }
       }
-      return { id, username, createdAt: now, email, emailVerified: false };
+      return { id, username, createdAt: now, email, emailVerified: false, hasPassword: !!passwordHash };
     });
   }
 
@@ -333,6 +391,9 @@ export class NotesDB {
       this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM apple_accounts WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM email_codes WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM identities WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM oauth_states WHERE link_user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM login_codes WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     });
   }
@@ -378,6 +439,67 @@ export class NotesDB {
 
   deleteSession(tokenHash: string) {
     this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+  }
+
+  /** When the session was created (signed in), to allow sensitive changes soon after a fresh sign-in. */
+  sessionCreatedAt(tokenHash: string): number | undefined {
+    return (this.db.prepare("SELECT created_at FROM sessions WHERE token_hash = ?").get(tokenHash) as any)?.created_at;
+  }
+
+  // ---- sign-in providers ------------------------------------------------------------
+
+  findIdentity(provider: string, subject: string): Identity | undefined {
+    const r = this.db.prepare("SELECT * FROM identities WHERE provider = ? AND subject = ?").get(provider, subject) as any;
+    return r ? toIdentity(r) : undefined;
+  }
+
+  identitiesFor(userId: string): Identity[] {
+    return (this.db.prepare("SELECT * FROM identities WHERE user_id = ? ORDER BY created_at").all(userId) as any[]).map(toIdentity);
+  }
+
+  /** Links a provider account. Fails (throws) if it's linked elsewhere or the user already has this provider. */
+  addIdentity(provider: string, subject: string, userId: string, email: string | null) {
+    this.db
+      .prepare("INSERT INTO identities (provider, subject, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(provider, subject, userId, email, Date.now());
+  }
+
+  /** Keeps the shown address current (people change their Google email). */
+  updateIdentityEmail(provider: string, subject: string, email: string | null) {
+    this.db.prepare("UPDATE identities SET email = ? WHERE provider = ? AND subject = ?").run(email, provider, subject);
+  }
+
+  removeIdentity(userId: string, provider: string): boolean {
+    return this.db.prepare("DELETE FROM identities WHERE user_id = ? AND provider = ?").run(userId, provider).changes > 0;
+  }
+
+  putOAuthState(stateHash: string, s: OAuthState, ttlMs: number) {
+    const now = Date.now();
+    this.db.prepare("DELETE FROM oauth_states WHERE expires_at < ?").run(now);
+    this.db
+      .prepare(
+        "INSERT INTO oauth_states (state_hash, provider, code_verifier, nonce, return_to, link_user_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(stateHash, s.provider, s.codeVerifier, s.nonce, s.returnTo, s.linkUserId, now + ttlMs);
+  }
+
+  /** Returns and removes the state (each can be used once), or undefined if unknown or expired. */
+  takeOAuthState(stateHash: string): OAuthState | undefined {
+    const r = this.db.prepare("DELETE FROM oauth_states WHERE state_hash = ? RETURNING *").get(stateHash) as any;
+    if (!r || r.expires_at < Date.now()) return undefined;
+    return { provider: r.provider, codeVerifier: r.code_verifier, nonce: r.nonce, returnTo: r.return_to, linkUserId: r.link_user_id };
+  }
+
+  putLoginCode(codeHash: string, userId: string, ttlMs: number) {
+    const now = Date.now();
+    this.db.prepare("DELETE FROM login_codes WHERE expires_at < ?").run(now);
+    this.db.prepare("INSERT INTO login_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)").run(codeHash, userId, now + ttlMs);
+  }
+
+  /** Single use: the code is gone after this, whether or not it had expired. */
+  takeLoginCode(codeHash: string): string | undefined {
+    const r = this.db.prepare("DELETE FROM login_codes WHERE code_hash = ? RETURNING user_id, expires_at").get(codeHash) as any;
+    return r && r.expires_at >= Date.now() ? r.user_id : undefined;
   }
 
   /** Signs out every device except the one making the request. */

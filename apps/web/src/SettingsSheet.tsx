@@ -2,12 +2,20 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { confirmDialog } from "./ui";
+import { GoogleLogo } from "./icons";
 import {
   type AccountUser,
+  type Confirmation,
   type ConnectorInfo,
+  type LinkedIdentity,
+  type ProviderInfo,
   authConfig,
   changePassword,
-  currentUser,
+  currentAccount,
+  providerSignInAvailable,
+  sendConfirmCode,
+  startProviderSignIn,
+  unlinkProvider,
   resendEmailCode,
   setEmail,
   verifyEmail,
@@ -57,14 +65,14 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
                 </span>
                 <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} />
               </label>
-              {!s.appleAccount && (
+              {s.appleAccount ? (
                 <>
-                  <EmailSection />
-                  <PasswordForm />
+                  <SignOutButton onDone={onClose} />
+                  <DeleteAppleAccount onDone={onClose} />
                 </>
+              ) : (
+                <AccountDetails onDone={onClose} />
               )}
-              <SignOutButton onDone={onClose} />
-              {s.appleAccount ? <DeleteAppleAccount onDone={onClose} /> : <DeleteAccount onDone={onClose} />}
             </>
           ) : (
             <>
@@ -166,11 +174,102 @@ function SignOutButton({ onDone }: { onDone: () => void }) {
   );
 }
 
-function DeleteAccount({ onDone }: { onDone: () => void }) {
+interface AccountState {
+  user: AccountUser;
+  identities: LinkedIdentity[];
+  emailOn: boolean;
+  providers: ProviderInfo[];
+}
+
+/** Email, password, sign-in methods and account deletion: everything that needs the account's details. */
+function AccountDetails({ onDone }: { onDone: () => void }) {
+  const [account, setAccount] = useState<AccountState | null>(null);
+  const load = async () => {
+    const [{ user, identities }, config] = await Promise.all([
+      currentAccount(),
+      authConfig(settings.get().serverUrl).catch(() => ({ email: false, providers: [] as ProviderInfo[] })),
+    ]);
+    setAccount({ user, identities, emailOn: !!config.email, providers: config.providers ?? [] });
+  };
+  useEffect(() => {
+    load().catch(() => {});
+  }, []);
+  const setUser = (user: AccountUser) => setAccount((a) => (a ? { ...a, user } : a));
+
+  return (
+    <>
+      {account && <EmailSection account={account} setUser={setUser} />}
+      {account && <SignInMethods account={account} reload={load} />}
+      <PasswordForm user={account?.user ?? null} onSet={() => load().catch(() => {})} />
+      <SignOutButton onDone={onDone} />
+      <DeleteAccount account={account} onDone={onDone} />
+    </>
+  );
+}
+
+/**
+ * Confirms a sensitive change. With a password: the password. Without one (a Google account):
+ * an optional code emailed to the verified address; the server also accepts a sign-in from the last
+ * few minutes, and says what to do otherwise.
+ */
+function ConfirmField({ account, label, onChange }: { account: AccountState | null; label: string; onChange: (c: Confirmation) => void }) {
+  const [value, setValue] = useState("");
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState("");
+  const user = account?.user;
+  if (!user || user.hasPassword) {
+    return (
+      <label className="field">
+        <span>{label}</span>
+        <input
+          type="password"
+          autoComplete="current-password"
+          required
+          value={value}
+          onChange={(e) => (setValue(e.target.value), onChange({ password: e.target.value }))}
+        />
+      </label>
+    );
+  }
+  if (!account.emailOn || !user.email || !user.emailVerified) return null;
+  if (!sent) {
+    return (
+      <div className="field">
+        <span>To confirm it's you, we can email a code to {user.email}.</span>
+        <div className="row-buttons start">
+          <button
+            type="button"
+            className="text-btn"
+            onClick={() => sendConfirmCode().then(() => setSent(true), (err) => setError(describeError(err)))}
+          >
+            Email Me a Code
+          </button>
+        </div>
+        {error && <p className="error">{error}</p>}
+      </div>
+    );
+  }
+  return (
+    <label className="field">
+      <span>Code from the email to {user.email}</span>
+      <input
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        required
+        value={value}
+        onChange={(e) => (setValue(e.target.value), onChange({ code: e.target.value }))}
+        autoFocus
+      />
+    </label>
+  );
+}
+
+function DeleteAccount({ account, onDone }: { account: AccountState | null; onDone: () => void }) {
   const [open, setOpen] = useState(false);
-  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState<Confirmation>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const needsPassword = !account || account.user.hasPassword;
 
   if (!open) {
     return (
@@ -194,7 +293,7 @@ function DeleteAccount({ onDone }: { onDone: () => void }) {
         setBusy(true);
         setError("");
         try {
-          await deleteAccount({ password });
+          await deleteAccount(confirm);
           onDone();
         } catch (err) {
           setError(describeError(err));
@@ -207,16 +306,13 @@ function DeleteAccount({ onDone }: { onDone: () => void }) {
         devices. Claude and ChatGPT lose access too. This can't be undone.
       </p>
       <input type="text" name="username" autoComplete="username" value={settings.get().username} readOnly hidden />
-      <label className="field">
-        <span>Enter your password to confirm</span>
-        <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-      </label>
+      <ConfirmField account={account} label="Enter your password to confirm" onChange={setConfirm} />
       {error && <p className="error">{error}</p>}
       <div className="row-buttons">
         <button type="button" className="text-btn" onClick={() => setOpen(false)}>
           Cancel
         </button>
-        <button className="primary-btn small destructive" disabled={busy || !password}>
+        <button className="primary-btn small destructive" disabled={busy || (needsPassword && !("password" in confirm && confirm.password))}>
           {busy ? "Deleting…" : "Delete Account"}
         </button>
       </div>
@@ -283,24 +379,16 @@ function DeleteAppleAccount({ onDone }: { onDone: () => void }) {
 }
 
 /** The account's email: add one, verify it with the emailed code, or change it. */
-function EmailSection() {
-  const [user, setUser] = useState<AccountUser | null>(null);
-  const [emailOn, setEmailOn] = useState(false);
+function EmailSection({ account, setUser }: { account: AccountState; setUser: (u: AccountUser) => void }) {
+  const { user, emailOn } = account;
   const [editing, setEditing] = useState(false);
   const [address, setAddress] = useState("");
-  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState<Confirmation>({});
   const [code, setCode] = useState("");
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    currentUser().then(setUser).catch(() => {});
-    authConfig(settings.get().serverUrl)
-      .then((c) => setEmailOn(!!c.email))
-      .catch(() => {});
-  }, []);
-
-  if (!user || !emailOn) return null;
+  if (!emailOn) return null;
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -331,10 +419,10 @@ function EmailSection() {
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
-            const u = await setEmail(address, password);
+            const u = await setEmail(address, confirm);
             setUser(u);
             setEditing(false);
-            setPassword("");
+            setConfirm({});
             setCode("");
             setStatus(u.emailVerified ? null : { ok: true, text: `We sent a 6-digit code to ${u.email}.` });
           });
@@ -345,10 +433,7 @@ function EmailSection() {
           <span>{user.email ? "New email" : "Email"}</span>
           <input type="email" autoComplete="email" required value={address} onChange={(e) => setAddress(e.target.value)} autoFocus />
         </label>
-        <label className="field">
-          <span>Your password</span>
-          <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
+        <ConfirmField account={account} label="Your password" onChange={setConfirm} />
         {status && <p className={status.ok ? "success" : "error"}>{status.text}</p>}
         <div className="row-buttons">
           <button type="button" className="text-btn" onClick={() => (setEditing(false), setStatus(null))}>
@@ -417,17 +502,86 @@ function EmailSection() {
   );
 }
 
-function PasswordForm() {
+/** Google (and later Apple / Microsoft) accounts that can sign in to this one. */
+function SignInMethods({ account, reload }: { account: AccountState; reload: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const canConnect = providerSignInAvailable ? account.providers : [];
+  const names = new Map(account.providers.map((p) => [p.id, p.name]));
+  if (!account.identities.length && !canConnect.length) return null;
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="email-box">
+      {account.identities.map((i) => {
+        const name = names.get(i.provider) ?? i.provider;
+        return (
+          <div key={i.provider} className="identity-row">
+            {i.provider === "google" && <GoogleLogo />}
+            <span className="grow">
+              {name}
+              {i.email && <span className="muted"> · {i.email}</span>}
+            </span>
+            <button
+              className="text-btn danger"
+              disabled={busy}
+              onClick={async () => {
+                const ok = await confirmDialog({
+                  title: `Remove ${name} sign-in?`,
+                  message: `You won't be able to sign in to this account with ${name} any more.`,
+                  confirmLabel: "Remove",
+                  destructive: true,
+                });
+                if (ok) await run(async () => (await unlinkProvider(i.provider), await reload()));
+              }}
+            >
+              Remove
+            </button>
+          </div>
+        );
+      })}
+      {canConnect
+        .filter((p) => !account.identities.some((i) => i.provider === p.id))
+        .map((p) => (
+          <button
+            key={p.id}
+            className="provider-btn"
+            disabled={busy}
+            onClick={() => void run(() => startProviderSignIn(settings.get().serverUrl, p.id, true))}
+          >
+            {p.id === "google" && <GoogleLogo />}
+            Connect {p.name}
+          </button>
+        ))}
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+/** Changes the password, or adds one to an account made with Google. */
+function PasswordForm({ user, onSet }: { user: AccountUser | null; onSet: () => void }) {
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const hasPassword = user?.hasPassword ?? true;
 
   if (!open) {
     return (
       <button className="text-btn" onClick={() => setOpen(true)}>
-        Change Password…
+        {hasPassword ? "Change Password…" : "Set a Password…"}
       </button>
     );
   }
@@ -440,9 +594,15 @@ function PasswordForm() {
         setStatus(null);
         try {
           await changePassword(current, next);
-          setStatus({ ok: true, text: "Password changed. Your other devices have been signed out." });
+          setStatus({
+            ok: true,
+            text: hasPassword
+              ? "Password changed. Your other devices have been signed out."
+              : "Password set. You can now sign in with it too. Your other devices have been signed out.",
+          });
           setCurrent("");
           setNext("");
+          if (!hasPassword) onSet();
         } catch (err) {
           setStatus({ ok: false, text: describeError(err) });
         } finally {
@@ -452,10 +612,12 @@ function PasswordForm() {
     >
       {/* Hidden username lets password managers update the right saved login. */}
       <input type="text" name="username" autoComplete="username" value={settings.get().username} readOnly hidden />
-      <label className="field">
-        <span>Current password</span>
-        <input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
-      </label>
+      {hasPassword && (
+        <label className="field">
+          <span>Current password</span>
+          <input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+        </label>
+      )}
       <label className="field">
         <span>New password</span>
         <input type="password" autoComplete="new-password" required minLength={8} value={next} onChange={(e) => setNext(e.target.value)} />
@@ -467,7 +629,7 @@ function PasswordForm() {
           Cancel
         </button>
         <button className="primary-btn small" disabled={busy}>
-          {busy ? "Saving…" : "Change Password"}
+          {busy ? "Saving…" : hasPassword ? "Change Password" : "Set Password"}
         </button>
       </div>
     </form>

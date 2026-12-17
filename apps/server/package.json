@@ -12,7 +12,9 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@quill/shared": "*",
+    "arctic": "^3.7.0",
     "express": "^5.3.0",
+    "jose": "^6.3.1",
     "tsx": "^4.23.15",
     "zod": "^3.25.0"
   },

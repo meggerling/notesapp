@@ -1829,6 +1829,45 @@ i.glyph {
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
+.provider-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.provider-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--text);
+  font-weight: 600;
+}
+.provider-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.provider-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.identity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  margin: 6px 0;
+}
+.identity-row .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .link-btn {
   color: var(--accent);
   font-weight: 500;
