@@ -4793,3 +4793,51 @@ li[data-armed] .row-act.move {
   color: var(--accent);
   font-weight: 600;
 }
+
+/* Item menu: Sort List panel */
+.menu-sort-state {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.item-menu > button.menu-back {
+  font-weight: 600;
+  justify-content: flex-start;
+  margin-bottom: 2px;
+}
+.item-menu .switch {
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--line);
+  position: relative;
+  transition: background 0.15s;
+}
+.item-menu .switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s;
+}
+.item-menu .switch.on {
+  background: var(--accent);
+}
+.item-menu .switch.on::after {
+  transform: translateX(14px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .item-menu .switch,
+  .item-menu .switch::after {
+    transition: none;
+  }
+}

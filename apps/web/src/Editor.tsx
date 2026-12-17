@@ -16,6 +16,8 @@ import {
   LIST_KINDS,
   LIST_KIND_NAMES,
   ListTools,
+  SORT_MODES,
+  listAutoSort,
   REMOTE,
   checklistAt,
   checklistCounts,
@@ -936,6 +938,7 @@ const KIND_ICONS: Record<ListKind, (p: React.SVGProps<SVGSVGElement>) => React.R
  */
 function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
   const { ref, style } = usePopup(anchor, onClose, editor);
+  const [sorting, setSorting] = useState(false);
 
   const node = editor.state.doc.nodeAt(pos);
   const item = node ? findItem(editor.state.doc, 0, pos) : null;
@@ -951,6 +954,56 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
     fn();
   };
   const ch = () => editor.chain().focus();
+  const auto = listAutoSort(item.list);
+  // A list kept in an order of its own (not just by flag) can't be rearranged by hand.
+  const fixed = !!auto && auto !== "priority";
+
+  if (sorting) {
+    const last = item.list.attrs.sortBy as string | null;
+    return (
+      <div className="item-menu editor-popup" ref={ref} style={style} role="menu" aria-label="Sort list">
+        <button role="menuitem" className="menu-back" onClick={() => setSorting(false)}>
+          <span className="menu-with-swatch">
+            <I.Chevron width={16} height={16} style={{ transform: "rotate(90deg)" }} />
+            Sort List
+          </span>
+        </button>
+        <button
+          role="menuitemcheckbox"
+          aria-checked={!!auto}
+          onClick={act(() => ch().setListAutoSort(!auto, pos).run())}
+          title="Keep this list in order as items are added, edited, flagged or checked"
+        >
+          Keep Sorted
+          <i className={"switch" + (auto ? " on" : "")} aria-hidden="true" />
+        </button>
+        <div className="menu-caption">{auto ? "Keep sorted by" : "Sort once by"}</div>
+        {SORT_MODES.map(({ mode, label }) => {
+          const on = auto ? auto === mode : last === mode;
+          return (
+            <button
+              key={mode}
+              role={auto ? "menuitemradio" : "menuitem"}
+              aria-checked={auto ? on : undefined}
+              onClick={act(() => (auto ? ch().setListAutoSort(true, pos, mode).run() : ch().sortList(mode, pos).run()))}
+            >
+              {label}
+              {on && <I.Check className="menu-check" width={16} height={16} />}
+            </button>
+          );
+        })}
+        {!auto && (
+          <button role="menuitem" disabled={!editor.can().reverseList(pos)} onClick={act(() => ch().reverseList(pos).run())}>
+            Reverse Order
+          </button>
+        )}
+        <p className="menu-hint">
+          Flagged items stay on top{settings.get().sinkChecked ? " and checked items at the bottom" : ""}; the rest sort
+          within. Sub-items move with their item.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="item-menu editor-popup" ref={ref} style={style} role="menu" aria-label="Item options">
@@ -1012,7 +1065,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       )}
       <button
         role="menuitem"
-        disabled={!editor.can().moveListItem("top", pos)}
+        disabled={fixed || !editor.can().moveListItem("top", pos)}
         data-command="list.move.top"
         onClick={act(() => ch().moveListItem("top", pos).run())}
       >
@@ -1020,7 +1073,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       </button>
       <button
         role="menuitem"
-        disabled={!editor.can().moveListItem("bottom", pos)}
+        disabled={fixed || !editor.can().moveListItem("bottom", pos)}
         data-command="list.move.bottom"
         onClick={act(() => ch().moveListItem("bottom", pos).run())}
       >
@@ -1038,6 +1091,13 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         onClick={act(() => ch().setItemKind(node.type.name === "taskItem" ? "bullet" : "task", pos).run())}
       >
         {node.type.name === "taskItem" ? "Turn into Bullet" : "Turn into Checkbox"}
+      </button>
+      <button role="menuitem" aria-haspopup="menu" onClick={() => setSorting(true)}>
+        Sort List…
+        <span className="menu-sort-state">
+          {auto ? `Auto · ${SORT_MODES.find((m) => m.mode === auto)?.label}` : ""}
+          <I.Chevron width={14} height={14} style={{ transform: "rotate(-90deg)" }} />
+        </span>
       </button>
       <button
         role="menuitem"

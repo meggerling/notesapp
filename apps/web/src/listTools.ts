@@ -8,6 +8,9 @@
  *  - Typing "- ", "1. " or "[ ] " in a one-item list turns it into that kind; pasting lines into a list makes
  *    an item of each, and pasting Markdown elsewhere makes rich text; ⌘-click on a checkbox toggles them all.
  *  - The checked items at the bottom of a checklist can fold into one "7 completed" row (per device).
+ *  - Sorting a list once (A–Z, recently edited, newest…) or keeping it sorted. Items carry when they were
+ *    made and last edited (data-created / data-updated, ms since 1970); a list kept sorted carries
+ *    data-sort and data-sort-auto.
  *  - Select Multiple (multiSelect.ts): commands that act on several items wherever they are (flag, nest,
  *    move out, change kind, delete, move elsewhere), for the picked items or the items a selection touches.
  * The drag handle and the touch gestures are in listHandle.ts.
@@ -30,6 +33,19 @@ export type ListKind = "bullets" | "numbered" | "checklist" | "plain";
 export const ITEM_TYPES = new Set(["listItem", "taskItem"]);
 export const LIST_TYPES = new Set(["bulletList", "orderedList", "taskList"]);
 export const RANK: Record<string, number> = { red: 0, yellow: 1, green: 2 };
+
+/** Ways to sort a list. Flagged (and, if set, checked) items always keep their place in the order. */
+export type SortMode = "priority" | "alpha" | "alpha-desc" | "edited" | "edited-old" | "newest" | "oldest";
+export const SORT_MODES: { mode: SortMode; label: string }[] = [
+  { mode: "priority", label: "Priority" },
+  { mode: "alpha", label: "A → Z" },
+  { mode: "alpha-desc", label: "Z → A" },
+  { mode: "edited", label: "Recently Edited" },
+  { mode: "edited-old", label: "Least Recently Edited" },
+  { mode: "newest", label: "Newest First" },
+  { mode: "oldest", label: "Oldest First" },
+];
+const isSortMode = (v: unknown): v is SortMode => SORT_MODES.some((m) => m.mode === v);
 export const LIST_KINDS: ListKind[] = ["bullets", "numbered", "checklist", "plain"];
 export const LIST_KIND_NAMES: Record<ListKind, string> = {
   bullets: "Bulleted List",
@@ -98,6 +114,12 @@ declare module "@tiptap/core" {
       deleteItems: (positions: number[]) => ReturnType;
       /** Makes every list item at `positions` a bullet or a checkbox. */
       setItemsKind: (kind: "bullet" | "task", positions: number[]) => ReturnType;
+      /** Sort, once, the list holding the item at `pos` (its own level; sub-items go along). */
+      sortList: (mode: SortMode, pos: number) => ReturnType;
+      /** Reverse the order of the list holding the item at `pos` (flagged items stay on top). */
+      reverseList: (pos: number) => ReturnType;
+      /** Keep (or stop keeping) the list holding the item at `pos` sorted by `mode` (default: its last one). */
+      setListAutoSort: (on: boolean, pos: number, mode?: SortMode) => ReturnType;
     };
   }
 }
@@ -240,6 +262,64 @@ export function sortKey(node: PMNode, sinkChecked: boolean): number {
   return (sinkChecked && node.attrs.checked ? 4 : 0) + p;
 }
 
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const ownText = (n: PMNode) => n.firstChild?.textContent.trim() ?? "";
+const made = (n: PMNode) => Number(n.attrs.created) || 0;
+const edited = (n: PMNode) => Number(n.attrs.updated) || made(n);
+
+/** How two items compare under `mode` (0: no preference, so they keep their order). */
+function compareBy(mode: SortMode | null): (a: PMNode, b: PMNode) => number {
+  const alpha = (dir: 1 | -1) => (a: PMNode, b: PMNode) => {
+    const x = ownText(a);
+    const y = ownText(b);
+    if (!x !== !y) return x ? -1 : 1; // empty items last either way
+    return dir * collator.compare(x, y);
+  };
+  switch (mode) {
+    case "alpha":
+      return alpha(1);
+    case "alpha-desc":
+      return alpha(-1);
+    case "edited":
+      return (a, b) => edited(b) - edited(a);
+    case "edited-old":
+      return (a, b) => edited(a) - edited(b);
+    case "newest":
+      return (a, b) => made(b) - made(a);
+    case "oldest":
+      return (a, b) => made(a) - made(b);
+    default:
+      return () => 0;
+  }
+}
+
+/** The mode a list is kept sorted by, or null if it isn't. */
+export function listAutoSort(list: PMNode): SortMode | null {
+  return list.attrs.autoSort ? (isSortMode(list.attrs.sortBy) ? list.attrs.sortBy : "priority") : null;
+}
+
+/** The order (old indices) the list's items should be in: by flag/check group, then `mode`. */
+function sortedOrder(list: PMNode, sinkChecked: boolean, mode: SortMode | null): number[] {
+  const items = children(list);
+  const keys = items.map((c) => sortKey(c, sinkChecked));
+  const cmp = compareBy(mode);
+  return items.map((_, i) => i).sort((a, b) => keys[a] - keys[b] || cmp(items[a], items[b]) || a - b);
+}
+
+const inOrder = (order: number[]) => order.every((v, i) => v === i);
+
+/** Whether the cursor (`head`) is in the own text of one of the items of the list at `pos`. */
+function typingIn(list: PMNode, pos: number, head: number): boolean {
+  let inside = false;
+  let p = pos + 1;
+  list.forEach((item) => {
+    const ownEnd = p + 1 + (item.firstChild?.nodeSize ?? 0);
+    if (head > p && head < ownEnd) inside = true;
+    p += item.nodeSize;
+  });
+  return inside;
+}
+
 function children(node: PMNode): PMNode[] {
   const out: PMNode[] = [];
   node.forEach((c) => out.push(c));
@@ -341,7 +421,7 @@ function convertItem(tr: Transaction, item: ItemRef, to: "listItem" | "taskItem"
   const itemType = schema.nodes[to];
   const listType = schema.nodes[to === "taskItem" ? "taskList" : "bulletList"];
   if (!itemType || !listType) return false;
-  const attrs = to === "taskItem" ? { checked: false, priority: item.node.attrs.priority } : { priority: item.node.attrs.priority };
+  const attrs = { ...keptAttrs(item.node), ...(to === "taskItem" ? { checked: false } : {}) };
   const converted = itemType.createChecked(attrs, item.node.content);
   const items = children(item.list);
   const before = items.slice(0, item.index);
@@ -368,6 +448,11 @@ function convertItem(tr: Transaction, item: ItemRef, to: "listItem" | "taskItem"
   });
   if (inside) tr.setSelection(TextSelection.create(tr.doc, newItemPos + (sel.anchor - item.pos), newItemPos + (sel.head - item.pos)));
   return true;
+}
+
+/** What an item keeps when it becomes the other kind: its flag and its times. */
+function keptAttrs(n: PMNode) {
+  return { priority: n.attrs.priority, created: n.attrs.created, updated: n.attrs.updated };
 }
 
 /** The list item holding `item`, when `item` is a sub-item; null for a top-level list. */
@@ -412,17 +497,19 @@ function moveBlock(tr: Transaction | null, b: Block, dir: MoveDir, sink: boolean
   return true;
 }
 
-/** Sorts every list in the document that is out of order. True if anything moved. */
-function sortAllLists(tr: Transaction, sinkChecked: boolean): boolean {
+/**
+ * Sorts every list in the document that is out of order: by flag (and check) group, and lists kept sorted
+ * by their mode too. Lists `skip` says to leave alone are left as they are. True if anything moved.
+ */
+function sortAllLists(tr: Transaction, sinkChecked: boolean, skip?: (list: PMNode, pos: number) => boolean): boolean {
   let moved = false;
   for (let guard = 0; guard < 200; guard++) {
     let found: { pos: number; order: number[] } | null = null;
     tr.doc.descendants((node, pos) => {
       if (found) return false;
       if (!LIST_TYPES.has(node.type.name)) return true;
-      const keys = children(node).map((c) => sortKey(c, sinkChecked));
-      if (keys.every((k, i) => i === 0 || keys[i - 1] <= k)) return true;
-      const order = keys.map((_, i) => i).sort((a, b) => keys[a] - keys[b] || a - b);
+      const order = sortedOrder(node, sinkChecked, listAutoSort(node));
+      if (inOrder(order) || skip?.(node, pos)) return true;
       found = { pos, order };
       return false;
     });
@@ -766,7 +853,7 @@ export function moveItemsTo(tr: Transaction, positions: number[], listPos: numbe
     moved = top.map((p) => {
       const n = doc.nodeAt(p)!;
       if (n.type === itemType) return n;
-      const attrs = itemType.name === "taskItem" ? { checked: false, priority: n.attrs.priority } : { priority: n.attrs.priority };
+      const attrs = { ...keptAttrs(n), ...(itemType.name === "taskItem" ? { checked: false } : {}) };
       return itemType.createChecked(attrs, n.content);
     });
   } catch {
@@ -805,7 +892,35 @@ export const ListTools = Extension.create<ListToolsOptions>({
   },
 
   addGlobalAttributes() {
+    const time = (name: string) => ({
+      default: null,
+      keepOnSplit: false, // the new item from Enter is new
+      parseHTML: (el: HTMLElement) => {
+        const n = Number(el.getAttribute(`data-${name}`));
+        return Number.isFinite(n) && n > 0 ? n : null;
+      },
+      renderHTML: (attrs: Record<string, unknown>) => (attrs[name] ? { [`data-${name}`]: String(attrs[name]) } : {}),
+    });
     return [
+      { types: [...ITEM_TYPES], attributes: { created: time("created"), updated: time("updated") } },
+      {
+        types: [...LIST_TYPES],
+        attributes: {
+          sortBy: {
+            default: null,
+            parseHTML: (el) => {
+              const v = el.getAttribute("data-sort");
+              return isSortMode(v) ? v : null;
+            },
+            renderHTML: (attrs) => (attrs.sortBy ? { "data-sort": attrs.sortBy } : {}),
+          },
+          autoSort: {
+            default: false,
+            parseHTML: (el) => el.hasAttribute("data-sort-auto"),
+            renderHTML: (attrs) => (attrs.autoSort ? { "data-sort-auto": "" } : {}),
+          },
+        },
+      },
       {
         types: [...ITEM_TYPES],
         attributes: {
@@ -869,7 +984,9 @@ export const ListTools = Extension.create<ListToolsOptions>({
         (dir, pos) =>
         ({ tr, state, dispatch }) => {
           const b = selectedBlock(state, pos);
-          if (!b || !moveBlock(dispatch ? tr : null, b, dir, sink())) return false;
+          // A list kept in an order of its own (not just by flag) can't be rearranged by hand.
+          const auto = b && listAutoSort(b.list);
+          if (!b || (auto && auto !== "priority") || !moveBlock(dispatch ? tr : null, b, dir, sink())) return false;
           if (dispatch) tr.scrollIntoView();
           return true;
         },
@@ -1096,6 +1213,49 @@ export const ListTools = Extension.create<ListToolsOptions>({
           }
           return true;
         },
+      sortList:
+        (mode, pos) =>
+        ({ tr, dispatch }) => {
+          const item = findItem(tr.doc, tr.selection.from, pos);
+          if (!item) return false;
+          if (dispatch) {
+            const order = sortedOrder(item.list, sink(), mode);
+            if (!inOrder(order)) reorderList(tr, item.listPos, order);
+            tr.setNodeAttribute(item.listPos, "sortBy", mode);
+          }
+          return true;
+        },
+      reverseList:
+        (pos) =>
+        ({ tr, dispatch }) => {
+          const item = findItem(tr.doc, tr.selection.from, pos);
+          if (!item || item.list.childCount < 2 || listAutoSort(item.list)) return false;
+          if (dispatch) {
+            const items = children(item.list);
+            const keys = items.map((c) => sortKey(c, sink()));
+            reorderList(
+              tr,
+              item.listPos,
+              items.map((_, i) => i).sort((a, b) => keys[a] - keys[b] || b - a),
+            );
+          }
+          return true;
+        },
+      setListAutoSort:
+        (on, pos, mode) =>
+        ({ tr, dispatch }) => {
+          const item = findItem(tr.doc, tr.selection.from, pos);
+          if (!item) return false;
+          if (dispatch) {
+            const by = mode ?? (isSortMode(item.list.attrs.sortBy) ? item.list.attrs.sortBy : "priority");
+            tr.setNodeMarkup(item.listPos, undefined, { ...item.list.attrs, autoSort: on, sortBy: by });
+            if (on) {
+              const order = sortedOrder(tr.doc.nodeAt(item.listPos)!, sink(), by);
+              if (!inOrder(order)) reorderList(tr, item.listPos, order);
+            }
+          }
+          return true;
+        },
       nestUnderList:
         () =>
         ({ tr, dispatch }) => {
@@ -1231,12 +1391,19 @@ export const ListTools = Extension.create<ListToolsOptions>({
         key: new PluginKey("listSort"),
         appendTransaction: (trs, oldState, newState) => {
           const changed = trs.some((t) => t.docChanged);
-          if (!changed) return null;
-          const local = trs.some((t) => t.docChanged && !t.getMeta("preventUpdate") && !t.getMeta(REMOTE));
+          // A list kept sorted waits while an item of it is typed in (an item jumping away mid-word would
+          // be jarring): it falls into place once the cursor leaves the item.
+          const moved = trs.some((t) => t.selectionSet && !t.getMeta("preventUpdate"));
+          if (!changed && !moved) return null;
+          const local = trs.some((t) => (t.docChanged || t.selectionSet) && !t.getMeta("preventUpdate") && !t.getMeta(REMOTE));
           let tr: Transaction | null = null;
           if (local) {
             const sorting = newState.tr;
-            if (sortAllLists(sorting, opts.sinkChecked())) tr = sorting.setMeta("listSort", true);
+            const head = newState.selection.head;
+            // (A cursor that only moved re-sorts just the lists kept sorted.)
+            const skip = (list: PMNode, pos: number) =>
+              (!changed && !listAutoSort(list)) || (!!listAutoSort(list) && typingIn(list, pos, head));
+            if (sortAllLists(sorting, opts.sinkChecked(), skip)) tr = sorting.setMeta("listSort", true);
             // Undo and redo put items back where they were, which needs no animation.
             const undoing = trs.some((t) => t.getMeta("history$"));
             if (!undoing && checkedCount(newState.doc) > checkedCount(oldState.doc)) haptic.success();
@@ -1372,6 +1539,65 @@ export const ListTools = Extension.create<ListToolsOptions>({
         },
       }),
 
+      // Note when each item was made and last edited (its own text, or its checkbox). The item being typed
+      // in is stamped once the cursor leaves it: changing its attributes redraws it, and redrawing it under
+      // every keystroke would stop typed shortcuts ("- ", "[ ] ") from working in it. (Lists kept sorted
+      // wait for the cursor to leave too, so they see the time in time.)
+      new Plugin<number | null>({
+        key: stampKey,
+        state: {
+          init: () => null,
+          apply: (tr, prev) => {
+            const meta = tr.getMeta(stampKey) as { pending: number | null } | undefined;
+            if (meta) return meta.pending;
+            if (prev === null) return null;
+            const m = tr.mapping.mapResult(prev, 1);
+            return m.deletedAfter ? null : m.pos;
+          },
+        },
+        appendTransaction: (trs, oldState, newState) => {
+          const edited = trs.some((t) => t.docChanged && !t.getMeta("preventUpdate") && !t.getMeta(REMOTE) && !t.getMeta(stampKey));
+          if (!edited && !trs.some((t) => t.selectionSet)) return null;
+          const head = newState.selection.head;
+          const typingAt = (node: PMNode, pos: number) => head > pos + 1 && head < pos + 1 + (node.firstChild?.nodeSize ?? 0);
+          const now = Date.now();
+          const tr = newState.tr;
+          const prevPending = stampKey.getState(newState) as number | null;
+          let pending = prevPending;
+          const stamp = (pos: number, node: PMNode) =>
+            tr.setNodeMarkup(pos, undefined, { ...node.attrs, created: node.attrs.created ?? now, updated: now });
+          if (edited) {
+            const before = new Map<PMNode, boolean>();
+            oldState.doc.descendants((node) => {
+              if (ITEM_TYPES.has(node.type.name) && node.firstChild) before.set(node.firstChild, !!node.attrs.checked);
+              return true;
+            });
+            newState.doc.descendants((node, pos) => {
+              if (!ITEM_TYPES.has(node.type.name)) return true;
+              const own = node.firstChild;
+              if (own && before.has(own) && before.get(own) === !!node.attrs.checked) return true;
+              // Its text changed while being typed in: later. (A new item, or a check, at once.)
+              if (node.attrs.created && own && !before.has(own) && typingAt(node, pos)) pending = pos;
+              else stamp(pos, node);
+              return true;
+            });
+          }
+          // The item typed in earlier, now that the cursor has left it (or another item is being typed in).
+          if (prevPending !== null) {
+            const node = newState.doc.nodeAt(prevPending);
+            if (!node || !ITEM_TYPES.has(node.type.name)) {
+              if (pending === prevPending) pending = null;
+            } else if (pending !== prevPending || !typingAt(node, prevPending)) {
+              stamp(prevPending, node);
+              if (pending === prevPending) pending = null;
+            }
+          }
+          if (!tr.docChanged && pending === prevPending) return null;
+          tr.setMeta(stampKey, { pending });
+          return tr.docChanged ? tr : tr.setMeta("addToHistory", false);
+        },
+      }),
+
       new Plugin<DragState | null>({
         key: handleKey,
         // What's being moved (hidden while a lifted copy follows the pointer, or faded while the keyboard
@@ -1437,6 +1663,7 @@ export interface DragState extends DragRange {
 }
 
 export const handleKey = new PluginKey<DragState | null>("listHandle");
+const stampKey = new PluginKey<number | null>("listStamp");
 
 /** The document position of the list item rendered as `li`. */
 export function itemPosOf(view: EditorView, li: Element): number | null {
