@@ -17,6 +17,7 @@ import type { SlashItem } from "./slash";
 import { BLOCK_KIND_NAMES, blockAtPos, cursorKind, deleteBlockAt, duplicateAt, kindOf, moveBlockAt, turnBlockInto, type BlockKind } from "./blocks";
 import { normalizeHref, noteIdOf, openLink, shortHref } from "./links";
 import { haptic } from "./haptics";
+import { TABLE_DELETES, TABLE_HEADERS, TABLE_ROWS, cursorInTable, hasHeaderColumn, hasHeaderRow, tableAt } from "./tables";
 import { dueLabel, dueLongLabel, parseDue } from "@quill/shared";
 
 /** Each command's state (pressed, enabled), kept up to date as the editor changes. */
@@ -737,8 +738,10 @@ export function BlockMenu({ editor, pos, anchor, onClose }: { editor: TEditor; p
     fn();
   };
   const tr = (fn: Parameters<ReturnType<TEditor["chain"]>["command"]>[0]) => editor.chain().focus(undefined, { scrollIntoView: false }).command(fn).scrollIntoView().run();
+  const isTable = block.node.type.name === "table";
   return (
-    <div className="item-menu editor-popup" ref={ref} style={style} role="menu" aria-label="Block options">
+    <div className={"item-menu editor-popup" + (isTable ? " table-menu" : "")} ref={ref} style={style} role="menu" aria-label={isTable ? "Table options" : "Block options"}>
+      {isTable && <TableItems editor={editor} pos={pos} onClose={onClose} />}
       {kind && (
         <div className="kind-row wrap" role="group" aria-label="Turn into">
           {TURN_INTO.map((k) => (
@@ -782,20 +785,89 @@ export function BlockMenu({ editor, pos, anchor, onClose }: { editor: TEditor; p
           {folded ? "Expand Section" : "Collapse Section"} <kbd className="hide-touch">{keysOf(folded ? "section.expand" : "section.collapse")}</kbd>
         </button>
       )}
-      <div className="menu-sep" role="separator" />
-      <button
-        role="menuitem"
-        className="danger"
-        data-command="block.delete"
-        onClick={act(() => {
-          if (tr(({ tr }) => deleteBlockAt(tr, pos))) haptic.warning();
-        })}
-      >
-        Delete <kbd className="hide-touch">{keysOf("block.delete")}</kbd>
-      </button>
+      {/* A table has Delete Table at the top. */}
+      {!isTable && (
+        <>
+          <div className="menu-sep" role="separator" />
+          <button
+            role="menuitem"
+            className="danger"
+            data-command="block.delete"
+            onClick={act(() => {
+              if (tr(({ tr }) => deleteBlockAt(tr, pos))) haptic.warning();
+            })}
+          >
+            Delete <kbd className="hide-touch">{keysOf("block.delete")}</kbd>
+          </button>
+        </>
+      )}
       <p className="menu-hint">
-        Drag the handle to move · type <code>/</code> to turn a line into something else
+        {isTable ? (
+          <>
+            Tab goes to the next cell, and adds a row in the last one · drag a column's edge to widen it · drag the handle to
+            move the table
+          </>
+        ) : (
+          <>
+            Drag the handle to move · type <code>/</code> to turn a line into something else
+          </>
+        )}
       </p>
     </div>
+  );
+}
+
+/**
+ * The table's own options, at the top of its menu: rows and columns beside the cell holding the cursor (from
+ * the grip, with the cursor elsewhere, at the end: the last row and column), the header row and column, and
+ * deleting.
+ */
+function TableItems({ editor, pos, onClose }: { editor: TEditor; pos: number; onClose: () => void }) {
+  const table = tableAt(editor.state, pos);
+  if (!table) return null;
+  const { from } = editor.state.selection;
+  const inside = from > pos && from < pos + table.node.nodeSize;
+  const ctx = { ...currentContext(), editor };
+  // With the cursor elsewhere, what the commands could do once it's put in the last cell.
+  const possible = (id: string) =>
+    inside
+      ? isEnabled(command(id), ctx)
+      : id === "table.deleteRow"
+        ? table.node.childCount > 1
+        : id === "table.deleteColumn"
+          ? (table.node.firstChild?.childCount ?? 0) > 1
+          : true;
+  const choose = (id: string) => () => {
+    onClose();
+    editor
+      .chain()
+      .command(({ tr }) => cursorInTable(tr, pos))
+      .run();
+    if (run(id) && id.startsWith("table.delete")) haptic.warning();
+  };
+  const title = (id: string) => command(id).title as string;
+  const checked = { "table.headerRow": hasHeaderRow(table.node), "table.headerColumn": hasHeaderColumn(table.node) };
+  return (
+    <>
+      {TABLE_ROWS.map((id) => (
+        <button key={id} role="menuitem" data-command={id} disabled={!possible(id)} onClick={choose(id)}>
+          {title(id)}
+        </button>
+      ))}
+      <div className="menu-sep" role="separator" />
+      {TABLE_HEADERS.map((id) => (
+        <button key={id} role="menuitemcheckbox" aria-checked={checked[id]} data-command={id} onClick={choose(id)}>
+          {title(id)}
+          <I.Check width={15} height={15} className="check-mark" aria-hidden="true" />
+        </button>
+      ))}
+      <div className="menu-sep" role="separator" />
+      {TABLE_DELETES.map((id) => (
+        <button key={id} role="menuitem" className="danger" data-command={id} disabled={!possible(id)} onClick={choose(id)}>
+          {title(id)}
+        </button>
+      ))}
+      <div className="menu-sep" role="separator" />
+    </>
   );
 }

@@ -952,17 +952,19 @@ export const ListTools = Extension.create<ListToolsOptions>({
   addKeyboardShortcuts() {
     return {
       // Tab and Shift-Tab never leave the note (the browser would move the focus out of it): they nest or
-      // unnest the line when they can, and otherwise do nothing. (The slash, link and tag menus take Tab first.)
+      // unnest the line when they can, and otherwise do nothing. (The slash, link and tag menus take Tab
+      // first; in a table, the table does.)
       Tab: () => {
         const e = this.editor;
-        if (!e.isEditable || e.isActive("codeBlock")) return false;
+        // In a table, Tab goes to the next cell (tables.ts).
+        if (!e.isEditable || e.isActive("codeBlock") || e.isActive("table")) return false;
         if (findItem(e.state.doc, e.state.selection.from)) e.commands.indentItem();
         else e.commands.nestUnderList();
         return true;
       },
       "Shift-Tab": () => {
         const e = this.editor;
-        if (!e.isEditable || e.isActive("codeBlock")) return false;
+        if (!e.isEditable || e.isActive("codeBlock") || e.isActive("table")) return false;
         if (findItem(e.state.doc, e.state.selection.from)) e.commands.outdentListItem();
         return true;
       },

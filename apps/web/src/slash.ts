@@ -78,6 +78,16 @@ export const SLASH_ITEMS: SlashItem[] = [
     run: () => void run("insert.divider"),
   },
   {
+    id: "table",
+    title: "Table",
+    group: "Insert",
+    aliases: "grid rows columns cells spreadsheet |",
+    icon: I.Table,
+    command: "table.insert",
+    when: (e) => !inList(e) && !e.isActive("table"),
+    run: () => void run("table.insert"),
+  },
+  {
     id: "date",
     title: "Today’s Date",
     group: "Insert",

@@ -318,6 +318,42 @@ describe("sync", () => {
     await client.close();
   });
 
+  test("templates sync, survive older apps, and stay out of assistants' lists and searches", async () => {
+    const t = await signup("tempo");
+    const tpl = note({ body: "<h1>Standup {{date}}</h1><p>Yesterday, today, blockers #work</p>", template: true, updatedAt: 1000 });
+    const plain = note({ body: "<h1>Standup notes</h1><p>Shipped the gallery #work</p>", updatedAt: 1000 });
+    await push(t, [tpl, plain]);
+    const stored = async () => (await pull(t)).notes.find((n: Note) => n.id === tpl.id);
+    assert.equal((await stored()).template, true);
+    // An app from before templates edits it: it stays a template.
+    const { template: _, ...old } = tpl;
+    await push(t, [{ ...old, body: "<h1>Standup {{date}}</h1><p>Yesterday, today, blockers, kudos #work</p>", updatedAt: 2000 }]);
+    assert.equal((await stored()).template, true);
+    assert.match((await stored()).body, /kudos/);
+    // Its own notes are ordinary ones.
+    assert.equal((await pull(t)).notes.find((n: Note) => n.id === plain.id).template, false);
+
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const call = async (name: string, args: Record<string, unknown> = {}) => parse(await client.callTool({ name, arguments: args }));
+    assert.deepEqual(await call("list_templates"), [
+      { id: tpl.id, title: "Standup {{date}}", content: "# Standup {{date}}\n\nYesterday, today, blockers, kudos #work" },
+    ]);
+    const titles = (r: { title: string }[]) => r.map((n) => n.title);
+    assert.deepEqual(titles(await call("list_notes")), ["Standup notes"]);
+    assert.deepEqual(titles(await call("search_notes", { query: "standup" })), ["Standup notes"]);
+    assert.deepEqual(await call("list_tags"), [{ tag: "work", notes: 1 }]);
+    // A note started from it, with a table.
+    const made = await call("create_note", {
+      title: "Standup December 16",
+      content: "Yesterday, today, blockers\n\n| Who | Done |\n| --- | --- |\n| Ana | Gallery |",
+    });
+    assert.equal(made.created.template, undefined);
+    const read = await call("get_note", { id: made.created.id });
+    assert.equal(read.content, "# Standup December 16\n\nYesterday, today, blockers\n\n| Who | Done |\n| --- | --- |\n| Ana | Gallery |");
+    await client.close();
+  });
+
   test("users only ever see their own notes", async () => {
     const a = await signup("grace");
     const b = await signup("heidi");
@@ -391,7 +427,7 @@ describe("MCP", () => {
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(tools, [
       "create_folder", "create_note", "delete_note", "fetch", "get_note",
-      "list_folders", "list_notes", "list_tags", "search", "search_notes", "update_note",
+      "list_folders", "list_notes", "list_tags", "list_templates", "search", "search_notes", "update_note",
     ]);
 
     await client.callTool({ name: "create_folder", arguments: { name: "Recipes" } });

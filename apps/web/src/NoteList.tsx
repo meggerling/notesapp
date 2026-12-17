@@ -15,6 +15,7 @@ import { canDrag, endDrag, startDrag } from "./dnd";
 import { run } from "./commands";
 import { matchRanges, snippetAround } from "./search";
 import { noteMenuEntries, popupMenu } from "./desktopMenu";
+import { NotePreview } from "./notePreview";
 
 import { openFlags, statsOf } from "./stats";
 
@@ -137,6 +138,17 @@ export function NoteList(props: ListProps) {
     const letters = settings.get().singleKeys;
     const key = !letters && (e.key === "j" || e.key === "k") ? "" : e.key;
 
+    // In the gallery the arrows move across the grid; ← from the first card in a row goes to the sidebar.
+    if (view.gallery && !mod && current && /^Arrow/.test(key)) {
+      const to = gridNeighbor(rows, current, key);
+      e.preventDefault();
+      if (to) {
+        to.focus();
+        to.scrollIntoView({ block: "nearest" });
+        props.onPick(to.dataset.noteId!, e.shiftKey ? "range" : "cursor");
+      } else if (key === "ArrowLeft") focusPane("sidebar");
+      return;
+    }
     const next = mod ? null : nextRow(rows, current, key);
     if (next) {
       e.preventDefault();
@@ -182,7 +194,7 @@ export function NoteList(props: ListProps) {
   const list = (
     <div
       ref={ref}
-      className={"note-list" + (view.compact ? " compact" : "")}
+      className={"note-list" + (view.gallery ? " gallery-list" : view.compact ? " compact" : "")}
       role="listbox"
       aria-label={props.label}
       aria-multiselectable="true"
@@ -209,7 +221,15 @@ export function NoteList(props: ListProps) {
             </button>
           </h2>
           {!view.pinnedCollapsed &&
-            (view.compact ? (
+            (view.gallery ? (
+              <ul className="gallery" role="none">
+                {pinned.map((n) => (
+                  <li key={n.id} role="none">
+                    <GalleryCard {...rowProps(n)} time={dateOf(n)} />
+                  </li>
+                ))}
+              </ul>
+            ) : view.compact ? (
               <ul role="none">
                 {pinned.map((n) => (
                   <RowShell key={n.id} n={n} swiped={swiped?.id === n.id ? swiped.side : null} onChoose={(a) => choose(n.id, a)}>
@@ -235,13 +255,23 @@ export function NoteList(props: ListProps) {
               {g.name}
             </h2>
           )}
-          <ul role="none">
-            {g.notes.map((n) => (
-              <RowShell key={n.id} n={n} swiped={swiped?.id === n.id ? swiped.side : null} onChoose={(a) => choose(n.id, a)}>
-                <NoteRow {...rowProps(n)} time={dateOf(n)} />
-              </RowShell>
-            ))}
-          </ul>
+          {view.gallery ? (
+            <ul className="gallery" role="none">
+              {g.notes.map((n) => (
+                <li key={n.id} role="none">
+                  <GalleryCard {...rowProps(n)} time={dateOf(n)} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul role="none">
+              {g.notes.map((n) => (
+                <RowShell key={n.id} n={n} swiped={swiped?.id === n.id ? swiped.side : null} onChoose={(a) => choose(n.id, a)}>
+                  <NoteRow {...rowProps(n)} time={dateOf(n)} />
+                </RowShell>
+              ))}
+            </ul>
+          )}
         </section>
       ))}
     </div>
@@ -324,6 +354,58 @@ function NoteCard({ n, ...props }: RowProps) {
       <Facts n={n} showFolder={props.showFolder} folders={props.folders} compact />
     </button>
   );
+}
+
+/** A note in the gallery: its first lines on a little page, then its title, when, and the row's facts. */
+function GalleryCard({ n, time, ...props }: RowProps & { time: number }) {
+  const unread = isUnread(n, props.seen);
+  const { picked, ...option } = optionProps({ n, ...props });
+  const open = n.id === props.openId && !props.picked.size;
+  return (
+    <button className={"gallery-card" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
+      <span className="gc-page" aria-hidden="true">
+        <span className="gc-lines">
+          <NotePreview body={n.body} mark={(text) => <Highlighted text={text} terms={props.terms} />} />
+        </span>
+      </span>
+      <span className="gc-caption">
+        <span className="note-title">
+          {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
+          <Highlighted text={noteTitle(n.body)} terms={props.terms} />
+        </span>
+        <span className="note-time">{shortDate(time)}</span>
+        <Facts n={n} showFolder={props.showFolder} folders={props.folders} compact />
+      </span>
+      {n.dirty === 1 && !!settings.get().token && <span className="unsynced" title="Not yet synced" />}
+    </button>
+  );
+}
+
+/**
+ * The card an arrow key moves to in the gallery: the one before or after in the same row (left, right), or
+ * the nearest across in the row above or below (cards are found by where they are, so Pinned and the date
+ * groups are rows like any other). Null where there's none.
+ */
+function gridNeighbor(cards: HTMLElement[], current: HTMLElement, key: string): HTMLElement | null {
+  const i = cards.indexOf(current);
+  const at = cards.map((c) => c.getBoundingClientRect());
+  const here = at[i];
+  const sameRow = (j: number) => !!at[j] && Math.abs(at[j].top - here.top) < 4;
+  if (key === "ArrowLeft") return sameRow(i - 1) ? cards[i - 1] : null;
+  if (key === "ArrowRight") return sameRow(i + 1) ? cards[i + 1] : null;
+  const down = key === "ArrowDown";
+  if (!down && key !== "ArrowUp") return null;
+  // The nearest row in that direction, then the card in it nearest across.
+  const rowTops = at.map((r) => r.top).filter((t) => (down ? t > here.top + 4 : t < here.top - 4));
+  if (!rowTops.length) return null;
+  const top = down ? Math.min(...rowTops) : Math.max(...rowTops);
+  const mid = here.left + here.width / 2;
+  let best: number | null = null;
+  at.forEach((r, j) => {
+    if (Math.abs(r.top - top) >= 4) return;
+    if (best === null || Math.abs(r.left + r.width / 2 - mid) < Math.abs(at[best].left + at[best].width / 2 - mid)) best = j;
+  });
+  return best === null ? null : cards[best];
 }
 
 /** The row's footer: folder, checklist progress, the next due date, open flags and who wrote it. */

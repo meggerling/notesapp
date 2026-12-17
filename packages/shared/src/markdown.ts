@@ -3,10 +3,12 @@
 //
 // The round trip keeps everything the editor can hold: headings, paragraphs and blank lines, bold,
 // italic, underline, strikethrough, highlight, inline code, links, line breaks, quotes, code blocks,
-// dividers, and bullet, numbered and checklist items (nested, checked, flagged).
+// dividers, bullet, numbered and checklist items (nested, checked, flagged), and tables.
 //
 //   **bold**  *italic*  <u>underline</u>  ~~strike~~  ==highlight==  `code`  [text](https://…)
 //   > quote   ```lang fenced code```   ---   - [ ] 🔴 flagged item   1. numbered   line\⏎break
+//   | Name | Qty |  (a table: the first row is its header; a cell's lines are joined by <br>)
+//   | --- | --: |
 
 import { escapeHtml, PRIORITIES, PRIORITY_EMOJI, type Priority } from "./priority";
 import { DUE_EMOJI, isIsoDay } from "./dates";
@@ -244,6 +246,17 @@ function guardLineStart(line: string): string {
   return line;
 }
 
+/**
+ * A line of a paragraph that reads as a table's rule row ("--- | ---") would make the line above it a
+ * table: its pipes are escaped.
+ */
+function guardTableRule(md: string): string {
+  return md
+    .split("\\\n")
+    .map((line) => (hasPipe(line) && splitRow(line).every((c) => RULE_CELL.test(c)) ? line.replace(/(?<!\\)\|/g, "\\|") : line))
+    .join("\\\n");
+}
+
 interface ListCtx {
   kind: "ul" | "ol" | "task";
   n: number;
@@ -272,7 +285,7 @@ function blocksToMd(nodes: Node[], list?: ListCtx): string[] {
       case "p": {
         const md = inlineToMd(el.children);
         // An empty paragraph is a deliberate blank line.
-        out.push(md.trim() ? guardLineStart(md) : "");
+        out.push(md.trim() ? guardTableRule(guardLineStart(md)) : "");
         break;
       }
       case "h1":
@@ -318,13 +331,66 @@ function blocksToMd(nodes: Node[], list?: ListCtx): string[] {
         // An item outside a list: treat it as a bullet.
         out.push(itemToMd(el, list ?? { kind: "ul", n: 1 }));
         break;
+      case "table": {
+        const md = tableToMd(el);
+        if (md) out.push(md);
+        break;
+      }
       default:
-        // div, section, table…: their contents.
+        // div, section…: their contents.
         out.push(...blocksToMd(el.children, list));
     }
   }
   flushLoose();
   return out;
+}
+
+type Align = "left" | "center" | "right" | null;
+const alignOf = (cell: El | undefined): Align => {
+  const m = /text-align:\s*(left|center|right)/i.exec(cell?.attrs.style ?? "") ?? /^(left|center|right)$/i.exec(cell?.attrs.align ?? "");
+  return m ? (m[1].toLowerCase() as Align) : null;
+};
+
+/** A table's rows (in thead, tbody, tfoot or right in it), each a list of its cells. */
+function tableRows(table: El): El[][] {
+  const rows: El[][] = [];
+  const walk = (nodes: Node[]) => {
+    for (const n of nodes) {
+      if (typeof n === "string") continue;
+      if (n.tag === "tr") rows.push(n.children.filter((c): c is El => typeof c !== "string" && (c.tag === "td" || c.tag === "th")));
+      else if (n.tag === "thead" || n.tag === "tbody" || n.tag === "tfoot") walk(n.children);
+    }
+  };
+  walk(table.children);
+  return rows.filter((r) => r.length);
+}
+
+/** A cell as one line: its paragraphs (and line breaks) joined by <br>, with every pipe escaped. */
+function cellToMd(cell: El): string {
+  return joinBlocks(blocksToMd(cell.children))
+    .replace(/\\\n/g, "<br>")
+    .replace(/\n\n/g, "<br>")
+    .replace(/\n/g, "<br>")
+    .replace(/\|/g, "\\|");
+}
+
+/**
+ * A table as a pipe table. Its first row is the header when it's a header row; otherwise the header is
+ * left empty, which reads back as a table without one. Column alignment comes from the first row.
+ */
+function tableToMd(table: El): string {
+  const rows = tableRows(table);
+  if (!rows.length) return "";
+  const cols = Math.max(...rows.map((r) => r.length));
+  const line = (cells: string[]) => "| " + Array.from({ length: cols }, (_, i) => cells[i] ?? "").join(" | ") + " |";
+  const headed = rows[0].every((c) => c.tag === "th");
+  const header = headed ? rows[0].map(cellToMd) : [];
+  const body = (headed ? rows.slice(1) : rows).map((r) => line(r.map(cellToMd)));
+  const rule = Array.from({ length: cols }, (_, i) => {
+    const a = alignOf(rows[0][i]);
+    return a === "center" ? ":---:" : a === "right" ? "---:" : a === "left" ? ":---" : "---";
+  });
+  return [line(header), "| " + rule.join(" | ") + " |", ...body].join("\n");
 }
 
 function itemToMd(li: El, list: ListCtx): string {
@@ -678,6 +744,8 @@ function blocksHtml(lines: string[]): string {
       out.push(`<blockquote>${blocksHtml(quoted) || "<p></p>"}</blockquote>`);
     } else if (ITEM.test(line) && !RULE.test(line)) {
       i = listHtml(lines, i, out);
+    } else if (tableStarts(lines, i)) {
+      i = tableHtml(lines, i, out);
     } else {
       // A paragraph is one line; a line ending in a backslash or two spaces continues it after a break.
       let text = line.trim();
@@ -690,6 +758,60 @@ function blocksHtml(lines: string[]): string {
     }
   }
   return out.join("");
+}
+
+/**
+ * A table row's cells: split at the pipes that aren't escaped (an escaped one is a pipe in the cell, even in
+ * `code`), without the pipes at either end.
+ */
+function splitRow(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  const cells: string[] = [];
+  let cell = "";
+  let endsWithPipe = false;
+  for (let i = 0; i < s.length; i++) {
+    endsWithPipe = false;
+    if (s[i] === "\\" && i + 1 < s.length) {
+      cell += s[i + 1] === "|" ? "|" : s[i] + s[i + 1];
+      i++;
+    } else if (s[i] === "|") {
+      cells.push(cell.trim());
+      cell = "";
+      endsWithPipe = true;
+    } else cell += s[i];
+  }
+  if (!endsWithPipe) cells.push(cell.trim());
+  return cells;
+}
+const RULE_CELL = /^:?-+:?$/;
+const hasPipe = (line: string) => /(^|[^\\])\|/.test(line);
+
+/** A table starts here: a row of cells, then a rule row (| --- | :-: |) with as many. */
+function tableStarts(lines: string[], i: number): boolean {
+  const rule = lines[i + 1];
+  if (rule === undefined || !hasPipe(lines[i]) || !hasPipe(rule)) return false;
+  const cells = splitRow(rule);
+  return cells.length > 0 && cells.every((c) => RULE_CELL.test(c)) && cells.length === splitRow(lines[i]).length;
+}
+
+/** The table starting at lines[i], as HTML. Returns the line after it. */
+function tableHtml(lines: string[], i: number, out: string[]): number {
+  const header = splitRow(lines[i]);
+  const aligns = splitRow(lines[i + 1]).map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : null));
+  const rows: string[][] = [];
+  let j = i + 2;
+  for (; j < lines.length && lines[j].trim() && hasPipe(lines[j]) && !startsBlock(lines[j]); j++) rows.push(splitRow(lines[j]));
+  const cell = (tag: string, text: string, col: number) => {
+    const style = aligns[col] ? ` style="text-align: ${aligns[col]}"` : "";
+    const paras = text.split(/(?<!\\)<br\s*\/?>/i).map((p) => `<p>${inlineMd(p.trim())}</p>`);
+    return `<${tag}${style}>${paras.join("")}</${tag}>`;
+  };
+  const row = (cells: string[], tag: string) => "<tr>" + header.map((_, c) => cell(tag, cells[c] ?? "", c)).join("") + "</tr>";
+  // An empty header is a table without one.
+  const headed = header.some((c) => c !== "");
+  out.push("<table><tbody>" + (headed ? row(header, "th") : "") + rows.map((r) => row(r, "td")).join("") + "</tbody></table>");
+  return j;
 }
 
 const startsBlock = (line: string) => FENCE.test(line) || /^[ \t]{0,3}(#{1,6}[ \t]|>)/.test(line) || RULE.test(line) || ITEM.test(line);

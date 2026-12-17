@@ -161,6 +161,7 @@ export class NotesDB {
     addColumn("users", "email", "TEXT");
     addColumn("users", "email_verified", "INTEGER NOT NULL DEFAULT 0");
     addColumn("notes", "remind_at", "INTEGER");
+    addColumn("notes", "template", "INTEGER NOT NULL DEFAULT 0");
     // Where a folder goes in the sidebar, and its symbol.
     addColumn("folders", "sort_order", "REAL");
     addColumn("folders", "icon", "TEXT");
@@ -475,6 +476,7 @@ export class NotesDB {
       deleted: !!r.deleted,
       remindAt: r.remind_at ?? null,
       editedBy: assistantOrNull(r.edited_by),
+      template: !!r.template,
     };
   }
 
@@ -529,6 +531,8 @@ export class NotesDB {
     // Clients from before reminders existed don't send the field: keep the stored reminder.
     if (n.remindAt === undefined) n = { ...n, remindAt: existing?.remind_at ?? null };
     const remindAt = n.deleted || typeof n.remindAt !== "number" || !Number.isFinite(n.remindAt) ? null : n.remindAt;
+    // Clients from before templates leave it out: a template stays one.
+    const template = n.template === undefined ? !!existing?.template : n.template === true;
     // Clients from before `editedBy` leave it out: the assistant stays credited unless the text changed.
     const editedBy =
       n.editedBy !== undefined
@@ -538,12 +542,12 @@ export class NotesDB {
           : null;
     this.db
       .prepare(
-        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, edited_by, remind_at, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, edited_by, remind_at, template, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id, body=excluded.body, title=excluded.title,
            plain=excluded.plain, pinned=excluded.pinned, updated_at=excluded.updated_at,
            trashed_at=excluded.trashed_at, deleted=excluded.deleted, edited_by=excluded.edited_by,
-           remind_at=excluded.remind_at, seq=excluded.seq`,
+           remind_at=excluded.remind_at, template=excluded.template, seq=excluded.seq`,
       )
       .run(
         n.id,
@@ -559,10 +563,11 @@ export class NotesDB {
         n.deleted ? 1 : 0,
         editedBy,
         remindAt,
+        template ? 1 : 0,
         this.nextSeq(),
       );
     this.onChange?.(userId, origin, [n.id]);
-    return adjusted ? { ...n, body, editedBy, remindAt } : null;
+    return adjusted ? { ...n, body, editedBy, remindAt, template } : null;
   }
 
   // ---- sync -----------------------------------------------------------------
@@ -619,8 +624,9 @@ export class NotesDB {
     return r ? NotesDB.note(r) : undefined;
   }
 
-  listNotes(userId: string, opts: { folderId?: string | null; limit?: number; includeTrashed?: boolean } = {}): Note[] {
-    const where = ["user_id = ?", "deleted = 0"];
+  /** Notes, newest first; templates only with `templates` (and then nothing else). */
+  listNotes(userId: string, opts: { folderId?: string | null; limit?: number; includeTrashed?: boolean; templates?: boolean } = {}): Note[] {
+    const where = ["user_id = ?", "deleted = 0", opts.templates ? "template = 1" : "template = 0"];
     const args: (string | number)[] = [userId];
     if (!opts.includeTrashed) where.push("trashed_at IS NULL");
     if (opts.folderId !== undefined) {
@@ -649,7 +655,7 @@ export class NotesDB {
     const args = terms.map((t) => `%${t.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
     const found = this.db
       .prepare(
-        `SELECT * FROM notes WHERE user_id = ? AND deleted = 0 AND trashed_at IS NULL AND ${where}
+        `SELECT * FROM notes WHERE user_id = ? AND deleted = 0 AND trashed_at IS NULL AND template = 0 AND ${where}
          ORDER BY (title LIKE ? ESCAPE '\\') DESC, updated_at DESC LIMIT ?`,
       )
       // With tags, the text match only narrows it down: they're checked below, then it's cut to size.

@@ -36,6 +36,7 @@
     "@capacitor/status-bar": "^8.0.4",
     "@quill/shared": "*",
     "@tiptap/extension-highlight": "3.35.1",
+    "@tiptap/extension-table": "3.35.1",
     "@tiptap/extension-task-item": "^3.35.1",
     "@tiptap/extension-task-list": "^3.35.1",
     "@tiptap/extension-typography": "3.35.1",

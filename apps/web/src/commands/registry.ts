@@ -16,7 +16,7 @@ import type { ViewPrefs } from "../viewPrefs";
 import { paneOf, type Pane } from "../panes";
 import type { TagInfo } from "../tags";
 
-export type Group = "Note" | "Edit" | "Format" | "List" | "Go" | "Folder" | "View" | "App";
+export type Group = "Note" | "Edit" | "Format" | "List" | "Table" | "Go" | "Folder" | "View" | "App";
 
 /** What the ⌘K bar shows: everything, notes only (⌘P), or the choices of one command (M: Move to…). */
 export type BarMode = "all" | "notes" | { command: string };
@@ -24,6 +24,8 @@ export type BarMode = "all" | "notes" | { command: string };
 /** What App lets commands do to its state. */
 export interface AppActions {
   newNote(): Promise<void>;
+  /** Starts a note from this template, where a new note would go. */
+  fromTemplate(templateId: string): void;
   /** Opens a note (and shows it, wherever it is). */
   open(id: string): void;
   goTo(scope: Scope): void;
@@ -49,6 +51,8 @@ export interface AppActions {
   /** Asks which folder to move these notes to: a sheet by touch, the ⌘K bar otherwise. */
   chooseFolder(ids: string[]): void;
   setView(patch: Partial<ViewPrefs>): void;
+  /** In the gallery, the open note goes back to the cards. False where that isn't how it's showing. */
+  leaveGalleryNote(): boolean;
 }
 
 export interface CommandContext {
@@ -56,8 +60,10 @@ export interface CommandContext {
   editor: Editor | null;
   /** The open note. */
   note: LocalNote | null;
-  /** Every note (Trash too), for linking to one. */
+  /** Every note (Trash too), for linking to one. Not templates. */
   notes: LocalNote[];
+  /** The templates, by name. */
+  templates: LocalNote[];
   /** What note commands act on: the selected notes when there are several, otherwise the open note. */
   targets: LocalNote[];
   /** The open folder, when a folder (not Everything, Flagged…) is showing. A Smart Folder has a `query`. */
@@ -122,6 +128,8 @@ export interface Command {
   keywords?: string;
   /** Listed in the ⌘K bar (default true). Editor commands show there only once you type. */
   palette?: boolean;
+  /** A Note command that starts a note rather than acting on the open one: the ⌘K bar doesn't name that one. */
+  startsNote?: boolean;
   when?: (ctx: CommandContext) => boolean;
   checked?: (ctx: CommandContext) => boolean;
   /** For commands that take an argument: the choices, e.g. one per folder. */
@@ -208,9 +216,11 @@ const TAKEN_BY_BROWSER = new Set([
   "Mod-l",
   "Mod-d",
   "Mod-,",
-  // Next and previous tab.
+  // Next and previous tab, and the first, second… tab.
   "Mod-Alt-ArrowLeft",
   "Mod-Alt-ArrowRight",
+  "Mod-1",
+  "Mod-2",
 ]);
 const usable = (k: string) => !inBrowserTab || !TAKEN_BY_BROWSER.has(k);
 

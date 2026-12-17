@@ -8,10 +8,15 @@ export interface ViewPrefs {
   compact: boolean;
   /** The Pinned shelf is folded away to its heading. */
   pinnedCollapsed: boolean;
+  /** Notes as cards showing their first lines (Apple Notes' gallery), rather than rows. */
+  gallery: boolean;
 }
 
-export const DEFAULT_VIEW: ViewPrefs = { sort: "edited", groupByDate: true, compact: false, pinnedCollapsed: false };
+export const DEFAULT_VIEW: ViewPrefs = { sort: "edited", groupByDate: true, compact: false, pinnedCollapsed: false, gallery: false };
 export const SORT_NAMES: Record<SortBy, string> = { edited: "Date Edited", created: "Date Created", title: "Title" };
+
+/** Views that start out another way: templates are looked up by name. */
+const SCOPE_DEFAULTS: Record<string, Partial<ViewPrefs>> = { templates: { sort: "title" } };
 
 const KEY = "quill.views";
 const listeners = new Set<() => void>();
@@ -27,7 +32,7 @@ function read(): Record<string, ViewPrefs> {
 
 export const viewPrefs = {
   /** The prefs for a view (a folder id, "all", "notes", "trash"…). */
-  of: (scope: string): ViewPrefs => ({ ...DEFAULT_VIEW, ...all[scope] }),
+  of: (scope: string): ViewPrefs => ({ ...DEFAULT_VIEW, ...SCOPE_DEFAULTS[scope], ...all[scope] }),
   set(scope: string, patch: Partial<ViewPrefs>) {
     all = { ...all, [scope]: { ...viewPrefs.of(scope), ...patch } };
     try {

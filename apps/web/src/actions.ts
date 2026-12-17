@@ -40,7 +40,11 @@ export const justCreated = new Set<string>();
 
 export const EMPTY_BODY = "<h1></h1>";
 
-export async function createNote(folderId: string | null, body = EMPTY_BODY): Promise<string> {
+/**
+ * Adds a note. `template` makes it a template; `open: false` is for one that isn't about to open (the
+ * cursor goes to the end of a note that is).
+ */
+export async function createNote(folderId: string | null, body = EMPTY_BODY, opts: { template?: boolean; open?: boolean } = {}): Promise<string> {
   const t = now();
   const id = newId();
   await db.notes.add({
@@ -53,10 +57,11 @@ export async function createNote(folderId: string | null, body = EMPTY_BODY): Pr
     trashedAt: null,
     deleted: false,
     editedBy: null,
+    ...(opts.template ? { template: true } : {}),
     dirty: 1,
     baseUpdatedAt: null,
   });
-  justCreated.add(id);
+  if (opts.open !== false) justCreated.add(id);
   scheduleSync();
   return id;
 }

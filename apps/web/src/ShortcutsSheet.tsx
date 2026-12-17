@@ -17,6 +17,7 @@ const GROUPS: [Command["group"], string][] = [
   ["Edit", "Edit"],
   ["Format", "Text"],
   ["List", "Lists"],
+  ["Table", "Tables"],
   ["App", "ProperNotes"],
 ];
 

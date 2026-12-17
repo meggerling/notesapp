@@ -17,6 +17,7 @@ import {
 } from "./actions";
 import { hasTag, scopeTag, tagList, tagScope } from "./tags";
 import { renameTag } from "./tagEdits";
+import { noteFromTemplate } from "./templates";
 import { syncNow, syncStatus } from "./sync";
 import { settings } from "./settings";
 import { isUnread, markSeen, seenStore } from "./seen";
@@ -29,7 +30,7 @@ import { FlaggedView } from "./FlaggedView";
 import { CommandBar } from "./CommandBar";
 import { ShortcutsSheet } from "./ShortcutsSheet";
 import { SelectionSummary } from "./SelectionSummary";
-import { FolderMenuItems, NoteMenuItems, TagMenuItems, ViewMenuItems } from "./menus";
+import { FolderMenuItems, NoteMenuItems, TagMenuItems, TemplateMenuItems, ViewMenuItems } from "./menus";
 import { bindAppKeys, currentContext, keysOf, places, run, setAppContext, type AppActions, type BarMode } from "./commands";
 import { syncDesktopMenu } from "./desktopMenu";
 import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
@@ -46,8 +47,8 @@ import { setStatusBarDark } from "./statusBar";
 import type { SwipeAction } from "./rowSwipe";
 import * as I from "./icons";
 
-/** "all" (Everything) | "today" | "todo" (Open To-dos) | "notes" (Unfiled) | "flagged" | "assistants" | "trash" | a folder id */
-const SMART = new Set(["all", "today", "todo", "notes", "flagged", "assistants", "trash"]);
+/** "all" (Everything) | "today" | "todo" (Open To-dos) | "notes" (Unfiled) | "flagged" | "assistants" | "templates" | "trash" | a folder id */
+const SMART = new Set(["all", "today", "todo", "notes", "flagged", "assistants", "templates", "trash"]);
 const SCOPE_NAMES: Record<string, string> = {
   all: "Everything",
   today: "Today",
@@ -55,6 +56,7 @@ const SCOPE_NAMES: Record<string, string> = {
   notes: "Unfiled",
   flagged: "Flagged",
   assistants: "From assistants",
+  templates: "Templates",
   trash: "Trash",
 };
 const DAY = 86_400_000;
@@ -107,6 +109,8 @@ export function App() {
   const [hist, setHist] = useState<{ ids: string[]; pos: number }>({ ids: [], pos: -1 });
   const viaHistory = useRef(false);
   const [listMenu, setListMenu] = useState<DOMRect | null>(null);
+  /** In the gallery on a wide screen: the open note is showing in place of the cards. */
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   /** A Smart Folder whose search is in the search field to be changed (Edit Search). */
   const [editingSmart, setEditingSmart] = useState<string | null>(null);
@@ -127,11 +131,19 @@ export function App() {
   const seen = useSyncExternalStore(seenStore.subscribe, seenStore.get);
   const views = useSyncExternalStore(viewPrefs.subscribe, viewPrefs.get);
   const prefs = useMemo(() => viewPrefs.of(scope), [views, scope]);
+  // The cards (Flagged lists items, not notes, so it has none).
+  const gallery = prefs.gallery && scope !== "flagged";
   useKeyboardInset();
   // First launch, or the session ended: ask to sign in (or continue without an account).
   const mustChoose = !account.token && !account.localOnly;
 
-  const allNotes = useLiveQuery(() => db.notes.filter((n) => !n.deleted).toArray(), [], [] as LocalNote[]);
+  const everyNote = useLiveQuery(() => db.notes.filter((n) => !n.deleted).toArray(), [], [] as LocalNote[]);
+  // Templates are kept apart: only the Templates view has them (and the Trash, once deleted).
+  const allNotes = useMemo(() => everyNote.filter((n) => !n.template || n.trashedAt !== null), [everyNote]);
+  const templates = useMemo(
+    () => everyNote.filter((n) => n.template && n.trashedAt === null).sort((a, b) => byTitle.compare(noteTitle(a.body), noteTitle(b.body))),
+    [everyNote],
+  );
   const folders = useLiveQuery(
     async () => sortFolders(await db.folders.filter((f) => !f.deleted).toArray()),
     [],
@@ -169,6 +181,7 @@ export function App() {
   const matchesScope = (n: LocalNote) => {
     if (scope === "trash") return n.trashedAt !== null;
     if (n.trashedAt !== null) return false;
+    if (scope === "templates" || n.template) return scope === "templates" && !!n.template;
     if (scope === "all") return true;
     if (scope === "today") return isToday(n, startOfToday());
     if (scope === "todo") return hasTodos(n);
@@ -189,7 +202,7 @@ export function App() {
   {
     // Only while you stay: leaving the view (or changing a Smart Folder's search) starts afresh.
     if (kept.current && kept.current.scope !== scope) kept.current = null;
-    const open = allNotes.find((n) => n.id === selectedId);
+    const open = everyNote.find((n) => n.id === selectedId);
     if (dynamic && open && matchesScope(open)) kept.current = { scope, id: open.id };
   }
 
@@ -197,10 +210,10 @@ export function App() {
   const search = useMemo(() => compileSearch(q, placeList, tagKeys), [q, placeList, tagKeys]);
   const terms = search.terms;
   // The scope toggle shows while searching a folder or a view (not Everything, the Trash or Flagged).
-  const canSearchAll = !!q && scope !== "all" && scope !== "trash" && scope !== "flagged";
+  const canSearchAll = !!q && scope !== "all" && scope !== "trash" && scope !== "flagged" && scope !== "templates";
   const everywhere = canSearchAll && searchAll;
   const visible = useMemo(() => {
-    return allNotes
+    return (scope === "templates" ? templates : allNotes)
       .filter((n) => (everywhere ? n.trashedAt === null : inScope(n)))
       .filter((n) => !q || search.test(n))
       .sort(
@@ -213,12 +226,12 @@ export function App() {
               : b.updatedAt - a.updatedAt),
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allNotes, scope, search, everywhere, prefs, smartSearches, selectedId]);
+  }, [allNotes, templates, scope, search, everywhere, prefs, smartSearches, selectedId]);
 
   // A new folder or view starts by searching just there.
   useEffect(() => setSearchAll(false), [scope]);
 
-  const selected = allNotes.find((n) => n.id === selectedId) ?? null;
+  const selected = everyNote.find((n) => n.id === selectedId) ?? null;
   // Notes with a link to the open one, for "Linked from" under it (links end …/#/note/<id>").
   const linkedFrom = useMemo(() => {
     if (!selectedId) return [];
@@ -235,7 +248,7 @@ export function App() {
     return new Set(still.length >= 2 ? still : []);
   }, [picked, visible]);
   const multi = pickedSet.size >= 2;
-  const menuTarget = menuNote ? allNotes.find((n) => n.id === menuNote) : undefined;
+  const menuTarget = menuNote ? everyNote.find((n) => n.id === menuNote) : undefined;
   const targets = menuTarget ? [menuTarget] : multi ? visible.filter((n) => pickedSet.has(n.id)) : selected ? [selected] : [];
 
   // On wide screens keep a note open.
@@ -265,12 +278,14 @@ export function App() {
     return () => document.removeEventListener("visibilitychange", sweep);
   }, []);
 
+  /** Opens a note. In the gallery on a wide screen it fills the room of the cards, unless `show` is false (an arrow key moving among them). */
   const select = useCallback(
-    (id: string | null) => {
+    (id: string | null, show = true) => {
       if (selectedId && selectedId !== id) void discardIfEmpty(selectedId);
       setSelectedId(id);
       setPicked([]);
       if (id) setView("note");
+      if (id && show) setGalleryOpen(true);
     },
     [selectedId],
   );
@@ -293,6 +308,11 @@ export function App() {
     if (selectedId) void discardIfEmpty(selectedId);
     setView("list");
     if (isMobile()) setSelectedId(null);
+    else if (galleryOpen) {
+      // Back to the cards, with the keyboard on the one just open.
+      setGalleryOpen(false);
+      setTimeout(() => focusPane("list"));
+    }
   };
   const goBack = (from: View, speed = 0) => {
     if (from === "note") popTo("list", leaveNote, speed);
@@ -337,12 +357,13 @@ export function App() {
     setRenaming(false);
     setPicked([]);
     setView("list");
+    setGalleryOpen(false);
   };
 
   /** Opens a note, switching to a view that shows it if this one doesn't. */
   const open = (id: string) => {
-    const n = allNotes.find((x) => x.id === id);
-    if (n && !inScope(n)) goTo(n.trashedAt !== null ? "trash" : "all");
+    const n = everyNote.find((x) => x.id === id);
+    if (n && !inScope(n)) goTo(n.trashedAt !== null ? "trash" : n.template ? "templates" : "all");
     select(id);
   };
 
@@ -350,7 +371,7 @@ export function App() {
   const step = (dir: -1 | 1) => {
     for (let pos = hist.pos + dir; pos >= 0 && pos < hist.ids.length; pos += dir) {
       const id = hist.ids[pos];
-      if (!allNotes.some((n) => n.id === id)) continue;
+      if (!everyNote.some((n) => n.id === id)) continue;
       viaHistory.current = id !== selectedId;
       setHist({ ...hist, pos });
       open(id);
@@ -374,7 +395,7 @@ export function App() {
     if (mode === "cursor" && isMobile()) return;
     if (mode === "only" || mode === "cursor" || isMobile()) {
       anchor.current = id;
-      select(id);
+      select(id, mode !== "cursor");
       return;
     }
     if (mode === "toggle") {
@@ -395,7 +416,7 @@ export function App() {
   };
 
   const counts = useMemo(() => {
-    const c: Counts = { all: 0, today: 0, todo: 0, notes: 0, trash: 0, flagged: 0, assistants: 0, unread: 0, folders: {} };
+    const c: Counts = { all: 0, today: 0, todo: 0, notes: 0, trash: 0, flagged: 0, assistants: 0, unread: 0, templates: templates.length, folders: {} };
     const today = startOfToday();
     for (const n of allNotes) {
       if (n.trashedAt !== null) {
@@ -416,7 +437,7 @@ export function App() {
     // A Smart Folder's count is how many notes its search finds.
     for (const [id, s] of smartSearches) c.folders[id] = allNotes.filter((n) => n.trashedAt === null && s.test(n)).length;
     return c;
-  }, [allNotes, seen, smartSearches]);
+  }, [allNotes, templates, seen, smartSearches]);
 
   /**
    * Where new notes go: the open folder, or Unfiled (a Smart Folder's own in:Folder, if its search has
@@ -431,8 +452,16 @@ export function App() {
     return null;
   };
   const newNoteTarget = () => {
-    if (!folder && openTagKey === null && scope !== "all" && scope !== "notes" && scope !== "today") setScope("all");
+    if (!folder && openTagKey === null && scope !== "all" && scope !== "notes" && scope !== "today") goTo("all");
     return targetFolder();
+  };
+  /** Starts a note from a template, where a new note would go (Everything, from the Templates view). */
+  const fromTemplate = async (templateId: string) => {
+    const t = templates.find((n) => n.id === templateId);
+    if (!t) return;
+    const id = await noteFromTemplate(t, newNoteTarget());
+    if (dynamic) kept.current = { scope, id };
+    select(id);
   };
   const folderLabel = (id: string | null) => (id ? (folders.find((f) => f.id === id)?.name ?? "Unfiled") : "Unfiled");
   /** The tags a new note starts with: the open tag, or those in the Smart Folder's search. */
@@ -443,6 +472,11 @@ export function App() {
   };
 
   const newNote = async () => {
+    // In Templates, a new template.
+    if (scope === "templates") {
+      setQuery("");
+      return select(await createNote(null, EMPTY_BODY, { template: true }));
+    }
     const folderId = newNoteTarget();
     const withTags = startingTags();
     setQuery("");
@@ -464,6 +498,12 @@ export function App() {
   const startFolder = canStart ? placeList.find((f) => f.id === targetFolder()) : undefined;
   const startTags = canStart ? startingTags() : [];
   const startFromSearch = async (open: boolean) => {
+    if (scope === "templates") {
+      const id = await createNote(null, bodyFromSearch(q), { template: true });
+      setQuery("");
+      if (open) select(id);
+      return;
+    }
     const folderId = newNoteTarget();
     const withTags = startingTags();
     let body = bodyFromSearch(q);
@@ -537,13 +577,14 @@ export function App() {
       ? `${counts.flagged} flagged ${counts.flagged === 1 ? "item" : "items"}`
       : scope === "assistants" && counts.unread
         ? `${counts.unread} unread of ${visible.length}`
-        : `${visible.length} ${visible.length === 1 ? "note" : "notes"}`;
+        : `${visible.length} ${scope === "templates" ? (visible.length === 1 ? "template" : "templates") : visible.length === 1 ? "note" : "notes"}`;
 
   const showAssistants = !!account.token || counts.assistants > 0;
 
   // ---- Commands: they act on what's open now. Keys are bound once, from the registry. ----
   const actions: AppActions = {
     newNote,
+    fromTemplate: (id) => void fromTemplate(id),
     open,
     goTo,
     openSettings: () => setShowSettings(true),
@@ -611,12 +652,21 @@ export function App() {
       if (isMobile() || byTouch()) setMoving(ids);
       else setBar({ command: "note.moveTo" });
     },
-    setView: (patch) => viewPrefs.set(scope, patch),
+    setView: (patch) => {
+      viewPrefs.set(scope, patch);
+      if (patch.gallery !== undefined) setGalleryOpen(false);
+    },
+    leaveGalleryNote: () => {
+      if (!gallery || !galleryOpen || isMobile()) return false;
+      goBack("note");
+      return true;
+    },
   };
   // Set while rendering (not in an effect), so the open note's editor, rendered below, sees it too.
   const context = {
     note: selected,
     notes: allNotes,
+    templates,
     targets,
     folder: folder ?? null,
     folders,
@@ -660,7 +710,7 @@ export function App() {
 
   /** A note row's swipe actions: Pin, Move and Delete act on that note, open or not. */
   const swipeAction = (id: string, action: SwipeAction) => {
-    const note = allNotes.find((n) => n.id === id);
+    const note = everyNote.find((n) => n.id === id);
     if (!note) return;
     run(action === "pin" ? "note.pin" : action === "move" ? "note.moveTo" : "note.trash", undefined, { ...currentContext(), targets: [note] });
   };
@@ -669,7 +719,15 @@ export function App() {
   const paneWidths = usePaneWidths();
 
   return (
-    <div className="app" ref={appRef} data-view={view} data-ink={ink} data-sidebar={sidebarHidden ? "hidden" : undefined} style={paneWidths}>
+    <div
+      className="app"
+      ref={appRef}
+      data-view={view}
+      data-ink={ink}
+      data-sidebar={sidebarHidden ? "hidden" : undefined}
+      data-gallery={gallery ? (galleryOpen && selected && !multi ? "note" : "grid") : undefined}
+      style={paneWidths}
+    >
       <Sidebar
         scope={scope}
         folders={folders}
@@ -875,7 +933,12 @@ export function App() {
               onEnter={(id) => {
                 if (q) rememberSearch(q);
                 if (id !== selectedId || pickedSet.size) select(id);
-                if (!isMobile()) id === selectedId ? focusPane("editor") : focusEditorSoon();
+                if (gallery) setGalleryOpen(true);
+                if (isMobile()) return;
+                if (id !== selectedId) focusEditorSoon();
+                // In the gallery the note opens in place of the cards: its editor can take focus once it shows.
+                else if (gallery) setTimeout(() => focusPane("editor"));
+                else focusPane("editor");
               }}
               onSelectAll={() => visible.length >= 2 && setPicked(visible.map((n) => n.id))}
               onClearPicked={clearPicked}
@@ -893,6 +956,11 @@ export function App() {
           ) : (
             <div className="note-list">
               <p className="list-empty">{smart && !q ? "No notes match this Smart Folder’s search now." : emptyText(scope, !!q)}</p>
+              {scope === "templates" && !q && (
+                <button className="text-btn accent list-empty-action" onClick={() => run("templates.starters")} data-command="templates.starters">
+                  Add Starter Templates
+                </button>
+              )}
             </div>
           )}
           {scope === "trash" && <p className="list-footnote">Notes are deleted permanently after 30 days.</p>}
@@ -930,6 +998,7 @@ export function App() {
           label={folder ? `${folder.name} options` : openTag ? `#${openTag.tag} options` : "View options"}
           width={248}
         >
+          <TemplateMenuItems />
           {folder && (
             <>
               <FolderMenuItems />
@@ -987,6 +1056,8 @@ function emptyText(scope: Scope, searching: boolean): string {
   if (scope === "notes") return "Notes that aren't in a folder show up here.";
   if (scope === "trash") return "The Trash is empty.";
   if (scope === "assistants") return "Notes that Claude or ChatGPT write or change show up here. Connect them in Settings.";
+  if (scope === "templates")
+    return "Templates are notes to start others from, such as meeting notes or a daily journal. Write {{date}} or {{time}} in one to have it filled in, and {{cursor}} where typing starts.";
   if (scope.startsWith("#")) return `No notes have ${scope} now. Type it in a note to tag the note.`;
   return "This folder is empty. Type a title in the field above and press Return to start a note in it.";
 }

@@ -82,6 +82,12 @@ export interface Note {
    * keeps the stored value instead of clearing it.
    */
   remindAt?: number | null;
+  /**
+   * A template: a note to start others from (New Note from Template). Templates are kept apart from the
+   * other notes: they're in no view, search or count but Templates. Older clients leave it out; the server
+   * then keeps the stored value.
+   */
+  template?: boolean;
 }
 
 /** Registers this device for push notifications (POST /api/devices). */
@@ -158,7 +164,9 @@ export function htmlToText(html: string): string {
   });
   s = s.replace(/<br\s*\/?>/gi, "\n");
   s = s.replace(/<hr\s*\/?>/gi, "\n");
-  s = s.replace(/<\/(p|h[1-6]|div|blockquote|pre|ul|ol)>/gi, "\n");
+  s = s.replace(/<\/(p|h[1-6]|div|blockquote|pre|ul|ol|tr)>/gi, "\n");
+  // A table's cells, side by side.
+  s = s.replace(/<\/t[dh]>/gi, " ");
   s = s.replace(/<[^>]+>/g, "");
   s = s.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
   return s

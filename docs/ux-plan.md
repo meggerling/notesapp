@@ -1095,6 +1095,50 @@ What shipped:
 Not done: a tag colour or icon, and pinning tags; a Smart Folder's search can't yet say "edited this week" (no
 `edited:` operator) — later, if wanted.
 
+#### 7c — Templates, tables and gallery view — done Dec 16, 2026
+
+What shipped:
+
+- **Tables.** ⌥⌘T, `/table`, or the format bar's table button puts a 3×3 table with a header row where the
+  cursor is (not in a list item or code). Tab moves to the next cell and adds a row in the last one; Shift-Tab
+  goes back (Tab no longer nests list items while in a table). In a table, the format bar's button turns into
+  **Table Options**; it and the table's grip open its menu: Add Row Above/Below, Add Column Left/Right, Header
+  Row and Header Column (ticked when on), Delete Row/Column/Table, then the grip's own Duplicate and Move. The
+  same commands are in ⌘K's new Table group and the Mac app's Format ▸ Table. Columns can be widened by dragging
+  their edge; a wide table scrolls sideways (TipTap's table extension, `apps/web/src/tables.ts`).
+- **Tables in Markdown.** They travel as GitHub pipe tables: a header row, then `| --- |` (`:---:` and `---:` for
+  centred and right-aligned columns), a `|` in a cell written `\|`, and a cell's second paragraph after `<br>`. A
+  table without a header row gets an empty one, as GFM needs. Text that only looks like a table row isn't taken
+  for one (`packages/shared/src/markdown.ts`). The MCP tools' descriptions say so.
+- **Gallery view.** View options ▸ **View as Gallery** (⌘2 in the Mac app; ⌘1 for the list) shows a view's
+  notes as cards: the note's first lines drawn small (title, headings, text, checklists with their boxes,
+  bullets, numbers, quotes, code, a table's first rows), then its title, when and the row's facts. Each view keeps
+  its own choice, like its sort. On a wide screen the cards take the room of the list and the note; a card opens
+  its note there, with a Back button (and Escape) to the cards. Arrow keys move across the grid (← from the first
+  card in a row goes to the sidebar); Return opens; ⌘-click, Shift-click, right-click and dragging to a folder
+  work as in the list. Two columns on a phone. The preview reads the note in an inert document and draws it
+  again from text, so the note's own markup never reaches the page (`apps/web/src/notePreview.tsx`).
+- **Templates.** A note can be a template (`template` on the note, §10). Templates live in a **Templates** view
+  at the bottom of the sidebar, by name, and in no other view, count, search, tag list or Smart Folder. Its empty
+  state offers **Add Starter Templates**: Meeting Notes, Daily Journal, To-do List and Project Plan (with a
+  table). A new note there is a template. An open template says so, without the folder and reminder buttons, and
+  has **Use Template**.
+- **Starting from one.** **New Note from Template** ▸ in the list's ••• menu, **New Note from …** for each
+  template in ⌘K, File ▸ New Note from Template… in the Mac app, or Use Template. The note goes where a new note
+  would, with `{{date}}` and `{{time}}` filled in (in the device's own format) and the cursor where `{{cursor}}`
+  was. **Save as Template** in a note's menus copies it as a template (with Undo).
+- **Assistants.** `list_templates` gives each template's Markdown, to fill in and pass to `create_note`;
+  `list_notes`, `search_notes`, `list_tags` and note links leave templates out.
+- **Tests.** Shared/web: pipe tables both ways, and text with pipes that isn't one. Server: templates sync and
+  survive an older app's save, `list_templates`, kept out of lists, searches and tags; a table through
+  `create_note` and `get_note`. End-to-end: a table by keyboard and its menu (columns, header row, deleting a row
+  and the table) with the Markdown it saves; the gallery's cards, arrow keys, opening and coming back; templates
+  from the starters to a note with the date and cursor in place, Save as Template and Use Template. The Markdown
+  round trip includes a table; the every-command tour covers the new commands.
+
+Not done: merged cells, and sorting a table by a column; a cover image on gallery cards (waits for images);
+placeholders beyond `{{date}}`, `{{time}}` and `{{cursor}}`.
+
 ---
 
 ## 9. Platform specifics
@@ -1150,6 +1194,9 @@ edits will silently strip them:
 | Tags | parsed from `#tag` text (Phase 7: `noteTags` in `packages/shared/src/tags.ts`; not in code or links) | `#tag` as-is | none stored; MCP `list_tags`, and `#tag` in `search_notes` (Phase 7) |
 | Smart Folders | a `Folder` with `query` (the search text), synced like `color` (Phase 7) | — | `folders.query` column; MCP folder tools leave them out (Phase 7) |
 | Dates on checklist items | `data-due="2026-12-20"` on `<li>` (Phase 7) | `📅 2026-12-20` suffix (Phase 7) | none |
+| Tables | `<table>` with `<th>`/`<td>` cells holding paragraphs (TipTap Table, Phase 7) | GFM pipe table; `\|` in a cell, `<br>` between its paragraphs (Phase 7) | none |
+| Templates | `template: true` on the note, synced like `remindAt` (Phase 7) | — | `notes.template` column; MCP `list_templates`, and templates left out of the other note tools (Phase 7) |
+| Gallery view | per-view setting on the device, like the sort | — | none |
 | Folder order, color, icon, nesting | new `Folder` fields `sortOrder`, `color`, `icon`, `parentId` | `list_folders` returns them | DB migration + sync fields |
 | Note list sort/grouping, density, shortcut settings | local settings per device | — | none |
 

@@ -1183,6 +1183,30 @@ mark.hit {
   color: var(--muted);
   font-weight: 500;
 }
+/* An open template (Phase 7c): what it is, and a note from it. */
+.template-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 720px;
+  margin: 4px auto 14px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 10px;
+  background: var(--wash);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.template-banner > span {
+  flex: 1;
+  min-width: 0;
+}
+.template-banner .muted {
+  font-weight: 500;
+}
+.template-banner .text-btn {
+  flex: none;
+}
 .trash-banner {
   max-width: 720px;
   margin: 4px auto 14px;
@@ -4245,4 +4269,337 @@ li[data-armed] .row-act.move {
 /* Bullets under a checkbox are the first level of bullets there: solid dots, not hollow ones. */
 .tiptap ul[data-type="taskList"] > li > div > ul:not([data-type]) {
   list-style-type: disc;
+}
+
+/* ---------- Tables (docs/ux-plan.md, Phase 7c; tables.ts) ---------- */
+
+/* The table scrolls sideways when it's wider than the note. */
+.tiptap .tableWrapper {
+  margin: 12px 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.tiptap table {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  width: 100%;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.tiptap td,
+.tiptap th {
+  position: relative;
+  min-width: 64px;
+  padding: 6px 10px;
+  vertical-align: top;
+  text-align: left;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.tiptap tr > :last-child {
+  border-right: 0;
+}
+.tiptap tr:last-child > * {
+  border-bottom: 0;
+}
+.tiptap tr:first-child > :first-child {
+  border-top-left-radius: 8px;
+}
+.tiptap tr:first-child > :last-child {
+  border-top-right-radius: 8px;
+}
+.tiptap tr:last-child > :first-child {
+  border-bottom-left-radius: 8px;
+}
+.tiptap tr:last-child > :last-child {
+  border-bottom-right-radius: 8px;
+}
+.tiptap th {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.tiptap td > p,
+.tiptap th > p {
+  margin: 0;
+}
+.tiptap td > p + p,
+.tiptap th > p + p {
+  margin-top: 4px;
+}
+/* Cells picked by dragging across them. */
+.tiptap .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+/* Drag a column's right edge to change its width. */
+.tiptap .column-resize-handle {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  right: -2px;
+  width: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.tiptap.resize-cursor,
+.tiptap.resize-cursor * {
+  cursor: col-resize;
+}
+.table-menu {
+  width: 232px;
+}
+.item-menu > button[role="menuitemcheckbox"] .check-mark {
+  color: var(--accent);
+  visibility: hidden;
+}
+.item-menu > button[aria-checked="true"] .check-mark {
+  visibility: visible;
+}
+
+/* ---------- Gallery view (docs/ux-plan.md §6.5, Phase 7c; NoteList.tsx, notePreview.tsx) ---------- */
+
+/* On wide screens the cards take the room of the list and the note; a card opens its note in that room,
+   with a Back button to the cards (App.tsx: data-gallery is "grid" or "note"). */
+@media (min-width: 768px) {
+  .app[data-gallery] {
+    grid-template-columns: var(--sidebar-w, 240px) 1fr;
+  }
+  .app[data-gallery][data-sidebar="hidden"] {
+    grid-template-columns: 1fr;
+  }
+  .app[data-gallery="grid"] > .editor-pane,
+  .app[data-gallery="note"] > .list-pane,
+  .app[data-gallery] .list-pane > .pane-resizer {
+    display: none;
+  }
+  .app[data-gallery="note"] .editor-pane .back.mobile-only {
+    display: inline-flex !important;
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app[data-gallery] {
+    grid-template-columns: var(--sidebar-w, 210px) 1fr;
+  }
+}
+.note-list.gallery-list {
+  padding: 0 14px 16px;
+}
+.note-group ul.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
+  gap: 18px 14px;
+}
+.gallery-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border-radius: 12px;
+  text-align: left;
+}
+/* The note's first page, in miniature. */
+.gc-page {
+  display: block;
+  height: 172px;
+  padding: 12px 13px 0;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-1, 0 1px 2px rgba(30, 27, 22, 0.06));
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text);
+  transition: box-shadow var(--dur-fast, 0.15s) var(--ease-out, ease), transform var(--dur-fast, 0.15s) var(--ease-out, ease);
+}
+/* The lines fade out at the foot of the page. */
+.gc-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 74%, transparent 96%);
+  mask-image: linear-gradient(#000 74%, transparent 96%);
+}
+@media (hover: hover) {
+  .gallery-card:hover .gc-page {
+    box-shadow: 0 0 0 1px var(--line), var(--shadow-2);
+  }
+}
+.gallery-card.selected .gc-page {
+  box-shadow: 0 0 0 2px var(--accent), var(--shadow-1, 0 1px 2px rgba(30, 27, 22, 0.06));
+}
+.gallery-card.picked .gc-page {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--wash) 60%, var(--paper));
+}
+.gallery-card.pressed .gc-page {
+  transform: scale(0.97);
+}
+.gallery-card:focus-visible {
+  outline: none;
+}
+.gallery-card:focus-visible .gc-page {
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--focus-ring);
+}
+.gc-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 4px;
+  min-width: 0;
+}
+.gc-caption .note-title {
+  position: relative;
+  font-size: 14.5px;
+}
+.gc-caption .note-time {
+  font-size: 12.5px;
+}
+.gc-caption .note-facts {
+  margin-top: 2px;
+}
+.gc-caption .unread-dot {
+  position: static;
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 2px;
+}
+.gallery-card .unsynced {
+  top: 10px;
+  right: 10px;
+}
+/* The lines on the page. */
+.pv {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-height: 1.4em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pv-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pv-title {
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.2;
+  margin-bottom: 4px;
+  white-space: normal;
+}
+.pv-title .pv-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.pv-heading {
+  font-weight: 650;
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.pv-blank {
+  min-height: 0.6em;
+}
+.pv-box {
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--muted);
+  border-radius: 2.5px;
+}
+.pv-box.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.pv.done {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.pv-dot {
+  flex: none;
+  align-self: center;
+  width: 4px;
+  height: 4px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pv-num {
+  flex: none;
+  font-style: normal;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pv-quote {
+  padding-left: 6px;
+  box-shadow: inset 2px 0 var(--line);
+  color: var(--muted);
+}
+.pv-code {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.pv-rule {
+  min-height: 0;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+.pv-row {
+  display: grid;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-top-width: 0;
+}
+.pv-row.pv-th,
+.pv-row:first-child {
+  border-top-width: 1px;
+}
+.pv-row.pv-th {
+  font-weight: 650;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.pv-row > i {
+  min-height: 1.4em;
+  font-style: normal;
+  padding: 1px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-left: 1px solid var(--line);
+}
+.pv-row > i:first-child {
+  border-left: 0;
+}
+.pv-empty {
+  color: var(--muted);
+  font-style: italic;
+}
+@media (max-width: 767px) {
+  .note-list.gallery-list {
+    padding: 0 16px 16px;
+  }
+  .note-group ul.gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+  .gc-page {
+    height: 150px;
+  }
+}
+.list-empty-action {
+  margin: 10px 0 0 10px;
 }

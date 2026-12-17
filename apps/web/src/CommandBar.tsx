@@ -26,6 +26,7 @@ const GROUPS: Record<Command["group"], string> = {
   View: "View",
   Format: "Format",
   List: "List",
+  Table: "Table",
   Edit: "Edit",
   App: "ProperNotes",
 };
@@ -85,7 +86,7 @@ export function CommandBar(props: {
       const Icon = c.icon;
       const icon = Icon ? <Icon width={16} height={16} /> : <span className="cmd-blank" />;
       const group = GROUPS[c.group];
-      const detail = c.group === "Note" && noteName ? noteName : undefined;
+      const detail = c.group === "Note" && !c.startsNote && noteName ? noteName : undefined;
       const words = `${c.keywords ?? ""} ${c.editor ? "editor" : ""} ${group}`;
       if (c.variants) {
         for (const v of c.variants(ctx)) {

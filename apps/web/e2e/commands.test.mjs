@@ -261,6 +261,37 @@ async function tourDesktop(page, seen) {
   await collect(page, seen);
   await page.getByLabel("Search or start a note").fill("");
 
+  // Templates: the empty view's starters; then a template's banner and menu, and the list's ••• submenu.
+  await page.locator('[data-scope="templates"]').click();
+  await page.waitForSelector(".list-empty-action");
+  await collect(page, seen);
+  await page.locator(".list-empty-action").click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 4);
+  await row(page, "To-do").click();
+  await page.waitForSelector(".template-banner");
+  await collect(page, seen);
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await collect(page, seen);
+  await closeMenus(page);
+  await page.locator('[data-scope="all"]').click();
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitem", { name: "New Note from Template" }).hover();
+  await page.waitForSelector('[role="menu"] >> nth=1');
+  await collect(page, seen);
+  await closeMenus(page);
+
+  // A table: the format bar's Table Options opens its menu.
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Budget</h1><table><tbody><tr><th><p>Item</p></th><th><p>Cost</p></th></tr><tr><td><p>Rent</p></td><td><p>1450</p></td></tr></tbody></table>");
+  });
+  await row(page, "Budget").click();
+  await editor.locator("td p", { hasText: "Rent" }).click();
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.waitForSelector(".table-menu");
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+
   // Settings (a sheet, which opens a moment after it's asked for).
   await page.locator('[data-command="app.settings"]').click();
   await page.waitForSelector('.sheet [data-command="app.shortcuts"]');
@@ -850,6 +881,7 @@ test("every format survives a round trip through Markdown, as the MCP tools send
         "<h2>Days</h2><h3>Day one</h3>",
         "<blockquote><p>Said &amp; done</p><ul><li><p>in quote</p></li></ul></blockquote>",
         '<pre><code class="language-js">const a = `b`;\nif (a) { x(); }</code></pre><hr>',
+        "<table><tbody><tr><th><p>Item</p></th><th><p>Cost | each</p></th></tr><tr><td><p><strong>Rent</strong></p></td><td><p>1,450</p><p>monthly</p></td></tr><tr><td><p></p></td><td><p>`x`</p></td></tr></tbody></table>",
         `<ol start="3"><li><p>Three</p><p>second para</p></li><li><p>Four</p><ul><li ${flag}><p>sub</p></li></ul></li></ol>`,
         `<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Passport</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true" ${flag}><p>Charger</p></li></ul></li></ul>`,
         "<ul><li><p>[ ] not a box</p></li><li><p>🔴 not a flag</p></li></ul>",
@@ -864,7 +896,7 @@ test("every format survives a round trip through Markdown, as the MCP tools send
   });
   assert.equal(result.after, result.before, "the note reads back the same");
   assert.equal(result.again, result.md, "and its Markdown doesn't change");
-  for (const bit of ["**light**", "*really*", "~~heavy~~", "`x*y`", "<u>under</u>", "==bright==", "[a **link**](https://example.com/a_b)", "> Said & done", "```js", "---", "3. Three", "- [ ] Passport", "  - [x] 🔴 Charger", "snake_case"])
+  for (const bit of ["**light**", "*really*", "~~heavy~~", "`x*y`", "<u>under</u>", "==bright==", "[a **link**](https://example.com/a_b)", "> Said & done", "```js", "---", "3. Three", "- [ ] Passport", "  - [x] 🔴 Charger", "snake_case", "| Item | Cost \\| each |", "| **Rent** | 1,450<br>monthly |"])
     assert.ok(result.md.includes(bit), `Markdown has ${bit}`);
   assert.deepEqual(errors, []);
   await context.close();
@@ -1462,4 +1494,161 @@ test("Smart Folders: save a search, rename it, change its search; it holds no no
 
   assert.deepEqual(errors, []);
   await page.context().close();
+});
+
+test("tables: insert one, Tab through its cells, change it from its menu, and save it as Markdown", async () => {
+  const { context, page, errors } = await openApp();
+  await row(page, "Ideas").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const cells = () => page.$$eval(".editor-pane table tr", (trs) => trs.map((tr) => [...tr.children].map((c) => c.tagName + ":" + c.textContent)));
+  const markdown = () => page.evaluate(() => window.__quill.htmlToMarkdown(window.__quill.currentContext().editor.getHTML()));
+
+  // ⌥⌘T on an empty line: a table with a header row, and the cursor in its first cell.
+  await editor.locator("p", { hasText: "Write more." }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press(`${mod}+Alt+t`);
+  await editor.locator("table").waitFor();
+  for (const [i, text] of ["Item", "Cost", "", "Rent", "1450"].entries()) {
+    if (i) await page.keyboard.press("Tab");
+    await page.keyboard.type(text);
+  }
+  // Tab in the last cell adds a row.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
+  await page.keyboard.type("Food");
+  assert.deepEqual(await cells(), [
+    ["TH:Item", "TH:Cost", "TH:"],
+    ["TD:Rent", "TD:1450", "TD:"],
+    ["TD:", "TD:", "TD:"],
+    ["TD:Food", "TD:", "TD:"],
+  ]);
+  // Shift-Tab goes back a cell, not out of the table.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.type("Fees");
+  assert.equal((await cells())[2][2], "TD:Fees");
+
+  // The format bar's Table Options: a column, no header row, and the Markdown it saves.
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.waitForSelector(".table-menu");
+  assert.equal(await page.getByRole("menuitemcheckbox", { name: "Header Row" }).getAttribute("aria-checked"), "true");
+  await page.getByRole("menuitem", { name: "Add Column Right" }).click();
+  assert.equal((await cells())[0].length, 4);
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Header Row" }).click();
+  assert.equal((await cells())[0][0], "TD:Item");
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Header Row" }).click();
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.getByRole("menuitem", { name: "Delete Row" }).click();
+  const md = await markdown();
+  assert.ok(md.includes("| Item | Cost |  |  |\n| --- | --- | --- | --- |\n| Rent | 1450 |  |  |"), md);
+
+  // Delete Table takes it all away; the text around it stays.
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.getByRole("menuitem", { name: "Delete Table" }).click();
+  assert.equal(await editor.locator("table").count(), 0);
+  assert.ok((await markdown()).startsWith("# Ideas\n\nWrite more."));
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("gallery: notes as cards with their first lines, arrow keys across the grid, open one and come back", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 900, height: 800 } });
+  const focused = () => page.evaluate(() => document.activeElement?.dataset.title ?? document.activeElement?.className);
+  const layout = () => page.evaluate(() => document.querySelector(".app").dataset.gallery);
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitemradio", { name: "Gallery" }).click();
+  await page.waitForSelector(".gallery-card");
+  assert.equal(await layout(), "grid");
+  // A card shows the note's first lines: Packing's checklist, as boxes.
+  assert.equal(await row(page, "Packing").locator(".pv-task").count(), 2);
+  assert.equal(await row(page, "Ideas").locator(".pv-text").last().textContent(), "Write more.");
+
+  // Three across: Packing, Ideas, Bread, then Pancakes below.
+  await row(page, "Packing").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(), "Ideas");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(), "Pancakes");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(), "Packing");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(), "Bread");
+  // Return opens it in the room of the cards; Escape goes back to them.
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".app").dataset.gallery === "note");
+  await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror"));
+  assert.equal(await page.locator(".editor-pane .ProseMirror h1").textContent(), "Bread");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelector(".app").dataset.gallery === "grid");
+  await page.waitForFunction(() => document.activeElement?.dataset.title === "Bread");
+  // So does the Back button, after a click on a card.
+  await row(page, "Ideas").click();
+  assert.equal(await layout(), "note");
+  await page.locator(".editor-pane .back").click();
+  assert.equal(await layout(), "grid");
+
+  // Each view keeps its own: Recipes is still a list. Back to a list here.
+  await page.locator("[data-folder]").first().click();
+  assert.equal(await page.locator(".gallery-card").count(), 0);
+  await page.locator('[data-scope="all"]').click();
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitemradio", { name: "List" }).click();
+  assert.equal(await page.locator(".gallery-card").count(), 0);
+  assert.equal(await layout(), undefined);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("templates: starters, a note from one with its date filled in and the cursor placed, kept apart from notes", async () => {
+  const { context, page, errors } = await openApp();
+  const titles = () => page.$$eval('[role="option"][data-title]', (els) => els.map((e) => e.dataset.title));
+  const templatesCount = () => page.locator('[data-scope="templates"] .count').textContent();
+  const h1 = () => page.locator(".editor-pane .ProseMirror h1").textContent();
+
+  // The empty view offers some to start with; they're listed by name.
+  await page.locator('[data-scope="templates"]').click();
+  await page.locator(".list-empty-action").click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 4);
+  assert.deepEqual(await titles(), ["Journal · {{date}}", "Meeting Notes · {{date}}", "Project Plan", "To-do"]);
+  assert.equal(await page.locator(".list-title .muted").textContent(), "4 templates");
+
+  // They're in no other view, and no search.
+  await page.locator('[data-scope="all"]').click();
+  assert.deepEqual((await titles()).sort(), ["Bread", "Ideas", "Packing", "Pancakes"]);
+  await page.getByLabel("Search or start a note").fill("meeting");
+  assert.deepEqual(await titles(), []);
+  await page.getByLabel("Search or start a note").fill("");
+
+  // A note from one (the list's ••• menu): today's date in its title, and typing starts at {{cursor}}.
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitem", { name: "New Note from Template" }).hover();
+  await page.getByRole("menuitem", { name: "Meeting Notes · {{date}}" }).click();
+  await page.waitForFunction(() => document.querySelector(".editor-pane .ProseMirror h1")?.textContent.startsWith("Meeting Notes"));
+  const today = await page.evaluate(() => new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(new Date()));
+  assert.equal(await h1(), `Meeting Notes · ${today}`);
+  await page.keyboard.type("Ana and Ben");
+  assert.equal(await page.locator(".editor-pane .ProseMirror p", { hasText: "Who:" }).textContent(), "Who: Ana and Ben");
+  assert.ok(!(await page.locator(".editor-pane .ProseMirror").textContent()).includes("{{"));
+  assert.ok((await titles()).includes(`Meeting Notes · ${today}`), "it's an ordinary note, in Everything");
+
+  // Save as Template makes a copy that's a template.
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Save as Template" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-scope="templates"] .count')?.textContent === "5");
+
+  // A template says so, and its Use Template button starts a note from it.
+  await page.locator('[data-scope="templates"]').click();
+  await row(page, "To-do").click();
+  assert.equal(await page.locator(".editor-pane .move-btn").count(), 0, "a template is in no folder");
+  await page.locator(".template-banner button").click();
+  await page.waitForFunction(
+    () => document.querySelector(".list-title h1")?.textContent === "Everything" && !document.querySelector(".template-banner") && document.activeElement?.classList.contains("ProseMirror"),
+  );
+  await page.keyboard.type("milk");
+  assert.deepEqual(await page.$$eval('.editor-pane ul[data-type="taskList"] > li > div', (items) => items.map((d) => d.textContent)), ["milk", "", ""]);
+  assert.equal(await templatesCount(), "5");
+  assert.deepEqual(errors, []);
+  await context.close();
 });

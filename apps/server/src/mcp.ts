@@ -74,6 +74,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     pinned: n.pinned,
     updatedAt: new Date(n.updatedAt).toISOString(),
     ...(n.remindAt ? { reminder: new Date(n.remindAt).toISOString() } : {}),
+    ...(n.template ? { template: true } : {}),
   });
   const reminderArg = z
     .string()
@@ -213,13 +214,32 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
   );
 
   server.registerTool(
+    "list_templates",
+    {
+      title: "List templates",
+      description:
+        "List the user's note templates (notes they start others from, such as meeting notes or a daily journal), " +
+        "with each one's Markdown. To start a note from one, fill in its {{date}} and {{time}} with the user's local " +
+        "date and time, drop {{cursor}}, and pass the result to create_note. Templates aren't in list_notes or search_notes.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () =>
+      json(
+        db
+          .listNotes(userId, { templates: true, limit: 200 })
+          .map((n) => ({ id: n.id, title: noteTitle(n.body), content: htmlToMarkdown(n.body) })),
+      ),
+  );
+
+  server.registerTool(
     "get_note",
     {
       title: "Read note",
       description:
         "Read a note as Markdown: the title as a '# ' heading, then **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
-        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, lists, and '- [ ]' / '- [x]' " +
-        "checklists with 🔴 🟡 🟢 flags and '📅 YYYY-MM-DD' due dates; links to other notes point at " +
+        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, | pipe | tables |, lists, and " +
+        "'- [ ]' / '- [x]' checklists with 🔴 🟡 🟢 flags and '📅 YYYY-MM-DD' due dates; links to other notes point at " +
         "…/#/note/<id>. To change it, edit this Markdown and send all of it back with " +
         "update_note mode 'replace': everything written this way is kept.",
       inputSchema: { id: z.string() },
@@ -237,7 +257,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     {
       title: "Create note",
       description: "Create a new note. Content is Markdown: headings, **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
-        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, lists and '- [ ] ' checklists. " +
+        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, | pipe | tables | (a header " +
+        "row, then | --- | --- |), lists and '- [ ] ' checklists. " +
         "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢. End a checklist item with '📅 YYYY-MM-DD' to give it " +
         "a due date. Link to another note with [[Its title]]. Tag the note by writing #tag anywhere in it. Indent by " +
         "two spaces to nest.",

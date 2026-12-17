@@ -48,11 +48,27 @@ import { checklistItems, currentItemType, toggleChecked } from "../editorKeys";
 import { haptic } from "../haptics";
 import { isMac } from "../platform";
 import { focusPane, isMobile } from "../panes";
+import { hasHeaderColumn, hasHeaderRow, tableAt } from "../tables";
 import type { Command, CommandContext } from "./registry";
 
 const ed = (ctx: CommandContext) => ctx.editor as Editor;
 const chain = (ctx: CommandContext) => ed(ctx).chain().focus();
 const hasEditor = (ctx: CommandContext) => !!ctx.editor;
+const table = (ctx: CommandContext) => (ctx.editor ? tableAt(ctx.editor.state) : null);
+const inTable = (ctx: CommandContext) => !!table(ctx);
+/** A table command: acts on the cell holding the cursor; `can` says whether it would do anything there. */
+function tableCommand(id: string, title: string, keywords: string, act: (c: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>, extra: Partial<Command> = {}): Command {
+  return {
+    id,
+    title,
+    group: "Table",
+    editor: true,
+    keywords,
+    when: (ctx) => inTable(ctx) && act(ed(ctx).can().chain()).run(),
+    run: (ctx) => void act(chain(ctx)).run(),
+    ...extra,
+  };
+}
 const inItem = (ctx: CommandContext) => !!ctx.editor && !!findItem(ctx.editor.state.doc, ctx.editor.state.selection.from);
 const itemType = (ctx: CommandContext) => (ctx.editor ? currentItemType(ctx.editor.state) : undefined);
 /** The kind of the innermost list holding the cursor. */
@@ -290,6 +306,32 @@ export const editorCommands: Command[] = [
     run: (ctx) => void chain(ctx).insertContent(todayText()).run(),
   },
 
+  // Tables (tables.ts)
+  {
+    id: "table.insert",
+    title: "Insert Table",
+    group: "Table",
+    keys: ["Mod-Alt-t"],
+    editor: true,
+    icon: I.Table,
+    keywords: "grid rows columns cells spreadsheet",
+    // Three columns and a header row, where the line is (an empty line becomes the table).
+    when: (ctx) => !!ctx.editor && !inTable(ctx) && !inItem(ctx) && !ctx.editor.isActive("codeBlock"),
+    run: (ctx) => void chain(ctx).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+  },
+  tableCommand("table.rowAbove", "Add Row Above", "insert row before", (c) => c.addRowBefore()),
+  tableCommand("table.rowBelow", "Add Row Below", "insert row after", (c) => c.addRowAfter()),
+  tableCommand("table.columnLeft", "Add Column Left", "insert column before", (c) => c.addColumnBefore()),
+  tableCommand("table.columnRight", "Add Column Right", "insert column after", (c) => c.addColumnAfter()),
+  tableCommand("table.headerRow", "Header Row", "heading top row bold", (c) => c.toggleHeaderRow(), {
+    checked: (ctx) => !!table(ctx) && hasHeaderRow(table(ctx)!.node),
+  }),
+  tableCommand("table.headerColumn", "Header Column", "heading first column bold", (c) => c.toggleHeaderColumn(), {
+    checked: (ctx) => !!table(ctx) && hasHeaderColumn(table(ctx)!.node),
+  }),
+  tableCommand("table.deleteRow", "Delete Row", "remove row", (c) => c.deleteRow()),
+  tableCommand("table.deleteColumn", "Delete Column", "remove column", (c) => c.deleteColumn()),
+  tableCommand("table.delete", "Delete Table", "remove table", (c) => c.deleteTable()),
   // Blocks: the paragraph, heading, quote… or list item holding the cursor
   {
     id: "block.duplicate",
@@ -604,7 +646,9 @@ export const editorCommands: Command[] = [
     // Wide screens only (on a phone the list isn't beside the note), and not while a list item's menu
     // is open: Escape closes that first.
     when: () => !isMobile() && !popoverOpen(),
-    run: () => {
+    run: (ctx) => {
+      // In the gallery, back to the cards.
+      if (ctx.app.leaveGalleryNote()) return;
       if (!focusPane("list")) return false;
     },
   },

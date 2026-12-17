@@ -147,6 +147,28 @@ export const Pages = (p: SVGProps<SVGSVGElement>) => (
     <path d="M8.5 3.5H17a2 2 0 0 1 2 2V16" />
   </svg>
 );
+export const Table = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="M3.5 9.5h17M3.5 14.5h17M10 9.5v10" />
+  </svg>
+);
+/** Several notes as cards (the note list's gallery). */
+export const Gallery = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <rect x="4" y="4" width="7" height="7" rx="1.8" />
+    <rect x="13" y="4" width="7" height="7" rx="1.8" />
+    <rect x="4" y="13" width="7" height="7" rx="1.8" />
+    <rect x="13" y="13" width="7" height="7" rx="1.8" />
+  </svg>
+);
+/** A note to start new notes from. */
+export const Template = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M7 3.5h7.5L19 8v11a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1-1.5Z" strokeDasharray="2.6 2.2" />
+    <path d="M9.5 12.5h5M9.5 16h3.5" />
+  </svg>
+);
 /** Marks what an AI assistant wrote. */
 export const Spark = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>

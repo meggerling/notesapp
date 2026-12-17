@@ -10,6 +10,7 @@ import type { Slice } from "@tiptap/pm/model";
 import { ASSISTANT_NAMES, folderInk, htmlToMarkdown } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { justCreated, saveNoteBody, setOpenNoteSaver, setReminder } from "./actions";
+import { CURSOR } from "./templates";
 import * as I from "./icons";
 import {
   LIST_KINDS,
@@ -57,6 +58,7 @@ import {
 } from "./EditorPopovers";
 import { Tags } from "./tagMarks";
 import { blockAtPos, duplicateAt, linesHighlighted, selectedLines, toggleLinesHighlight } from "./blocks";
+import { TableNodes, tableAt } from "./tables";
 import { noteHref, openLink } from "./links";
 import { isMac } from "./platform";
 
@@ -145,6 +147,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       DueDates,
       TaskList,
       TaskItem.configure({ nested: true }),
+      ...TableNodes,
       ListTools.configure({
         sinkChecked: () => settings.get().sinkChecked,
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
@@ -186,6 +189,8 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
     // page part-way through its own transaction, whose focus event then makes the transaction fail.
     onCreate: ({ editor }) => {
       if (!focusAtEnd) return;
+      // Started from a template: the cursor goes where its {{cursor}} was.
+      if (placeCursorMark(editor)) return;
       editor.view.focus();
       // In its title while that's empty (the editor adds an empty line after it, which is the end); a
       // note started from a search has its title already, and goes on below it.
@@ -335,6 +340,9 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
           </div>
         ) : (
           <div className="toolbar-group">
+            {/* A template is in no folder, and reminds of nothing: its notes are. */}
+            {!note.template && (
+            <>
             <Tip label="Move to Folder" side="bottom">
               <button
                 className="move-btn"
@@ -361,6 +369,8 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
                 <I.Bell />
               </button>
             </Tip>
+            </>
+            )}
             <Tip label={note.pinned ? "Unpin Note" : "Pin Note"} keys={keysOf("note.pin")} side="bottom">
               <button
                 className={"icon-btn" + (note.pinned ? " active" : "")}
@@ -384,6 +394,17 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       {editor && <FindBar editor={editor} />}
       <div className="editor-scroll" ref={scrollRef}>
         {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}
+        {note.template && !trashed && (
+          <div className="template-banner">
+            <I.Template width={15} height={15} aria-hidden="true" />
+            <span>
+              Template <span className="muted">· a note from it gets {"{{date}}"} and {"{{time}}"} filled in</span>
+            </span>
+            <button className="text-btn accent" onClick={() => run("template.use")} data-command="template.use">
+              Use Template
+            </button>
+          </div>
+        )}
         {remindAt !== null && !trashed && (
           <button
             className={"reminder-chip" + (reminderSet ? "" : " past")}
@@ -577,6 +598,7 @@ const CAPSULE = [
   "list.bullets",
   "list.numbered",
   "list.checklist",
+  "table.insert",
   "list.outdent",
   "list.indent",
   "list.move.up",
@@ -595,7 +617,7 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
         const c = command(id);
         buttons[id] = { on: c.checked?.(ctx), enabled: isEnabled(c, ctx) };
       }
-      return { buttons, priority: currentItemPriority(e.state), item: currentItemType(e.state) };
+      return { buttons, priority: currentItemPriority(e.state), item: currentItemType(e.state), table: tableAt(e.state)?.pos ?? null };
     },
   });
   // On a phone the buttons can be wider than the screen: fade the edge that has more to scroll to.
@@ -652,6 +674,22 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
             aria-haspopup="menu"
           >
             <I.Flag />
+          </button>
+        </Tip>
+      )}
+      {/* In a table, its options (rows, columns, header); elsewhere, Insert Table. */}
+      {s.table === null ? (
+        !s.item && btn("table.insert", <I.Table />, "hide-narrow")
+      ) : (
+        <Tip label="Table Options">
+          <button
+            className="cap-btn active"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => onFlagMenu({ pos: s.table!, anchor: e.currentTarget.getBoundingClientRect() })}
+            aria-label="Table options"
+            aria-haspopup="menu"
+          >
+            <I.Table />
           </button>
         </Tip>
       )}
@@ -1025,4 +1063,18 @@ function ReminderMenu({ noteId, remindAt, anchor, onClose }: { noteId: string; r
       {!isNative && <p className="menu-hint">Reminders appear as notifications on your iPhone.</p>}
     </Menu>
   );
+}
+
+/** Takes a template's {{cursor}} out of a new note and puts the cursor there. False if there's none. */
+function placeCursorMark(editor: TEditor): boolean {
+  let at = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (at >= 0) return false;
+    if (node.isText && node.text!.includes(CURSOR)) at = pos + node.text!.indexOf(CURSOR);
+  });
+  if (at < 0) return false;
+  editor.view.dispatch(editor.state.tr.delete(at, at + CURSOR.length).setMeta("addToHistory", false));
+  editor.view.focus();
+  editor.commands.setTextSelection(at);
+  return true;
 }
