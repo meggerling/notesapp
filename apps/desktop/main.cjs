@@ -1,4 +1,4 @@
-// Quill Notes for Mac: an Electron window around the same web app the browser and iPhone use.
+// ProperNotes for Mac: an Electron window around the same web app the browser and iPhone use.
 //
 // The bundled web app (./web, built by `npm run build:desktop -w @quill/web`) is served from a
 // private app://quill origin, so notes saved offline (IndexedDB) and settings (localStorage)
@@ -16,8 +16,10 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 
-// Keep the dev build's notes apart from the installed app's, like the iOS live mode does.
-if (DEV_URL) app.setPath("userData", path.join(app.getPath("appData"), "Quill Notes (Dev)"));
+// Saved notes and settings live in a folder named after the app. It was called Quill Notes before the
+// ProperNotes rename, so keep that folder name: otherwise the renamed app would start with no offline notes.
+// The dev build keeps its notes apart from the installed app's, like the iOS live mode does.
+app.setPath("userData", path.join(app.getPath("appData"), DEV_URL ? "Quill Notes (Dev)" : "Quill Notes"));
 
 // ---- window size and position, remembered between launches ----
 const stateFile = () => path.join(app.getPath("userData"), "window-state.json");
@@ -46,7 +48,7 @@ function createWindow() {
     ...bounds,
     minWidth: 380,
     minHeight: 420,
-    title: "Quill Notes",
+    title: "ProperNotes",
     backgroundColor: "#f5f4f0",
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },

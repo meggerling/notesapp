@@ -28,10 +28,10 @@ export function assistantFromUserAgent(ua: string | undefined): Assistant {
  */
 export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, assistant: Assistant = "assistant"): McpServer {
   const server = new McpServer(
-    { name: "quill-notes", version: "0.1.0" },
+    { name: "propernotes", version: "0.1.0" },
     {
       instructions:
-        "Quill Notes is the user's personal notes app. " +
+        "ProperNotes is the user's personal notes app. " +
         "Use search_notes or list_notes to find notes, get_note to read one, and create_note / update_note to write. " +
         "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic). " +
         "List and checklist items can be flagged by starting their text with 🔴 (urgent), 🟡 or 🟢, " +

@@ -1,4 +1,5 @@
-/* Quill: ultramarine ink on white paper (Paper), or on blue-black (Midnight), with a deep-ink cover. */
+/* ProperNotes: warm paper and ink with a deep-teal accent and a navy-leather cover, the same family as
+   ProperCal (see apps/site/tokens.css, the brand tokens). Light (Paper) and dark (Midnight). */
 
 /*
  * Fraunces (SIL Open Font License, see fonts/OFL.txt) for titles. One variable file holds every weight
@@ -15,17 +16,17 @@
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 :root {
-  --paper: #ffffff; /* the editor, the open note's row, cards */
-  --desk: #f4f3ef; /* the note list */
-  --cover: #18214d; /* the sidebar: dark in both modes, like a notebook cover */
-  --surface: #ffffff; /* sheets, menus, dialogs */
-  --text: #171b2c;
-  --muted: #6a6e7c;
-  --line: #e5e4de;
-  --accent: #2d47d6; /* ultramarine: 7:1 on paper */
+  --paper: #fffdf8; /* the editor, the open note's row, cards */
+  --desk: #f4f0e6; /* the note list */
+  --cover: #1a2f38; /* the sidebar: navy leather in both modes, like the notebook in the logo */
+  --surface: #fffdf8; /* sheets, menus, dialogs */
+  --text: #1e1b16;
+  --muted: #6b655a;
+  --line: #e2dacb;
+  --accent: #2c6870; /* ProperNotes teal: 6:1 on paper */
   --on-accent: #ffffff;
-  --wash: #e9ecfb;
-  --hover: rgba(23, 27, 44, 0.05);
+  --wash: #dcebec;
+  --hover: rgba(30, 27, 22, 0.05);
   --danger: #c8361f;
   --ok: #23935f;
   --ok-text: #1f8455;
@@ -41,10 +42,10 @@
   --ink-sepia: #8a5a2b;
   --ink-slate: #4a5568;
   --ink-rose: #b4235a;
-  --toast-bg: #171b2c;
-  --toast-text: #ffffff;
-  --toast-action: #8c9eff;
-  --shadow: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 14px 40px rgba(15, 20, 50, 0.16);
+  --toast-bg: #1e1b16;
+  --toast-text: #fffdf8;
+  --toast-action: #6cc3c9;
+  --shadow: 0 0 0 1px rgba(30, 27, 22, 0.06), 0 14px 40px rgba(30, 27, 22, 0.16);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   /* Titles: Fraunces (bundled, above), with good system serifs for anything it doesn't cover. */
   --serif: "Fraunces", "Iowan Old Style", "Charter", "Georgia", serif;
@@ -54,16 +55,16 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #161a27;
-    --desk: #10131f;
-    --cover: #0a0d1a;
-    --surface: #1c2131;
-    --text: #eceae3;
-    --muted: #8d92a5;
-    --line: #252b3d;
-    --accent: #8c9eff;
-    --on-accent: #10131f;
-    --wash: rgba(140, 158, 255, 0.15);
+    --paper: #1b1913;
+    --desk: #17150f;
+    --cover: #0f1c22;
+    --surface: #211e17;
+    --text: #f1ece1;
+    --muted: #a79f90;
+    --line: #37322a;
+    --accent: #6cc3c9;
+    --on-accent: #0c1a1b;
+    --wash: #1c3638;
     --hover: rgba(255, 255, 255, 0.06);
     --danger: #ff6b57;
     --ok: #4cc98a;
@@ -79,9 +80,9 @@
     --ink-sepia: #dda56e;
     --ink-slate: #a7b0c2;
     --ink-rose: #f27aa6;
-    --toast-bg: #eceae3;
-    --toast-text: #171b2c;
-    --toast-action: #2d47d6;
+    --toast-bg: #f1ece1;
+    --toast-text: #1e1b16;
+    --toast-action: #2c6870;
     --shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 14px 40px rgba(0, 0, 0, 0.5);
     color-scheme: dark;
   }
@@ -347,11 +348,12 @@ i.glyph {
 /* ---------- Sidebar: the cover ---------------------------------------------- */
 .sidebar {
   /* Dark in both modes. Tokens are re-pointed so everything inside reads on the cover. */
-  --text: #e8ebf7;
-  --muted: #98a1c6;
+  --text: #f1ece1;
+  --muted: #9fb0b5;
   --hover: rgba(255, 255, 255, 0.06);
   --line: rgba(255, 255, 255, 0.09);
-  --accent: #8c9eff;
+  --accent: #6cc3c9;
+  --mark-edge: #f1ece1;
   --ink-ultramarine: #8c9eff;
   --ink-oxblood: #f07a88;
   --ink-teal: #4fc3cc;
@@ -361,7 +363,7 @@ i.glyph {
   --ink-slate: #a7b0c2;
   --ink-rose: #f27aa6;
   --select: rgba(255, 255, 255, 0.11);
-  --on-accent: #10131f;
+  --on-accent: #0c1a1b;
   background: var(--cover);
   color: var(--text);
   color-scheme: dark;
@@ -372,11 +374,12 @@ i.glyph {
  */
 @media (max-width: 767px) and (prefers-color-scheme: light) {
   html.native .sidebar {
-    --text: #171b2c;
-    --muted: #6a6e7c;
-    --hover: rgba(23, 27, 44, 0.05);
-    --line: #e5e4de;
-    --accent: #2d47d6;
+    --text: #1e1b16;
+    --muted: #6b655a;
+    --hover: rgba(30, 27, 22, 0.05);
+    --line: #e2dacb;
+    --accent: #2c6870;
+    --mark-edge: #132630;
     --ink-ultramarine: #2d47d6;
     --ink-oxblood: #9b2c3a;
     --ink-teal: #0c717a;
@@ -400,16 +403,36 @@ i.glyph {
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+  min-width: 0;
   margin: 0;
   font-family: var(--serif);
   font-weight: 600;
-  font-size: 26px;
-  letter-spacing: -0.01em;
+  font-size: 21px;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .brand {
+    font-size: 19px;
+    gap: 7px;
+  }
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+  }
 }
 .brand-mark {
-  border-radius: 7px;
   flex: none;
+}
+/* On the leather cover the whole name is light, as in the logo on dark; on a light folders screen "Notes" is teal. */
+.brand-accent {
+  color: inherit;
+}
+@media (max-width: 767px) and (prefers-color-scheme: light) {
+  html.native .brand-accent {
+    color: var(--accent);
+  }
 }
 .folder-list {
   list-style: none;
@@ -1707,7 +1730,7 @@ i.glyph {
   padding: 32px 28px 24px;
   background: var(--paper);
   border-radius: 20px;
-  box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(15, 20, 50, 0.07);
+  box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(30, 27, 22, 0.07);
   display: flex;
   flex-direction: column;
 }
@@ -1876,7 +1899,7 @@ i.glyph {
 }
 @media (prefers-color-scheme: dark) {
   .primary-btn.destructive {
-    color: #10131f;
+    color: #17150f;
   }
 }
 
@@ -1977,8 +2000,8 @@ i.glyph {
   transform: scale(calc(var(--z) * 1.02)) rotate(-0.4deg);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent),
-    0 18px 44px rgba(15, 20, 50, 0.2),
-    0 4px 12px rgba(15, 20, 50, 0.1);
+    0 18px 44px rgba(30, 27, 22, 0.2),
+    0 4px 12px rgba(30, 27, 22, 0.1);
 }
 .drag-ghost.settling {
   transform: scale(var(--z));
