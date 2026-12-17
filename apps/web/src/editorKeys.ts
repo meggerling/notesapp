@@ -46,7 +46,7 @@ export function currentItemType(state: EditorState): string | undefined {
   return findItem(state.doc, state.selection.from)?.node.type.name;
 }
 
-/** Binds every editor command's keys, before TipTap's own bindings so Quill's replace theirs. */
+/** Binds every editor command's keys, before TipTap's own bindings so ours replace theirs. */
 export const EditorKeys = Extension.create({
   name: "editorKeys",
   priority: 1000,

@@ -364,7 +364,7 @@ function DuePickerOpen({ editor, pos, many, anchor }: { editor: TEditor; pos: nu
       .run();
     haptic.tick();
   };
-  const preview = !text.trim() ? (current ? `Due ${dueLongLabel(current, now)}` : "Type a day, or choose one") : parsed ? dueLongLabel(parsed, now) : "Not a date Quill knows";
+  const preview = !text.trim() ? (current ? `Due ${dueLongLabel(current, now)}` : "Type a day, or choose one") : parsed ? dueLongLabel(parsed, now) : "Not a date ProperNotes knows";
   return (
     <div className="due-picker editor-popup" ref={ref} style={style} role="dialog" aria-label="Due date">
       <form

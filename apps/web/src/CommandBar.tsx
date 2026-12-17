@@ -27,7 +27,7 @@ const GROUPS: Record<Command["group"], string> = {
   Format: "Format",
   List: "List",
   Edit: "Edit",
-  App: "Quill",
+  App: "ProperNotes",
 };
 const ORDER = Object.keys(GROUPS);
 

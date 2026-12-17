@@ -21,6 +21,7 @@ import {
   completedFold,
   currentItemPriority,
   findItem,
+  ITEM_TYPES,
   listKindOf,
   type ListKind,
   type Priority,
@@ -55,7 +56,7 @@ import {
   usePopup,
 } from "./EditorPopovers";
 import { Tags } from "./tagMarks";
-import { blockAtPos, duplicateAt } from "./blocks";
+import { blockAtPos, duplicateAt, linesHighlighted, selectedLines, toggleLinesHighlight } from "./blocks";
 import { noteHref, openLink } from "./links";
 import { isMac } from "./platform";
 
@@ -413,7 +414,9 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       {editor && !trashed && <DuePicker editor={editor} />}
       {editor &&
         menu &&
-        (findItem(editor.state.doc, 0, menu.pos) ? (
+        (menuLines(editor, menu.pos).length ? (
+          <SelectionMenu editor={editor} {...menu} lines={menuLines(editor, menu.pos)} onClose={closeMenu} />
+        ) : findItem(editor.state.doc, 0, menu.pos) ? (
           <ItemMenu editor={editor} {...menu} onClose={closeMenu} />
         ) : (
           blockAtPos(editor.state.doc, menu.pos) && <BlockMenu editor={editor} {...menu} onClose={closeMenu} />
@@ -678,6 +681,77 @@ const FLAGS: { p: Priority; label: string }[] = [
 ];
 const withKeys = (label: string, keys?: string) => (keys ? `${label} (${keys})` : label);
 
+/** With several lines selected and a menu opened on one of them, all of them; otherwise none. */
+function menuLines(editor: TEditor, pos: number): number[] {
+  const { state } = editor;
+  const lines = selectedLines(state);
+  const node = state.doc.nodeAt(pos);
+  if (!node || !lines.length) return [];
+  const { from, to } = state.selection;
+  return pos < to && pos + node.nodeSize > from ? lines : [];
+}
+
+/**
+ * Options for a selection across several lines, from the grip (or right-click) of one of them: flag the
+ * list items among them, or highlight them all. Dragging the grip moves them together.
+ */
+function SelectionMenu({ editor, anchor, lines, onClose }: MenuState & { editor: TEditor; lines: number[]; onClose: () => void }) {
+  const { ref, style } = usePopup(anchor, onClose, editor);
+  const doc = editor.state.doc;
+  const items = lines.filter((p) => ITEM_TYPES.has(doc.nodeAt(p)?.type.name ?? ""));
+  const flags = items.map((p) => (doc.nodeAt(p)!.attrs.priority as Priority | null) ?? null);
+  const shared = flags.length && flags.every((f) => f === flags[0]) ? flags[0] : undefined;
+  const lit = linesHighlighted(doc, lines);
+  const act = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
+  // The flag commands act on every item the selection touches.
+  const ch = () => editor.chain().focus(undefined, { scrollIntoView: false });
+  const what = items.length === lines.length ? `${lines.length} items` : `${lines.length} lines`;
+
+  return (
+    <div className="item-menu editor-popup" ref={ref} style={style} role="menu" aria-label={`Options for ${what}`}>
+      <div className="menu-caption">{what} selected</div>
+      {items.length > 0 && (
+        <div className="flag-row">
+          {FLAGS.map(({ p, label }) => (
+            <button
+              key={p}
+              className={`flag-swatch flag-${p}` + (shared === p ? " on" : "")}
+              onClick={act(() => ch().setItemPriority(shared === p ? null : p).run())}
+              aria-label={`${label} flag on ${items.length} items`}
+              aria-pressed={shared === p}
+              title={withKeys(`${label} flag`, keysOf(`list.flag.${p}`))}
+            >
+              <I.Flag width={16} height={16} />
+            </button>
+          ))}
+          <button
+            className="flag-swatch flag-none"
+            disabled={flags.every((f) => !f)}
+            onClick={act(() => ch().setItemPriority(null).run())}
+            aria-label="Clear flags"
+            title={withKeys("Clear flags", keysOf("list.flag.clear"))}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+      <button role="menuitemcheckbox" aria-checked={lit} onClick={act(() => ch().command(({ tr }) => toggleLinesHighlight(tr, lines)).run())}>
+        <span className="menu-with-swatch">
+          <i className={"highlight-swatch" + (lit ? " on" : "")} aria-hidden="true" />
+          {lit ? "Remove Highlight" : "Highlight All"}
+        </span>
+      </button>
+      <p className="menu-hint">
+        Drag the grip to move them together.
+        {items.length > 0 && items.length < lines.length ? " Flags go on the list items." : ""}
+      </p>
+    </div>
+  );
+}
+
 const KIND_ICONS: Record<ListKind, (p: React.SVGProps<SVGSVGElement>) => React.ReactElement> = {
   bullets: I.ListIcon,
   numbered: I.NumberedList,
@@ -882,7 +956,7 @@ function ReminderMenu({ noteId, remindAt, anchor, onClose }: { noteId: string; r
     if (isNative && !(await ensureNotificationPermission())) {
       void confirmDialog({
         title: "Notifications are off",
-        message: "To get reminders, turn on notifications for Quill Notes in the iPhone's Settings app.",
+        message: "To get reminders, turn on notifications for ProperNotes in the iPhone's Settings app.",
         confirmLabel: "OK",
       });
     }

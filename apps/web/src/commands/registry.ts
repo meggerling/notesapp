@@ -1,5 +1,5 @@
 /**
- * One registry of everything you can do in Quill (docs/ux-plan.md §5.1). Shortcuts, the ⌘K bar,
+ * One registry of everything you can do in ProperNotes (docs/ux-plan.md §5.1). Shortcuts, the ⌘K bar,
  * toolbar buttons, menus and their tooltips all read it, so a command has one name, one shortcut and
  * one behaviour wherever it's used.
  *

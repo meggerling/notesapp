@@ -1,6 +1,6 @@
 /**
- * Quill UI: dialogs, menus, toasts and tooltips on Base UI primitives (accessible, keyboard-complete,
- * touch-aware), styled with Quill's tokens (ui/tokens.css). In place of the browser's prompt() and
+ * ProperNotes UI: dialogs, menus, toasts and tooltips on Base UI primitives (accessible, keyboard-complete,
+ * touch-aware), styled with the app's tokens (ui/tokens.css). In place of the browser's prompt() and
  * confirm() and native selects, which look like a web page on iPhone. See docs/ux-plan.md §4.
  */
 import { useEffect, type ReactNode } from "react";

@@ -24,7 +24,7 @@ export type MenuEntry =
   | { separator: true }
   | { label: string; submenu: MenuEntry[]; enabled: boolean };
 export interface MenuModel {
-  /** Extra items for the app menu (Quill Notes ▸), after About. */
+  /** Extra items for the app menu (ProperNotes ▸), after About. */
   app: MenuEntry[];
   menus: { label: string; items: MenuEntry[] }[];
 }

@@ -1,4 +1,4 @@
-/* Quill's interface. Tokens (colours, type, space, layers, motion) live in ui/tokens.css. */
+/* ProperNotes' interface. Tokens (colours, type, space, layers, motion) live in ui/tokens.css. */
 
 /*
  * Fraunces (SIL Open Font License, see fonts/OFL.txt) for titles. One variable file holds every weight
@@ -349,16 +349,31 @@ i.glyph {
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+  min-width: 0;
   margin: 0;
   font-family: var(--serif);
   font-weight: 600;
-  font-size: 26px;
-  letter-spacing: -0.01em;
+  font-size: 21px;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .brand {
+    font-size: 19px;
+    gap: 7px;
+  }
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+  }
 }
 .brand-mark {
-  border-radius: 7px;
   flex: none;
+}
+/* On the leather cover the whole name is light, as in the logo on dark. */
+.brand-accent {
+  color: inherit;
 }
 .folder-list {
   list-style: none;
@@ -2263,7 +2278,7 @@ mark.hit {
   padding: 32px 28px 24px;
   background: var(--paper);
   border-radius: 20px;
-  box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(15, 20, 50, 0.07);
+  box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(30, 27, 22, 0.07);
   display: flex;
   flex-direction: column;
 }
@@ -2432,7 +2447,7 @@ mark.hit {
 }
 @media (prefers-color-scheme: dark) {
   .primary-btn.destructive {
-    color: #10131f;
+    color: #17150f;
   }
 }
 
@@ -2494,8 +2509,75 @@ mark.hit {
   cursor: grabbing !important;
   user-select: none;
 }
+/* Picked up from the keyboard: faded in place while the arrow keys move a drop line. */
 .tiptap li.li-dragging {
   opacity: 0.45;
+}
+/* Dragged with a pointer: hidden in place while a lifted copy (.block-ghost) follows the pointer,
+   and the lines around slide aside to open a gap where it will land. */
+.tiptap .li-lifted,
+.tiptap li.li-lifted {
+  opacity: 0;
+}
+.list-dragging .tiptap > *,
+.list-dragging .tiptap li {
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.li-handle.dragging {
+  opacity: 0 !important;
+}
+.block-ghost-host {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  max-width: none;
+  margin: 0;
+  pointer-events: none;
+}
+.block-ghost {
+  --z: 1;
+  position: fixed;
+  pointer-events: none;
+  box-sizing: border-box;
+  background: var(--paper);
+  border-radius: 10px;
+  overflow: hidden;
+  max-height: 50vh;
+  box-shadow: 0 0 0 1px transparent;
+  transform: scale(var(--z));
+  transition:
+    transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 0.16s ease;
+}
+.block-ghost.lifted {
+  transform: scale(calc(var(--z) * 1.02)) rotate(-0.4deg);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent),
+    var(--shadow-3);
+}
+.block-ghost.settling {
+  transform: scale(var(--z));
+  box-shadow: 0 0 0 1px transparent;
+  transition:
+    top 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.block-ghost.tall {
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+.block-ghost .block-ghost-inner {
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+}
+.block-ghost-inner > :first-child,
+.block-ghost-inner > ul > li:first-child,
+.block-ghost-inner > ol > li:first-child {
+  margin-top: 0;
+}
+.block-ghost-inner > :last-child {
+  margin-bottom: 0;
 }
 .li-drop-line {
   position: absolute;
@@ -2553,6 +2635,23 @@ mark.hit {
   padding: 6px;
   display: flex;
   flex-direction: column;
+}
+.item-menu > .menu-caption {
+  padding: 4px 6px 2px;
+}
+.menu-with-swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.highlight-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--highlight);
+}
+.highlight-swatch.on {
+  box-shadow: 0 0 0 1.5px var(--flag-yellow);
 }
 .item-menu > button {
   display: flex;

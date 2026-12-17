@@ -1,6 +1,6 @@
 /**
  * Editing commands, with Apple Notes' shortcuts (docs/ux-plan.md §7). They're bound in the editor's
- * own keymap, ahead of TipTap's defaults, and take over the ones Quill uses differently:
+ * own keymap, ahead of TipTap's defaults, and take over the ones ProperNotes uses differently:
  *  - ⌥⌘1/2/3/0 flag list items; they no longer change heading level or make body text.
  *  - ⇧⌘B is Body text, so Block Quote moves to ⌘'.
  *  - ⇧⌘7 / ⇧⌘9 are bulleted / numbered lists (TipTap: numbered / checklist); ⇧⌘L is a checklist.

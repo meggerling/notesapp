@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ProperNotes">
+  <rect x="20" y="6" width="38" height="52" rx="6" fill="#FCECCF" stroke="#132630" stroke-width="3"/>
+  <path d="M27 54h6v8l-3-2.4-3 2.4z" fill="#EA6949" stroke="#132630" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="5" y="4" width="47" height="54" rx="7" fill="#1A2F38" stroke="#132630" stroke-width="3"/>
+  <rect x="5" y="4" width="6" height="54" rx="4" fill="#253D47"/>
+  <path fill-rule="evenodd" fill="#E9B949" d="M545 392H702C772 392 808 430 808 490C808 552 767 592 700 592H656V688C656 700 664 702 692 704V722H545V704C578 702 586 700 586 688V426C586 414 578 412 545 410ZM656 420V564H690C730 564 744 532 744 490C744 446 728 420 690 420Z" transform="translate(-31.5 -26.5) scale(.088)"/>
+  <rect x="43" y="2.5" width="5" height="57" rx="2" fill="#387B82" stroke="#132630" stroke-width="2"/>
+</svg>

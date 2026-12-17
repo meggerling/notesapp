@@ -233,8 +233,10 @@ export function Sidebar(props: {
     <nav className="sidebar" aria-label="Folders">
       <header className="sidebar-header">
         <h1 className="brand">
-          <I.NibMark className="brand-mark" width={26} height={26} />
-          Quill
+          <I.BookMark className="brand-mark" width={26} height={26} />
+          <span>
+            Proper<span className="brand-accent">Notes</span>
+          </span>
         </h1>
         <Tip label="New Folder" keys={keysOf("folder.new")}>
           <button className="icon-btn" aria-label="New folder" data-command="folder.new" onClick={() => setNaming(true)}>

@@ -955,24 +955,37 @@ export const ListTools = Extension.create<ListToolsOptions>({
         },
       }),
 
-      new Plugin<number | null>({
+      new Plugin<DragState | null>({
         key: handleKey,
-        // The position of the item being dragged, so it can be faded via a decoration
-        // (changing the editor's DOM directly would make ProseMirror redraw it).
+        // What's being moved (hidden while a lifted copy follows the pointer, or faded while the keyboard
+        // moves it), and the lines sliding aside to make room, as decorations: changing the editor's DOM
+        // directly would make ProseMirror redraw it.
         state: {
           init: () => null,
           apply: (tr, prev) => {
-            const meta = tr.getMeta(handleKey) as { dragPos: number | null } | undefined;
-            if (meta) return meta.dragPos;
-            return prev === null ? null : tr.mapping.map(prev);
+            const meta = tr.getMeta(handleKey) as { drag: DragState | null } | undefined;
+            if (meta) return meta.drag;
+            if (!prev) return null;
+            const map = (r: DragRange) => ({ from: tr.mapping.map(r.from), to: tr.mapping.map(r.to, -1) });
+            return { ...prev, ...map(prev), shift: prev.shift && { ...map(prev.shift), dy: prev.shift.dy } };
           },
         },
         props: {
           decorations(state) {
             const decos: Decoration[] = [];
-            const pos = handleKey.getState(state);
-            const node = pos == null ? null : state.doc.nodeAt(pos);
-            if (pos != null && node) decos.push(Decoration.node(pos, pos + node.nodeSize, { class: "li-dragging" }));
+            const drag = handleKey.getState(state);
+            const mark = (range: DragRange, attrs: Record<string, string>) =>
+              state.doc.nodesBetween(range.from, range.to, (node, pos) => {
+                if (pos >= range.from && pos + node.nodeSize <= range.to) {
+                  decos.push(Decoration.node(pos, pos + node.nodeSize, attrs));
+                  return false;
+                }
+                return true;
+              });
+            if (drag) {
+              mark(drag, { class: drag.lifted ? "li-lifted" : "li-dragging" });
+              if (drag.shift) mark(drag.shift, { class: "li-shifted", style: `transform: translateY(${drag.shift.dy}px)` });
+            }
             // On touch screens the handle covers the bullet of the item being edited (see listHandle.ts),
             // so that bullet is hidden while it does.
             const item = findItem(state.doc, state.selection.from);
@@ -986,7 +999,19 @@ export const ListTools = Extension.create<ListToolsOptions>({
   },
 });
 
-export const handleKey = new PluginKey<number | null>("listHandle");
+export interface DragRange {
+  from: number;
+  to: number;
+}
+
+/** A move in progress: the lines from `from` to `to`, and the lines `shift` slid by `dy` pixels to open a gap. */
+export interface DragState extends DragRange {
+  /** Dragged with a pointer (hidden while a lifted copy follows it), rather than picked up with the keyboard (faded). */
+  lifted: boolean;
+  shift: (DragRange & { dy: number }) | null;
+}
+
+export const handleKey = new PluginKey<DragState | null>("listHandle");
 
 /** The document position of the list item rendered as `li`. */
 export function itemPosOf(view: EditorView, li: Element): number | null {

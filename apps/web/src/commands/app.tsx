@@ -160,7 +160,7 @@ export const appCommands: Command[] = [
     group: "Note",
     icon: I.Link,
     keywords: "url share claude chatgpt",
-    // The link opens the note in Quill on the web: it needs an account on a server.
+    // The link opens the note in ProperNotes on the web: it needs an account on a server.
     when: (ctx) => one(ctx) && ctx.signedIn && !!settings.get().serverUrl,
     run: (ctx) => copy(noteLink(ctx.targets[0]), "Link copied"),
   },

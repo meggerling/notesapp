@@ -1,5 +1,5 @@
 /**
- * Contrast can't regress: every colour pair Quill uses for text must reach 4.5:1 (WCAG AA), and every
+ * Contrast can't regress: every colour pair ProperNotes uses for text must reach 4.5:1 (WCAG AA), and every
  * control or focus indicator 3:1, in Paper and Midnight, on the cover (sidebar) as well as the page.
  * Run: npm test -w @quill/web
  */

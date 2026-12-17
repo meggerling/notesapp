@@ -4,7 +4,7 @@
  * by that name, the last row makes one (in this note's folder) and links to it. Typing a whole
  * "[[Title]]" links it too. The other note shows this one under "Linked from" (Editor.tsx).
  *
- * Links are ordinary links to the note's address (links.ts), so they open in Quill and assistants can
+ * Links are ordinary links to the note's address (links.ts), so they open in ProperNotes and assistants can
  * follow them; assistants write "[[Title]]" (the server resolves it).
  */
 import { Extension, InputRule, type Editor } from "@tiptap/core";

@@ -631,6 +631,89 @@ test("pick up with the keyboard, fold completed items, ⌘-click a checkbox", as
   await context.close();
 });
 
+test("drag a grip: a lifted copy, a gap that opens, Escape, several lines at once, the selection menu", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t) => `<li data-type="taskItem" data-checked="false"><p>${t}</p></li>`;
+    await createNote(null, `<h1>Drag</h1><p>One</p><p>Two</p><p>Three</p><ul data-type="taskList">${["Apples", "Bread", "Cheese", "Dates"].map(item).join("")}</ul>`);
+    const long = Array.from({ length: 40 }, (_, i) => `<p>Line ${i + 1}</p>`).join("");
+    await createNote(null, `<h1>Long</h1>${long}`);
+  });
+  await row(page, "Drag").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const blocks = () => editor.evaluate((el) => [...el.children].map((c) => c.firstElementChild?.tagName === "LI" ? "list" : c.textContent));
+  const ghostGone = () => page.locator(".block-ghost-host").waitFor({ state: "detached" });
+  /** Hovers a line, takes its grip, and drags it to `y` (without letting go). */
+  const pickUp = async (line, y) => {
+    await line.hover();
+    await page.waitForFunction(() => document.querySelector(".editor-pane .li-handle")?.classList.contains("visible"));
+    const grip = await page.locator(".editor-pane .li-handle").boundingBox();
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + grip.width / 2, y, { steps: 10 });
+  };
+  const top = async (line) => (await line.boundingBox()).y;
+
+  // A block: it's hidden in place while a copy follows the pointer, and the lines it passes slide aside.
+  await editor.locator("p", { hasText: "One" }).click();
+  await pickUp(editor.locator("p", { hasText: "Three" }), (await top(editor.locator("p", { hasText: "One" }))) + 2);
+  assert.equal(await page.locator(".block-ghost p").textContent(), "Three");
+  assert.equal(await editor.locator(".li-lifted").textContent(), "Three");
+  assert.deepEqual(await editor.locator(".li-shifted").allTextContents(), ["One", "Two"]);
+  await page.mouse.up();
+  await ghostGone();
+  assert.deepEqual(await blocks(), ["Drag", "Three", "One", "Two", "list", ""]);
+  assert.equal(await editor.locator(".li-lifted, .li-shifted").count(), 0);
+
+  // Escape puts it back.
+  const dates = editor.locator("li", { hasText: "Dates" });
+  await pickUp(editor.locator("li p", { hasText: "Bread" }), (await dates.boundingBox()).y + 30);
+  assert.equal(await page.locator(".block-ghost li p").textContent(), "Bread");
+  await page.keyboard.press("Escape");
+  await ghostGone();
+  await page.mouse.up();
+  assert.deepEqual(await names(page), ["Apples", "Bread", "Cheese", "Dates"]);
+  assert.equal(await page.locator(".item-menu").count(), 0, "letting go after Escape doesn't open the menu");
+
+  // Two items selected: the grip of either moves both.
+  await editor.locator("li p", { hasText: "Apples" }).click();
+  await page.keyboard.press("Shift+ArrowDown");
+  const box = await dates.boundingBox();
+  await pickUp(editor.locator("li p", { hasText: "Bread" }), box.y + box.height - 2);
+  assert.deepEqual(await page.locator(".block-ghost li p").allTextContents(), ["Apples", "Bread"]);
+  await page.mouse.up();
+  await ghostGone();
+  assert.deepEqual(await names(page), ["Cheese", "Dates", "Apples", "Bread"]);
+
+  // Their grip's menu acts on both: a flag, and a highlight.
+  await editor.locator("li p", { hasText: "Apples" }).hover();
+  await page.locator(".editor-pane .li-handle").click();
+  await page.waitForSelector('[aria-label="Options for 2 items"]');
+  assert.equal(await page.locator(".item-menu .menu-caption").textContent(), "2 items selected");
+  await page.locator('[aria-label="Red flag on 2 items"]').click();
+  assert.deepEqual((await listItems(page)).filter((i) => i.flag === "red").map((i) => i.text).sort(), ["Apples", "Bread"]);
+  await editor.locator("li p", { hasText: "Bread" }).hover();
+  await page.locator(".editor-pane .li-handle").click();
+  await page.locator(".item-menu button", { hasText: "Highlight All" }).click();
+  assert.deepEqual(await editor.locator("li mark").allTextContents(), ["Apples", "Bread"]);
+
+  // Something taller than half the note zooms it out while it's dragged, and back in after.
+  await row(page, "Long").click();
+  await editor.locator("p", { hasText: "Line 1" }).first().click();
+  await page.keyboard.press(`${mod}+a`);
+  const first = editor.locator("p", { hasText: "Line 2" }).first();
+  await pickUp(first, (await top(first)) + 40);
+  await page.waitForFunction(() => /scale\(0\./.test(document.querySelector(".editor-pane .note-editor")?.style.transform ?? ""));
+  await page.keyboard.press("Escape");
+  await ghostGone();
+  await page.mouse.up();
+  await page.waitForFunction(() => !document.querySelector(".editor-pane .note-editor")?.style.transform);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("on a phone: swipe to indent and outdent, long-press a checkbox to drag", async () => {
   const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await page.evaluate(async () => {
@@ -673,13 +756,15 @@ test("on a phone: swipe to indent and outdent, long-press a checkbox to drag", a
   const [x, y] = [label.x + label.width / 2, label.y + label.height / 2];
   await touch("touchStart", x, y);
   await page.waitForTimeout(600);
-  assert.equal(await page.locator(".editor-pane li.li-dragging p").textContent(), "Hardware", "the hold picks the item up");
+  assert.equal(await page.locator(".editor-pane li.li-lifted p").textContent(), "Hardware", "the hold picks the item up");
+  assert.equal(await page.locator(".block-ghost li p").textContent(), "Hardware", "and lifts a copy off the page");
   for (let i = 1; i <= 8; i++) {
     await touch("touchMove", x, y + ((top.y + 2 - y) * i) / 8);
     await page.waitForTimeout(16);
   }
   await touch("touchEnd");
-  await page.waitForTimeout(100);
+  // The copy glides into place, then the move is made.
+  await page.locator(".block-ghost-host").waitFor({ state: "detached" });
   assert.deepEqual(await names(page), ["Hardware", "Post office", "Bank", "Pharmacy"]);
   assert.equal(await page.locator('.editor-pane li[data-checked="true"]').count(), 0, "holding a checkbox doesn't tick it");
 
@@ -1114,7 +1199,7 @@ test("due dates: typed in words, a chip on the item, in Today and in search", as
   await picker.waitFor();
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Due date, in words");
   await page.keyboard.type("someday");
-  assert.equal(await page.locator(".due-preview").textContent(), "Not a date Quill knows");
+  assert.equal(await page.locator(".due-preview").textContent(), "Not a date ProperNotes knows");
   await page.keyboard.press("Enter");
   assert.equal(await picker.count(), 1, "Return does nothing until it's a date");
   await page.getByLabel("Due date, in words").fill("in 2 days");

@@ -33,7 +33,9 @@ labels like "Everything" and "Trash", flag tabs instead of dots) and to the road
 
 ### Decisions (Dec 15, 2026)
 
-1. **Visual direction: the redesign** (Paper/Midnight, ultramarine, deep-ink cover, Fraunces titles).
+1. **Visual direction: the redesign** (Paper/Midnight, ultramarine, deep-ink cover, Fraunces titles). Since
+   the ProperNotes rebrand on main (merged Dec 16, 2026), the same tokens carry its colours instead: warm paper,
+   a deep-teal accent and a navy-leather cover (`apps/web/src/ui/tokens.css`).
 2. **Component library: Base UI.**
 3. **Flags stay on ⌥⌘1/2/3/0**; text styles move to Apple's ⇧⌘T/H/J/B.
 4. **Single-key shortcuts on by default** (list or sidebar focused only, with an off switch in Settings).

@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."   # apps/web
 
 # Every upload needs a new, higher build number; the date and time always are.
 BUILD="$(date +%y%m%d.%H%M)"
-ARCHIVE="$HOME/Library/Developer/Xcode/Archives/$(date +%F)/Quill Notes $BUILD.xcarchive"
+ARCHIVE="$HOME/Library/Developer/Xcode/Archives/$(date +%F)/ProperNotes $BUILD.xcarchive"
 EXPORT_DIR="$(mktemp -d)"
 
 AUTH=(-allowProvisioningUpdates)

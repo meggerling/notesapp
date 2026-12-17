@@ -198,3 +198,71 @@ export function moveBlockAt(tr: Transaction | null, state: EditorState, pos: num
 export function todayText(date = new Date()): string {
   return date.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 }
+
+// ---------- Lines: what a selection across several blocks or items acts on ----------
+
+const LINE_ITEMS = new Set(["listItem", "taskItem"]);
+const LINE_LISTS = new Set(["bulletList", "orderedList", "taskList"]);
+
+/** The range of a line's own text: a list item's first paragraph (not its sub-items), or a block's content. */
+export function lineText(doc: PMNode, pos: number): [number, number] | null {
+  const node = doc.nodeAt(pos);
+  if (!node || node.isAtom) return null;
+  if (LINE_ITEMS.has(node.type.name)) {
+    const own = node.firstChild;
+    return own?.isTextblock ? [pos + 2, pos + 1 + own.nodeSize - 1] : null;
+  }
+  return node.isTextblock || node.type.name === "blockquote" ? [pos + 1, pos + node.nodeSize - 1] : null;
+}
+
+/**
+ * The lines a selection touches, as their start positions: list items (when it reaches their own text)
+ * and the other top-level blocks. Empty unless there are two or more.
+ */
+export function selectedLines(state: EditorState): number[] {
+  const { from, to, empty } = state.selection;
+  if (empty) return [];
+  const out: number[] = [];
+  state.doc.nodesBetween(from, to, (node, pos) => {
+    if (LINE_ITEMS.has(node.type.name)) {
+      const own = lineText(state.doc, pos);
+      if (own && from <= own[1] && to >= own[0]) out.push(pos);
+      return true;
+    }
+    if (LINE_LISTS.has(node.type.name)) return true;
+    // A selection that only reaches the very start of a block doesn't take it.
+    if (state.doc.resolve(pos).depth === 0 && (pos + 1 < to || node.isAtom)) out.push(pos);
+    return false;
+  });
+  return out.length > 1 ? out : [];
+}
+
+/** Whether every line at `positions` that has text is highlighted all through. */
+export function linesHighlighted(doc: PMNode, positions: number[]): boolean {
+  const type = doc.type.schema.marks.highlight;
+  let any = false;
+  for (const p of positions) {
+    const r = lineText(doc, p);
+    if (!r || !type) continue;
+    let all = true;
+    doc.nodesBetween(r[0], r[1], (n) => {
+      if (n.isText) {
+        any = true;
+        if (!type.isInSet(n.marks)) all = false;
+      }
+    });
+    if (!all) return false;
+  }
+  return any;
+}
+
+/** Highlights the text of every line at `positions`, or clears it if they're all highlighted already. */
+export function toggleLinesHighlight(tr: Transaction, positions: number[]): boolean {
+  const type = tr.doc.type.schema.marks.highlight;
+  const ranges = positions.map((p) => lineText(tr.doc, p)).filter((r): r is [number, number] => !!r && r[0] < r[1]);
+  if (!type || !ranges.length) return false;
+  const on = linesHighlighted(tr.doc, positions);
+  // Marks don't change positions, so the ranges stay valid.
+  for (const [a, b] of ranges) (on ? tr.removeMark(a, b, type) : tr.addMark(a, b, type.create()));
+  return true;
+}

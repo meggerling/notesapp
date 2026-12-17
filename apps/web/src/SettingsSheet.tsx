@@ -64,7 +64,7 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
         ) : (
           <>
             <p className="muted">
-              You're using Quill without an account, so your notes are only on this device. Sign in to sync them
+              You're using ProperNotes without an account, so your notes are only on this device. Sign in to sync them
               across your devices and use them from Claude and ChatGPT.
             </p>
             <button className="primary-btn" onClick={onSignIn}>
@@ -132,7 +132,7 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
                 if (on && !(await ensureNotificationPermission())) {
                   void confirmDialog({
                     title: "Notifications are off",
-                    message: "Turn on notifications for Quill Notes in the iPhone's Settings app first.",
+                    message: "Turn on notifications for ProperNotes in the iPhone's Settings app first.",
                     confirmLabel: "OK",
                   });
                   return;
@@ -259,11 +259,11 @@ function DeleteAppleAccount({ onDone }: { onDone: () => void }) {
     <div className="password-form">
       <p className="notice">
         This permanently deletes <strong>{settings.get().username}</strong> and every note and folder in it, on all your
-        devices. Claude and ChatGPT lose access too, and Quill is removed from your Apple ID's sign-in list. This can't
+        devices. Claude and ChatGPT lose access too, and ProperNotes is removed from your Apple ID's sign-in list. This can't
         be undone.
       </p>
       {!appleSignInAvailable && (
-        <p className="muted">This account uses Sign in with Apple. Open Quill on your iPhone or iPad to delete it.</p>
+        <p className="muted">This account uses Sign in with Apple. Open ProperNotes on your iPhone or iPad to delete it.</p>
       )}
       {error && <p className="error">{error}</p>}
       <div className="row-buttons">
@@ -568,7 +568,7 @@ function ConnectorSection() {
           </div>
           <div className="connector">
             <strong>Claude Code</strong>
-            <CopyField value={`claude mcp add --transport http quill ${mcpBase} --header "Authorization: Bearer ${fresh.key}"`} />
+            <CopyField value={`claude mcp add --transport http propernotes ${mcpBase} --header "Authorization: Bearer ${fresh.key}"`} />
           </div>
         </>
       ) : info ? (
