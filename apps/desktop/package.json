@@ -2,8 +2,8 @@
   "name": "@quill/desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Quill Notes for Mac",
-  "author": "Quill Notes",
+  "description": "ProperNotes for Mac",
+  "author": "ProperNotes",
   "main": "main.cjs",
   "scripts": {
     "build:web": "npm run build:desktop -w @quill/web",
@@ -17,7 +17,7 @@
   },
   "build": {
     "appId": "com.meggerling.notes.desktop",
-    "productName": "Quill Notes",
+    "productName": "ProperNotes",
     "directories": { "output": "release" },
     "files": ["main.cjs", "web/**/*"],
     "mac": {

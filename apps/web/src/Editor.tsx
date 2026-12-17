@@ -766,7 +766,7 @@ function ReminderMenu({
     if (isNative && !(await ensureNotificationPermission())) {
       void confirmDialog({
         title: "Notifications are off",
-        message: "To get reminders, turn on notifications for Quill Notes in the iPhone's Settings app.",
+        message: "To get reminders, turn on notifications for ProperNotes in the iPhone's Settings app.",
         confirmLabel: "OK",
       });
     }

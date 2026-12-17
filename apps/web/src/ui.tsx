@@ -1,5 +1,5 @@
 /**
- * Quill's own dialogs, menus and Undo toasts, in place of the browser's prompt()/confirm() and
+ * ProperNotes' own dialogs, menus and Undo toasts, in place of the browser's prompt()/confirm() and
  * native selects (which look like a web page on iPhone).
  */
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";

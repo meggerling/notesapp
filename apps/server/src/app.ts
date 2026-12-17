@@ -142,14 +142,14 @@ export function createApp({
     if (purpose === "verify") {
       sendMail(
         email,
-        `${code} is your Quill verification code`,
-        `Enter this code in Quill to confirm your email address:\n\n${code}\n\nIt expires in 15 minutes. If you didn't add this address to a Quill account, you can ignore this email.`,
+        `${code} is your ProperNotes verification code`,
+        `Enter this code in ProperNotes to confirm your email address:\n\n${code}\n\nIt expires in 15 minutes. If you didn't add this address to a ProperNotes account, you can ignore this email.`,
       );
     } else {
       sendMail(
         email,
-        `${code} is your Quill password reset code`,
-        `Someone asked to reset the password for the Quill account "${user.username}". Enter this code to choose a new password:\n\n${code}\n\nIt expires in 15 minutes. If this wasn't you, ignore this email and your password stays the same.`,
+        `${code} is your ProperNotes password reset code`,
+        `Someone asked to reset the password for the ProperNotes account "${user.username}". Enter this code to choose a new password:\n\n${code}\n\nIt expires in 15 minutes. If this wasn't you, ignore this email and your password stays the same.`,
       );
     }
   };
@@ -327,8 +327,8 @@ export function createApp({
     if (user.email && user.emailVerified) {
       sendMail(
         user.email,
-        "Your Quill password was changed",
-        `The password for your Quill account "${user.username}" was just changed, and your other devices were signed out.\n\nIf this wasn't you, reset your password from the sign-in screen ("Forgot password?").`,
+        "Your ProperNotes password was changed",
+        `The password for your ProperNotes account "${user.username}" was just changed, and your other devices were signed out.\n\nIf this wasn't you, reset your password from the sign-in screen ("Forgot password?").`,
       );
     }
     res.json({ ok: true });
@@ -358,8 +358,8 @@ export function createApp({
     if (previous) {
       sendMail(
         previous,
-        "Your Quill email address is changing",
-        `Someone signed in to your Quill account "${user.username}" and changed its email address to ${email}.\n\nIf this wasn't you, sign in and change your password straight away.`,
+        "Your ProperNotes email address is changing",
+        `Someone signed in to your ProperNotes account "${user.username}" and changed its email address to ${email}.\n\nIf this wasn't you, sign in and change your password straight away.`,
       );
     }
     res.json({ user: publicUser(updated) });
@@ -390,7 +390,7 @@ export function createApp({
   });
 
   // ---- forgot password ----------------------------------------------------------------
-  // Same answer whether or not the address has an account, so this can't be used to find out who uses Quill.
+  // Same answer whether or not the address has an account, so this can't be used to find out who uses ProperNotes.
 
   const forgotLimit = new RateLimiter(5, 60 * 60_000); // codes per address per hour
 
@@ -422,8 +422,8 @@ export function createApp({
     userLimit.reset(user.username.toLowerCase());
     sendMail(
       email!,
-      "Your Quill password was reset",
-      `The password for your Quill account "${user.username}" was just reset with a code sent to this address, and every device was signed out.\n\nIf this wasn't you, reset it again from the sign-in screen and secure this email account.`,
+      "Your ProperNotes password was reset",
+      `The password for your ProperNotes account "${user.username}" was just reset with a code sent to this address, and every device was signed out.\n\nIf this wasn't you, reset it again from the sign-in screen and secure this email account.`,
     );
     res.json({ token: startSession(user.id), user: publicUser(user) });
   });
