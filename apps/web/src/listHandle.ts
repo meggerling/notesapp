@@ -7,7 +7,7 @@
  *    their group (flagged, unflagged, checked). Holding near the top or bottom of the note scrolls it;
  *    Escape puts it back. Something taller than half the note zooms the note out while it's dragged. With
  *    several lines selected, the grip of any of them moves them all.
- *  - From the keyboard (Move Item with Keyboard, or Tab to the grip): Space picks the item up, ↑/↓ move
+ *  - From the keyboard (Move Item with Arrow Keys, or Space on a focused grip): Space picks the item up, ↑/↓ move
  *    it with a drop line, Space or Return drops it, Escape puts it back.
  *  - On touch screens: long-press a checkbox to drag its item; swipe an item right to indent it and left
  *    to outdent it.

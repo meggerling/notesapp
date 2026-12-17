@@ -856,6 +856,19 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       >
         Move to Bottom <kbd className="hide-touch">{keysOf("list.move.bottom")}</kbd>
       </button>
+      <button role="menuitem" disabled={!editor.can().indentItem(pos)} data-command="list.indent" onClick={act(() => ch().indentItem(pos).run())}>
+        Nest Under Item Above <kbd className="hide-touch">⇥</kbd>
+      </button>
+      <button role="menuitem" disabled={!editor.can().outdentListItem(pos)} data-command="list.outdent" onClick={act(() => ch().outdentListItem(pos).run())}>
+        Move Out a Level <kbd className="hide-touch">⇧⇥</kbd>
+      </button>
+      <button
+        role="menuitem"
+        data-command="list.itemKind"
+        onClick={act(() => ch().setItemKind(node.type.name === "taskItem" ? "bullet" : "task", pos).run())}
+      >
+        {node.type.name === "taskItem" ? "Turn into Bullet" : "Turn into Checkbox"}
+      </button>
       <button
         role="menuitem"
         data-command="block.duplicate"
@@ -912,7 +925,8 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       <p className="menu-hint">
         Drag the handle to reorder ·{" "}
         <span className="hide-touch">{keysOf("list.move.up")?.slice(0, -1)}↑/↓ moves one place · </span>type <code>!!!</code>,{" "}
-        <code>!!</code> or <code>!</code> at the start of an item to flag it
+        <code>!!</code> or <code>!</code> at the start of an item to flag it, <code>-</code> or <code>[ ]</code> to
+        make it a bullet or a checkbox
       </p>
     </div>
   );

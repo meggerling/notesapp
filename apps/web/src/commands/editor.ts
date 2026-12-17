@@ -484,6 +484,8 @@ export const editorCommands: Command[] = [
     run: (ctx) => void chain(ctx).toggleCompletedFold().run(),
   },
   {
+    // Under the item above; a first item goes under the last item of the list right above it. Tab does
+    // the same (listTools.ts).
     id: "list.indent",
     title: "Indent",
     group: "List",
@@ -491,13 +493,12 @@ export const editorCommands: Command[] = [
     editor: true,
     keepKeys: true,
     icon: I.Indent,
-    when: (ctx) => {
-      const type = itemType(ctx);
-      return !!type && ed(ctx).can().sinkListItem(type);
-    },
-    run: (ctx) => void chain(ctx).sinkListItem(itemType(ctx)!).run(),
+    keywords: "nest sub-item tab",
+    when: (ctx) => !!itemType(ctx) && ed(ctx).can().indentItem(),
+    run: (ctx) => void chain(ctx).indentItem().run(),
   },
   {
+    // Out a level, taking the kind of the items it lands beside. Shift-Tab does the same.
     id: "list.outdent",
     title: "Outdent",
     group: "List",
@@ -505,8 +506,20 @@ export const editorCommands: Command[] = [
     editor: true,
     keepKeys: true,
     icon: I.Outdent,
+    keywords: "unnest out level shift tab",
     when: (ctx) => !!itemType(ctx),
-    run: (ctx) => void chain(ctx).liftListItem(itemType(ctx)!).run(),
+    run: (ctx) => void chain(ctx).outdentListItem().run(),
+  },
+  {
+    // One item, not the whole list: a bullet among checkboxes, or a checkbox among bullets. Typing "- " or
+    // "[ ] " at the start of an item does it too.
+    id: "list.itemKind",
+    title: (ctx) => (itemType(ctx) === "taskItem" ? "Turn Item into Bullet" : "Turn Item into Checkbox"),
+    group: "List",
+    editor: true,
+    keywords: "bullet checkbox convert sub-item",
+    when: (ctx) => !!itemType(ctx),
+    run: (ctx) => void chain(ctx).setItemKind(itemType(ctx) === "taskItem" ? "bullet" : "task").run(),
   },
   move("up", "Move Item Up", [...(isMac ? ["Ctrl-Meta-ArrowUp"] : []), "Mod-Alt-ArrowUp"]),
   move("down", "Move Item Down", [...(isMac ? ["Ctrl-Meta-ArrowDown"] : []), "Mod-Alt-ArrowDown"]),

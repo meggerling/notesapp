@@ -1340,14 +1340,14 @@ mark.hit {
   list-style: none;
   padding-left: 14px;
 }
-.tiptap ul[data-type="taskList"] li {
+.tiptap ul[data-type="taskList"] > li {
   position: relative;
   display: flex;
   align-items: flex-start;
   gap: 10px;
   margin: 3px 0;
 }
-.tiptap ul[data-type="taskList"] li > label {
+.tiptap ul[data-type="taskList"] > li > label {
   position: relative;
   flex: none;
   width: 18px;
@@ -1355,11 +1355,11 @@ mark.hit {
   margin-top: 3px;
   user-select: none;
 }
-.tiptap ul[data-type="taskList"] li > div {
+.tiptap ul[data-type="taskList"] > li > div {
   flex: 1;
   min-width: 0;
 }
-.tiptap ul[data-type="taskList"] li > label > input,
+.tiptap ul[data-type="taskList"] > li > label > input,
 .check-box {
   appearance: none;
   position: relative;
@@ -1374,14 +1374,14 @@ mark.hit {
   cursor: pointer;
   transition: background-color 0.15s, border-color 0.15s;
 }
-.tiptap ul[data-type="taskList"] li > label > input:hover,
+.tiptap ul[data-type="taskList"] > li > label > input:hover,
 .check-box:hover {
   border-color: var(--accent);
 }
 
 /* The tick: two strokes revealed one after the other. */
-.tiptap ul[data-type="taskList"] li > label > input::before,
-.tiptap ul[data-type="taskList"] li > label > input::after,
+.tiptap ul[data-type="taskList"] > li > label > input::before,
+.tiptap ul[data-type="taskList"] > li > label > input::after,
 .check-box::before,
 .check-box::after {
   content: "";
@@ -1392,36 +1392,36 @@ mark.hit {
   transform-origin: 0 50%;
   clip-path: inset(0 100% 0 0);
 }
-.tiptap ul[data-type="taskList"] li > label > input::before,
+.tiptap ul[data-type="taskList"] > li > label > input::before,
 .check-box::before {
   left: 3px;
   top: 7px;
   width: 5.2px;
   transform: rotate(45deg);
 }
-.tiptap ul[data-type="taskList"] li > label > input::after,
+.tiptap ul[data-type="taskList"] > li > label > input::after,
 .check-box::after {
   left: 5.5px;
   top: 10.1px;
   width: 9.6px;
   transform: rotate(-49deg);
 }
-.tiptap ul[data-type="taskList"] li > label > input:checked,
+.tiptap ul[data-type="taskList"] > li > label > input:checked,
 .check-box[aria-checked="true"] {
   background: var(--accent);
   border-color: var(--accent);
 }
-.tiptap ul[data-type="taskList"] li > label > input:checked::before,
-.tiptap ul[data-type="taskList"] li > label > input:checked::after,
+.tiptap ul[data-type="taskList"] > li > label > input:checked::before,
+.tiptap ul[data-type="taskList"] > li > label > input:checked::after,
 .check-box[aria-checked="true"]::before,
 .check-box[aria-checked="true"]::after {
   clip-path: inset(0);
 }
-.note-editor.live ul[data-type="taskList"] li > label > input:checked::before,
+.note-editor.live ul[data-type="taskList"] > li > label > input:checked::before,
 .check-box[aria-checked="true"]::before {
   animation: draw 0.12s ease-in both;
 }
-.note-editor.live ul[data-type="taskList"] li > label > input:checked::after,
+.note-editor.live ul[data-type="taskList"] > li > label > input:checked::after,
 .check-box[aria-checked="true"]::after {
   animation: draw 0.2s ease-out 0.12s both;
 }
@@ -1433,14 +1433,14 @@ mark.hit {
     clip-path: inset(0);
   }
 }
-.tiptap ul[data-type="taskList"] li[data-checked="true"] > div {
+.tiptap ul[data-type="taskList"] > li[data-checked="true"] > div {
   color: var(--muted);
 }
-.tiptap ul[data-type="taskList"] li[data-checked="true"] > div > p:first-child {
+.tiptap ul[data-type="taskList"] > li[data-checked="true"] > div > p:first-child {
   display: inline;
   background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 58% / 100% 1.5px;
 }
-.note-editor.live ul[data-type="taskList"] li[data-checked="true"] > div > p:first-child {
+.note-editor.live ul[data-type="taskList"] > li[data-checked="true"] > div > p:first-child {
   animation: strike 0.3s ease-out 0.25s both;
 }
 @keyframes strike {
@@ -2593,7 +2593,7 @@ mark.hit {
 }
 @media (pointer: coarse) {
   /* A bigger tap area round each checkbox, without moving it. */
-  .tiptap ul[data-type="taskList"] li > label::after {
+  .tiptap ul[data-type="taskList"] > li > label::after {
     content: "";
     position: absolute;
     inset: -7px -8px -7px -6px;
@@ -3044,7 +3044,7 @@ html[data-titlebar="inset"] :is(.sidebar-header, .list-header, .toolbar) :is(but
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 /* A long-press on a checkbox picks its item up: no callout or text selection on it. */
-.tiptap ul[data-type="taskList"] li > label {
+.tiptap ul[data-type="taskList"] > li > label {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -4240,4 +4240,9 @@ li[data-armed] .row-act.move {
 }
 .smart-editing .text-btn:not(.accent) {
   color: var(--muted);
+}
+
+/* Bullets under a checkbox are the first level of bullets there: solid dots, not hollow ones. */
+.tiptap ul[data-type="taskList"] > li > div > ul:not([data-type]) {
+  list-style-type: disc;
 }

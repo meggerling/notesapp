@@ -714,6 +714,68 @@ test("drag a grip: a lifted copy, a gap that opens, Escape, several lines at onc
   await context.close();
 });
 
+test("nesting: Tab and Shift-Tab, bullets under checkboxes, and the item menu", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, `<h1>Nest</h1><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Milk</p></li></ul><ul><li><p>skim</p></li></ul><p>eggs</p>`);
+  });
+  await row(page, "Nest").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  /** The note's lists as an outline: each item is "[ ] text" or "- text", followed by its sub-lists. */
+  const outline = () =>
+    editor.evaluate((root) => {
+      const list = (ul) =>
+        [...ul.children]
+          .filter((li) => li.tagName === "LI")
+          .map((li) => {
+            const task = ul.dataset.type === "taskList";
+            const body = task ? li.querySelector(":scope > div") : li;
+            const label = (task ? "[ ] " : "- ") + (body.querySelector(":scope > p")?.textContent ?? "");
+            const subs = [...body.children].filter((c) => c.tagName === "UL" || c.tagName === "OL").map(list);
+            return subs.length ? [label, ...subs] : label;
+          });
+      return [...root.children].filter((c) => c.tagName === "UL" || c.tagName === "OL").map(list);
+    });
+  const inNote = () => page.evaluate(() => !!document.activeElement?.closest(".editor-pane .ProseMirror"));
+  const itemMenu = async (text, choice) => {
+    await editor.locator("li p", { hasText: text }).hover();
+    await page.waitForFunction(() => document.querySelector(".editor-pane .li-handle")?.classList.contains("visible"));
+    await page.locator(".editor-pane .li-handle").click();
+    await page.locator(".item-menu button", { hasText: choice }).click();
+  };
+
+  // A bullet typed under a checkbox is a list of its own: Tab puts it under the checkbox, still a bullet,
+  // and Shift-Tab brings it back out beside it, as a checkbox.
+  await editor.locator("li p", { hasText: "skim" }).click();
+  await page.keyboard.press("Tab");
+  assert.deepEqual(await outline(), [[["[ ] Milk", ["- skim"]]]]);
+  assert.ok(await inNote(), "Tab stays in the note");
+  await page.keyboard.press("Shift+Tab");
+  assert.deepEqual(await outline(), [["[ ] Milk", "[ ] skim"]]);
+  // "- " at the start of a checkbox makes that one item a bullet.
+  await page.keyboard.press("Home");
+  await page.keyboard.type("- ");
+  assert.deepEqual(await outline(), [["[ ] Milk"], ["- skim"]]);
+  // Tab on a plain line right below a list makes it a sub-item of the list's last item.
+  await editor.locator("p", { hasText: "eggs" }).click();
+  await page.keyboard.press("Tab");
+  assert.deepEqual(await outline(), [["[ ] Milk"], [["- skim", ["- eggs"]]]]);
+  // With nothing to nest under, Tab does nothing, and still doesn't leave the note.
+  await editor.locator("h1").click();
+  await page.keyboard.press("Tab");
+  assert.ok(await inNote());
+
+  // The item menu: one item into a checkbox (its sub-items stay as they are), then under the item above.
+  await itemMenu("skim", "Turn into Checkbox");
+  assert.deepEqual(await outline(), [["[ ] Milk"], [["[ ] skim", ["- eggs"]]]]);
+  await itemMenu("skim", "Nest Under Item Above");
+  assert.deepEqual(await outline(), [[["[ ] Milk", [["[ ] skim", ["- eggs"]]]]]]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("on a phone: swipe to indent and outdent, long-press a checkbox to drag", async () => {
   const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await page.evaluate(async () => {

@@ -69,6 +69,21 @@ declare module "@tiptap/core" {
       deleteCheckedItems: (pos?: number) => ReturnType;
       /** Folds the checked items at the bottom of the checklist into one row, or unfolds them. */
       toggleCompletedFold: (pos?: number) => ReturnType;
+      /** Make the list item at `pos` (or holding the cursor) a bullet or a checkbox, sub-items and all. */
+      setItemKind: (kind: "bullet" | "task", pos?: number) => ReturnType;
+      /** Outdent the sub-item holding the cursor, taking the kind of the item it moves beside. */
+      outdentItem: () => ReturnType;
+      /** Make the plain line holding the cursor, right below a list, a sub-item of that list's last item. */
+      nestUnderList: () => ReturnType;
+      /**
+       * Nest the first item of a list under the last item of the list right above it (a bullet
+       * list typed under a checklist): it keeps its kind and takes its sub-items along.
+       */
+      nestUnderPreviousList: () => ReturnType;
+      /** Tab: nest the list item at `pos` (or holding the cursor) under the item above it. */
+      indentItem: (pos?: number) => ReturnType;
+      /** Shift-Tab: move the list item at `pos` (or holding the cursor) out one level. */
+      outdentListItem: (pos?: number) => ReturnType;
     };
   }
 }
@@ -276,6 +291,59 @@ export function moveTo(tr: Transaction, item: ItemRef, target: number) {
   order.splice(item.index, 1);
   order.splice(target, 0, item.index);
   reorderList(tr, item.listPos, order);
+}
+
+/**
+ * Turns one list item into a bullet (`listItem`) or a checkbox (`taskItem`), keeping its
+ * text, flag and sub-items. Its siblings stay as they were: the list splits around it
+ * if needed. A text cursor inside the item stays where it was in the text.
+ */
+function convertItem(tr: Transaction, item: ItemRef, to: "listItem" | "taskItem"): boolean {
+  if (item.node.type.name === to) return false;
+  const { schema } = tr.doc.type;
+  const itemType = schema.nodes[to];
+  const listType = schema.nodes[to === "taskItem" ? "taskList" : "bulletList"];
+  if (!itemType || !listType) return false;
+  const attrs = to === "taskItem" ? { checked: false, priority: item.node.attrs.priority } : { priority: item.node.attrs.priority };
+  const converted = itemType.createChecked(attrs, item.node.content);
+  const items = children(item.list);
+  const before = items.slice(0, item.index);
+  const after = items.slice(item.index + 1);
+  const lists: PMNode[] = [];
+  if (before.length) lists.push(item.list.type.create(item.list.attrs, before));
+  const newItemPos = item.listPos + (lists[0]?.nodeSize ?? 0) + 1;
+  lists.push(listType.create(null, converted));
+  if (after.length) lists.push(item.list.type.create(item.list.attrs, after));
+  const sel = tr.selection;
+  const end = item.pos + item.node.nodeSize;
+  const inside = sel instanceof TextSelection && sel.from > item.pos && sel.to < end;
+  tr.replaceWith(item.listPos, item.listPos + item.list.nodeSize, lists);
+  if (inside) tr.setSelection(TextSelection.create(tr.doc, newItemPos + (sel.anchor - item.pos), newItemPos + (sel.head - item.pos)));
+  return true;
+}
+
+/** The list item holding `item`, when `item` is a sub-item; null for a top-level list. */
+function parentItem(doc: PMNode, item: ItemRef): PMNode | null {
+  const $list = doc.resolve(item.listPos);
+  return $list.depth > 0 && ITEM_TYPES.has($list.parent.type.name) ? $list.parent : null;
+}
+
+/** The list right before the one holding `item`, if there is one. */
+function listAbove(doc: PMNode, item: ItemRef): PMNode | null {
+  const $list = doc.resolve(item.listPos);
+  const index = $list.index();
+  const prev = index > 0 ? $list.parent.child(index - 1) : null;
+  return prev && LIST_TYPES.has(prev.type.name) ? prev : null;
+}
+
+/**
+ * Puts the cursor in the item's own text (from the menu, it may be anywhere), so the list
+ * commands, which act on the selection, act on this item. A cursor already there stays.
+ */
+function withCursorIn<C extends { setTextSelection: (p: number) => C }>(c: C, state: EditorState, item: ItemRef): C {
+  const ownEnd = item.pos + 1 + (item.node.firstChild?.nodeSize ?? 0);
+  const { from, to } = state.selection;
+  return from > item.pos && to < ownEnd ? c : c.setTextSelection(item.pos + 2);
 }
 
 /** Moves a run of items within their group. They must share one sort key; false if they can't move that way. */
@@ -763,6 +831,141 @@ export const ListTools = Extension.create<ListToolsOptions>({
           if (dispatch) tr.setMeta(foldKey, { toggle: c.index } satisfies FoldMeta);
           return true;
         },
+      setItemKind:
+        (kind, pos) =>
+        ({ tr, dispatch }) => {
+          const item = findItem(tr.doc, tr.selection.from, pos);
+          if (!item) return false;
+          const to = kind === "task" ? "taskItem" : "listItem";
+          if (item.node.type.name === to) return false;
+          if (dispatch) convertItem(tr, item, to);
+          return true;
+        },
+      outdentItem:
+        () =>
+        ({ state, dispatch, chain }) => {
+          // Only a sub-item under an item of the other kind (a bullet under a checkbox, or the
+          // reverse): the list extensions' own Shift-Tab would turn it into a loose paragraph.
+          const item = findItem(state.doc, state.selection.from);
+          if (!item) return false;
+          const parent = parentItem(state.doc, item);
+          if (!parent || parent.type === item.node.type) return false;
+          const to = parent.type.name as "listItem" | "taskItem";
+          if (!dispatch) return true;
+          return chain()
+            .command(({ tr: t }) => convertItem(t, findItem(t.doc, t.selection.from)!, to))
+            .liftListItem(to)
+            .run();
+        },
+      nestUnderPreviousList:
+        () =>
+        ({ tr, dispatch }) => {
+          const item = findItem(tr.doc, tr.selection.from);
+          if (!item || item.index !== 0) return false;
+          const prev = listAbove(tr.doc, item);
+          if (!prev) return false;
+          if (dispatch) {
+            const sel = tr.selection;
+            const anchor = sel.anchor - item.pos;
+            const head = sel.head - item.pos;
+            // Take the item out (or its whole list, if it was the only item)...
+            if (item.list.childCount === 1) tr.delete(item.listPos, item.listPos + item.list.nodeSize);
+            else tr.delete(item.pos, item.pos + item.node.nodeSize);
+            // ...and put it at the end of the item above, in that item's sub-list of its kind if
+            // it ends with one. (Everything here is before what was deleted, so it hasn't moved.)
+            const lastContentEnd = item.listPos - 2;
+            const nested = prev.lastChild!.lastChild;
+            let newPos: number;
+            if (nested && nested.type === item.list.type) {
+              newPos = lastContentEnd - 1;
+              tr.insert(newPos, item.node);
+            } else {
+              tr.insert(lastContentEnd, item.list.type.create(null, item.node));
+              newPos = lastContentEnd + 1;
+            }
+            if (sel instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, newPos + anchor, newPos + head));
+          }
+          return true;
+        },
+      indentItem:
+        (pos) =>
+        ({ state, chain, dispatch }) => {
+          const item = findItem(state.doc, state.selection.from, pos);
+          // Possible under an earlier sibling, or (for a first item) under the list right above.
+          if (!item || (item.index === 0 && !listAbove(state.doc, item))) return false;
+          // The list commands act on the selection, which a dry run (the menu asking whether
+          // this is possible) can't move: answer from the check above instead.
+          if (!dispatch) return true;
+          const type = item.node.type.name;
+          return withCursorIn(chain(), state, item)
+            .first(({ commands }) => [() => commands.sinkListItem(type), () => commands.nestUnderPreviousList()])
+            .run();
+        },
+      outdentListItem:
+        (pos) =>
+        ({ state, chain, dispatch }) => {
+          const item = findItem(state.doc, state.selection.from, pos);
+          if (!item) return false;
+          if (!dispatch) return true; // any item can move left: out of its list, at worst
+          const type = item.node.type.name;
+          return withCursorIn(chain(), state, item)
+            .first(({ commands }) => [() => commands.outdentItem(), () => commands.liftListItem(type)])
+            .run();
+        },
+      nestUnderList:
+        () =>
+        ({ tr, dispatch }) => {
+          const $from = tr.selection.$from;
+          if ($from.depth !== 1 || $from.parent.type.name !== "paragraph" || !tr.selection.empty) return false;
+          const index = $from.index(0);
+          const list = index > 0 ? tr.doc.child(index - 1) : null;
+          if (!list || !LIST_TYPES.has(list.type.name)) return false;
+          const last = list.lastChild!;
+          const para = $from.parent;
+          const itemAttrs = last.type.name === "taskItem" ? { checked: false } : null;
+          const newItem = last.type.createAndFill(itemAttrs, para);
+          if (!newItem) return false;
+          if (dispatch) {
+            const paraPos = $from.before(1);
+            const offset = $from.parentOffset;
+            const lastEnd = paraPos - 1; // the end of the list's last item
+            const nested = last.lastChild;
+            tr.delete(paraPos, paraPos + para.nodeSize);
+            let textStart: number;
+            if (nested && nested.type === list.type) {
+              // The last item already has a sub-list of this kind: add to the end of it.
+              const at = lastEnd - 2;
+              tr.insert(at, newItem);
+              textStart = at + 2;
+            } else {
+              const at = lastEnd - 1;
+              tr.insert(at, list.type.create(null, newItem));
+              textStart = at + 3;
+            }
+            tr.setSelection(TextSelection.create(tr.doc, textStart + offset));
+          }
+          return true;
+        },
+    };
+  },
+
+  addKeyboardShortcuts() {
+    return {
+      // Tab and Shift-Tab never leave the note (the browser would move the focus out of it): they nest or
+      // unnest the line when they can, and otherwise do nothing. (The slash, link and tag menus take Tab first.)
+      Tab: () => {
+        const e = this.editor;
+        if (!e.isEditable || e.isActive("codeBlock")) return false;
+        if (findItem(e.state.doc, e.state.selection.from)) e.commands.indentItem();
+        else e.commands.nestUnderList();
+        return true;
+      },
+      "Shift-Tab": () => {
+        const e = this.editor;
+        if (!e.isEditable || e.isActive("codeBlock")) return false;
+        if (findItem(e.state.doc, e.state.selection.from)) e.commands.outdentListItem();
+        return true;
+      },
     };
   },
 
@@ -796,6 +999,28 @@ export const ListTools = Extension.create<ListToolsOptions>({
           turnInto(tr, kind, { listPos, list: tr.doc.nodeAt(listPos)!, from: 0, to: 0 });
           if (kind === "checklist" && match[3]?.toLowerCase() === "x") tr.setNodeAttribute(listPos + 1, "checked", true);
           if (kind === "numbered" && match[2] !== "1") tr.setNodeAttribute(listPos, "start", Number(match[2]));
+        },
+      }),
+      // At the start of a checkbox item, "- " makes it a bullet; at the start of a bullet,
+      // "[ ] " (or "[x] ") makes it a checkbox. This is how a sub-item under a checkbox
+      // becomes a bullet (and back), which the lists' own rules can't do inside an item.
+      new InputRule({
+        find: /^\s*([-+*]|\[( |x|X)?\])\s$/,
+        handler: ({ state, range, match }) => {
+          const $from = state.doc.resolve(range.from);
+          const d = $from.depth - 1;
+          if (d < 1 || !ITEM_TYPES.has($from.node(d).type.name) || $from.index(d) !== 0) return null;
+          const itemNode = $from.node(d);
+          const toTask = match[1].startsWith("[");
+          if (toTask ? itemNode.type.name === "taskItem" : itemNode.type.name !== "taskItem") return null;
+          const tr = state.tr;
+          tr.delete(range.from, range.to);
+          const item = findItem(tr.doc, 0, $from.before(d));
+          if (!item || !convertItem(tr, item, toTask ? "taskItem" : "listItem")) return null;
+          if (toTask && /x/i.test(match[2] ?? "")) {
+            const now = findItem(tr.doc, tr.selection.from);
+            if (now) tr.setNodeAttribute(now.pos, "checked", true);
+          }
         },
       }),
     ];
