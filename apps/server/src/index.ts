@@ -55,6 +55,7 @@ const app = createApp({
   pushSender: apns ? new ApnsSender(apns) : undefined,
   apple,
   mailer,
+  mcpLog: (line) => console.log(line),
 });
 
 app.listen(PORT, () => {
