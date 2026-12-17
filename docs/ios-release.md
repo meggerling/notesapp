@@ -1,4 +1,4 @@
-# Getting Quill Notes onto your iPhone and the App Store
+# Getting ProperNotes onto your iPhone and the App Store
 
 The iOS app is a Capacitor 8 project in `apps/web/ios` (Swift Package Manager, no CocoaPods).
 Everything below happens on a Mac.
@@ -82,7 +82,7 @@ account** to keep notes on the phone only.
 - [x] **Sign in with Apple** is on for the App ID and in the app's entitlements.
 - [ ] Create a **Sign in with Apple key** and set `APPLE_TEAM_ID`, `APPLE_KEY_ID` and
       `APPLE_PRIVATE_KEY_PATH` (or `APPLE_PRIVATE_KEY`) on the server, so deleting an account revokes
-      Quill's access at Apple. Steps in the README, under Accounts → Sign in with Apple.
+      ProperNotes' access at Apple. Steps in the README, under Accounts → Sign in with Apple.
 
 **Project settings (Xcode → App target → General)**
 - [ ] **Display Name**, **Version** (`MARKETING_VERSION`, e.g. 1.0) and **Build** (`CURRENT_PROJECT_VERSION`).
@@ -110,12 +110,12 @@ account** to keep notes on the phone only.
       away. To let them test sign-in and sync, create a test account and put its username and
       password in **App Review Information → Sign-In Information**.
 - [x] **Account deletion is required** (guideline 5.1.1(v)): apps that let people create an account
-      must let them delete it from inside the app. Quill has it under **Settings → Delete Account…**.
+      must let them delete it from inside the app. ProperNotes has it under **Settings → Delete Account…**.
       Accounts made with Sign in with Apple confirm with Apple, and the server revokes the Apple
       token (needs the key above; check the server log says it's configured).
 - [ ] Test **Sign in with Apple on a real device** (TestFlight or Xcode Run): the simulator shows the
       button, but signing in needs an Apple ID signed in on the device. Check a new Apple ID creates an
-      account, signing in again reaches the same one, and Delete Account removes Quill from
+      account, signing in again reaches the same one, and Delete Account removes ProperNotes from
       Settings → [your name] → Sign in with Apple.
 - [ ] Apps that are "just a website" get rejected (guideline 4.2). This one is fine because it works
       fully offline with bundled assets, but the more native it feels, the safer.
