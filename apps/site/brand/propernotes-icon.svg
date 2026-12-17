@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="ProperNotes"><rect width="1024" height="1024" fill="#F4F0E6"/><g transform="translate(512 512) scale(.86) translate(-515.0 -530.0)">
+  
+  <rect x="300" y="122" width="560" height="764" rx="58" fill="#FCECCF" stroke="#132630" stroke-width="16"/>
+  <path d="M808 250h30M808 330h30M808 410h30M808 490h30M808 570h30M808 650h30M808 730h30" stroke="#B39F7E" stroke-width="9" stroke-linecap="round"/>
+  
+  <path d="M430 860h56v126l-28-26-28 26z" fill="#EA6949" stroke="#132630" stroke-width="12" stroke-linejoin="round"/>
+  
+  <rect x="150" y="90" width="650" height="820" rx="64" fill="#1A2F38" stroke="#132630" stroke-width="16"/>
+  <path d="M200 98h26v804h-26c-30 0-42-24-42-58V156c0-34 12-58 42-58z" fill="#253D47"/>
+  <path d="M180 160v680" stroke="#2F4A56" stroke-width="16" stroke-linecap="round"/>
+  <path d="M228 98v804" stroke="#132630" stroke-width="8" opacity=".5"/>
+  <rect x="262" y="132" width="496" height="736" rx="34" fill="none" stroke="#E5A43A" stroke-width="7" stroke-dasharray="28 18" stroke-linecap="round"/>
+  <g transform="translate(478 500) scale(1.08) translate(-676.5 -557)">
+    <path fill-rule="evenodd" fill="#E5A43A" stroke="#B57A22" stroke-width="4" stroke-linejoin="round" d="M545 392H702C772 392 808 430 808 490C808 552 767 592 700 592H656V688C656 700 664 702 692 704V722H545V704C578 702 586 700 586 688V426C586 414 578 412 545 410ZM656 420V564H690C730 564 744 532 744 490C744 446 728 420 690 420Z"/>
+    <path d="M600 418V700M702 404C752 408 784 432 790 470" fill="none" stroke="#F6CF7E" stroke-width="5" stroke-linecap="round" opacity=".8"/>
+  </g>
+  
+  <rect x="704" y="76" width="44" height="848" rx="12" fill="#387B82" stroke="#132630" stroke-width="12"/>
+  <path d="M718 110v780" stroke="#5FA0A6" stroke-width="6" stroke-linecap="round" opacity=".8"/>
+</g></svg>
