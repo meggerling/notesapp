@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import type { SlashItem } from "./slash";
 import type { NoteLinkItem } from "./noteLinks";
+import type { TagMenuItem } from "./tagMarks";
 
 export interface SlashMenuState {
   items: SlashItem[];
@@ -24,6 +25,14 @@ export interface NoteLinkMenuState {
   pick: (item: NoteLinkItem) => void;
 }
 
+export interface TagMenuState {
+  items: TagMenuItem[];
+  query: string;
+  index: number;
+  rect: DOMRect | null;
+  pick: (item: TagMenuItem) => void;
+}
+
 export interface DuePickerState {
   /** The checklist item it's for, or with `many`, the first of the selected ones (all get the date). */
   pos: number;
@@ -39,9 +48,10 @@ export interface EditorUi {
   slash: SlashMenuState | null;
   noteLink: NoteLinkMenuState | null;
   due: DuePickerState | null;
+  tagMenu: TagMenuState | null;
 }
 
-let state: EditorUi = { panel: false, linkEditing: false, slash: null, noteLink: null, due: null };
+let state: EditorUi = { panel: false, linkEditing: false, slash: null, noteLink: null, due: null, tagMenu: null };
 const listeners = new Set<() => void>();
 
 export const editorUi = {
@@ -63,5 +73,13 @@ export function useEditorUi(): EditorUi {
 /** A popover over the note is open, so Escape closes it rather than leaving the note. */
 export const popoverOpen = () => {
   const s = editorUi.get();
-  return s.panel || s.linkEditing || !!s.slash || !!s.noteLink || !!s.due || !!document.querySelector(".item-menu, .find-bar:focus-within");
+  return (
+    s.panel ||
+    s.linkEditing ||
+    !!s.slash ||
+    !!s.noteLink ||
+    !!s.due ||
+    !!s.tagMenu?.items.length ||
+    !!document.querySelector(".item-menu, .find-bar:focus-within")
+  );
 };

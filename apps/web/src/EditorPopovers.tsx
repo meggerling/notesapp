@@ -287,6 +287,39 @@ export function NoteLinkMenuView() {
   );
 }
 
+/** The tags in use that complete the "#word" being typed (tagMarks.ts). */
+export function TagMenuView() {
+  const { tagMenu } = useEditorUi();
+  const count = tagMenu?.items.length ?? 0;
+  const { ref, pos } = useCaretPopup(tagMenu?.rect, count, tagMenu?.index);
+  if (!tagMenu || !count) return null;
+  return (
+    <div className="slash-menu tag-menu editor-popup" ref={ref} style={pos} role="listbox" aria-label="Tags" id="tag-menu">
+      {tagMenu.items.map((item, i) => {
+        const selected = i === tagMenu.index;
+        return (
+          <div
+            key={item.tag}
+            className={"slash-row" + (selected ? " on" : "")}
+            role="option"
+            aria-selected={selected}
+            data-tag-item={item.tag}
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseMove={selected ? undefined : () => editorUi.set({ tagMenu: { ...tagMenu, index: i } })}
+            onClick={() => tagMenu.pick(item)}
+          >
+            <span className="slash-icon" aria-hidden="true">
+              <I.Hash width={16} height={16} />
+            </span>
+            <span className="slash-title">{item.tag}</span>
+            <span className="slash-hint">{item.count}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ---------- Due dates on checklist items ---------------------------------------
 
 /** The quick choices, worked out when the picker opens. */

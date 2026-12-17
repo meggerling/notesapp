@@ -15,6 +15,11 @@ export interface Folder {
   sortOrder?: number | null;
   /** Its symbol in the sidebar (one of FOLDER_ICONS), or null for a plain ink dot. Kept like `color`. */
   icon?: FolderIcon | null;
+  /**
+   * A Smart Folder: the search it shows (the search field's words and operators, e.g. "#work due:week").
+   * It holds no notes of its own. null or missing: an ordinary folder. Kept like `color`.
+   */
+  query?: string | null;
   /** Client-side wall clock (ms) of the last edit. Used for last-writer-wins. */
   updatedAt: number;
   deleted: boolean;
@@ -133,6 +138,8 @@ const ENTITIES: Record<string, string> = {
 export { escapeHtml, PRIORITIES, PRIORITY_EMOJI, type Priority } from "./priority";
 export { appendMarkdown, htmlToMarkdown, linkNoteTitles, markdownToHtml, safeHref } from "./markdown";
 export { DUE_EMOJI, dayOf, daysUntil, dueLabel, dueLongLabel, isIsoDay, isoDay, parseDue, type DueState } from "./dates";
+export { cleanTag, noteTags, replaceTag, tagKey, tagRanges, tagWithin, tagsInText } from "./tags";
+import { noteTags } from "./tags";
 import { escapeHtml, PRIORITY_EMOJI, type Priority } from "./priority";
 import { htmlToMarkdown, markdownToHtml } from "./markdown";
 
@@ -205,6 +212,8 @@ export interface NoteStats {
   flags: Record<Priority, number>;
   /** The due dates (YYYY-MM-DD) of checklist items that aren't checked off, earliest first. */
   due: string[];
+  /** Its #tags, as written (without the #), each once. */
+  tags: string[];
   words: number;
 }
 
@@ -230,7 +239,7 @@ export function noteStats(html: string): NoteStats {
     .replace(/^- (\[[ x]\] )?/gm, "")
     .split(/\s+/)
     .filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
-  return { tasks, done, flags, due: due.sort(), words };
+  return { tasks, done, flags, due: due.sort(), tags: noteTags(html), words };
 }
 
 export function newId(): string {

@@ -9,6 +9,8 @@ import {
   htmlToText,
   linkNoteTitles,
   newId,
+  noteTags,
+  tagKey,
   noteSnippet,
   noteTitle,
 } from "@quill/shared";
@@ -94,6 +96,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     // Notes outside any folder: "Unfiled" in the apps ("Notes" before the redesign).
     if (!folder || ["unfiled", "notes"].includes(folder.trim().toLowerCase())) return { id: null };
     const f = db.findFolder(userId, folder);
+    if (f?.query) return { error: `"${f.name}" is a Smart Folder (a saved search: ${f.query}); it holds no notes. Use list_folders for folders.` };
     return f ? { id: f.id } : { error: `No folder named "${folder}". Use list_folders or create_folder first.` };
   };
 
@@ -142,7 +145,38 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async () => json([{ id: null, name: UNFILED }, ...db.listFolders(userId).map((f) => ({ id: f.id, name: f.name }))]),
+    async () =>
+      json([
+        { id: null, name: UNFILED },
+        // Smart Folders are saved searches: they hold no notes, so they aren't places to put one.
+        ...db
+          .listFolders(userId)
+          .filter((f) => !f.query)
+          .map((f) => ({ id: f.id, name: f.name })),
+      ]),
+  );
+
+  server.registerTool(
+    "list_tags",
+    {
+      title: "List tags",
+      description:
+        "List the #tags in the user's notes, most used first, with how many notes have each. A #word anywhere in a " +
+        "note's text tags it; #work/clients is under #work. Find a tag's notes with search_notes, e.g. '#work'.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const tags = new Map<string, { tag: string; notes: number }>();
+      for (const n of db.listNotes(userId, { limit: 100_000 })) {
+        for (const t of noteTags(n.body)) {
+          const e = tags.get(tagKey(t)) ?? { tag: t, notes: 0 };
+          e.notes++;
+          tags.set(tagKey(t), e);
+        }
+      }
+      return json([...tags.values()].sort((a, b) => b.notes - a.notes || a.tag.localeCompare(b.tag)));
+    },
   );
 
   server.registerTool(
@@ -171,7 +205,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     "search_notes",
     {
       title: "Search notes",
-      description: "Full-text search across all notes. All words must match.",
+      description: "Full-text search across all notes. All words must match. '#tag' finds notes with that tag.",
       inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() },
       annotations: { readOnlyHint: true },
     },
@@ -205,7 +239,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       description: "Create a new note. Content is Markdown: headings, **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
         "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, lists and '- [ ] ' checklists. " +
         "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢. End a checklist item with '📅 YYYY-MM-DD' to give it " +
-        "a due date. Link to another note with [[Its title]]. Indent by two spaces to nest.",
+        "a due date. Link to another note with [[Its title]]. Tag the note by writing #tag anywhere in it. Indent by " +
+        "two spaces to nest.",
       inputSchema: {
         title: z.string().describe("Note title (shown as the first line)"),
         content: z.string().default("").describe("Note body in Markdown"),
@@ -305,7 +340,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     },
     async ({ name }) => {
       const existing = db.findFolder(userId, name);
-      if (existing) return json({ id: existing.id, name: existing.name, alreadyExisted: true });
+      if (existing && !existing.query) return json({ id: existing.id, name: existing.name, alreadyExisted: true });
       const f = { id: newId(), name: name.trim(), updatedAt: Date.now(), deleted: false };
       db.putFolder(userId, f);
       return json({ id: f.id, name: f.name });

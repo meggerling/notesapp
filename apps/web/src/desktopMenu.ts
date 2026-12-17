@@ -102,7 +102,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
   },
   {
     label: "Note",
-    items: ["note.pin", "note.moveTo", "note.duplicate", "-", "note.copyLink", "note.copyMarkdown", "-", "note.trash", "note.restore", "note.deleteForever", "-", "trash.empty"],
+    items: ["note.pin", "note.moveTo", "note.tag", "note.duplicate", "-", "note.copyLink", "note.copyMarkdown", "-", "note.trash", "note.restore", "note.deleteForever", "-", "trash.empty"],
   },
   { label: "View", items: ["view.sidebar", "-", "view.sort", "view.groupByDate", "view.compact", "view.pinned"] },
   { label: "Go", items: ["nav.back", "nav.forward", "-", "go.scope"] },
@@ -141,7 +141,7 @@ function entry(c: Command, ctx: CommandContext): MenuEntry {
       submenu: all.map((v) => ({
         id: c.id,
         arg: v.arg,
-        label: v.title.replace(/^(Go to|Move Note to|Move \d+ Notes to|Sort by) /, ""),
+        label: v.title.replace(/^(Go to|Move Note to|Move \d+ Notes to|Sort by|Tag Note|Tag \d+ Notes) /, ""),
         enabled,
         ...(current !== undefined ? { checked: v.arg === current } : {}),
       })),
@@ -206,6 +206,7 @@ export function noteMenuEntries(ctx = currentContext()): MenuEntry[] {
   return [
     e("note.pin"),
     e("note.moveTo"),
+    ...(ctx.tags.some((t) => !t.implied) ? [e("note.tag")] : []),
     e("note.duplicate"),
     sep,
     ...(ctx.signedIn ? [e("note.copyLink")] : []),
@@ -217,32 +218,41 @@ export function noteMenuEntries(ctx = currentContext()): MenuEntry[] {
 
 /** A folder's right-click menu (menus.tsx FolderMenuItems), for the Mac app: its ink and icon as submenus. */
 export function folderMenuEntries(ctx = currentContext()): MenuEntry[] {
+  const e = (id: string, label?: string) => ({ ...entry(command(id), ctx), ...(label ? { label } : {}) }) as MenuEntry;
+  // A tag in the sidebar.
+  if (ctx.tag) return [e("note.new"), e("tag.rename", "Rename Tag"), sep, e("tag.delete", "Delete Tag")];
   const folder = ctx.folder;
   if (!folder) return [];
-  const e = (id: string, label?: string) => ({ ...entry(command(id), ctx), ...(label ? { label } : {}) }) as MenuEntry;
+  const kind = folder.query ? "Smart Folder" : "Folder";
   const ink = folderInk(folder);
   return [
     e("note.new"),
-    e("folder.rename", "Rename Folder"),
+    ...(folder.query ? [e("smart.edit")] : []),
+    e("folder.rename", `Rename ${kind}`),
     {
       label: "Ink",
       enabled: true,
       submenu: FOLDER_INKS.map((i) => ({ id: "folder.ink", arg: i, label: INK_NAMES[i], enabled: true, checked: i === ink })),
     },
-    {
-      label: "Icon",
-      enabled: true,
-      submenu: [
-        { id: "folder.icon", arg: "none", label: "Dot", enabled: true, checked: !folder.icon },
-        sep,
-        ...FOLDER_ICONS.map((i) => ({ id: "folder.icon", arg: i, label: ICON_NAMES[i], enabled: true, checked: i === folder.icon })),
-      ],
-    },
+    // A Smart Folder has its own symbol.
+    ...(folder.query
+      ? []
+      : [
+          {
+            label: "Icon",
+            enabled: true,
+            submenu: [
+              { id: "folder.icon", arg: "none", label: "Dot", enabled: true, checked: !folder.icon },
+              sep,
+              ...FOLDER_ICONS.map((i) => ({ id: "folder.icon", arg: i, label: ICON_NAMES[i], enabled: true, checked: i === folder.icon })),
+            ],
+          },
+        ]),
     sep,
     e("folder.moveUp"),
     e("folder.moveDown"),
     sep,
-    e("folder.delete", "Delete Folder"),
+    e("folder.delete", `Delete ${kind}`),
   ];
 }
 

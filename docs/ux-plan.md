@@ -1041,6 +1041,58 @@ What shipped:
 Not done: reminders on dated items (a notification on the day) — they need the reminder scheduling to work per
 item rather than per note; later, if wanted.
 
+#### 7b — Tags and Smart Folders — done Dec 16, 2026
+
+What shipped:
+
+- **Tags are words in the note.** `#word` anywhere in a note's text tags it (a letter first, then letters,
+  digits, `_ - /`; any case; `#work/clients` is under `#work`). Not in code or links, and not `C#` or a URL's
+  `#anchor` (it must follow a space or punctuation). Nothing new is stored or synced: the tag is text, so it
+  reaches every device and every assistant as it is (`packages/shared/src/tags.ts`).
+- **In the editor.** Tags are drawn in the accent colour; ⌘-click (Ctrl-click) one shows its notes. Typing `#`
+  and a letter offers the tags already in use (most used first; ↑↓, Tab or Return); it doesn't open when the
+  cursor is merely put in a tag, and `# ` at the start of a line is still a heading (`apps/web/src/tagMarks.ts`).
+- **In the sidebar.** A **Tags** section under the folders, which folds away: every tag with its note count,
+  nested tags indented under their parents (a parent shows even when only its children are used). Selecting one
+  lists its notes and its children's. A new note there (⌘N, or Return in the search field) starts tagged.
+  Dropping notes on a tag tags them. Right-click (or the list's ••• menu): **Rename Tag** (in place, in every
+  note, children too: `#work/clients` becomes `#job/clients`; `#workshop` is left alone) and **Delete Tag** (out
+  of the notes' text; the notes stay). Both say how many notes changed and can be undone (`apps/web/src/tags.ts`,
+  `tagEdits.ts`).
+- **On notes.** **Tag** ▸ in a note's ••• and right-click menus (and the Mac app's Note menu) lists the tags in
+  use, ticked where the note has it; ⌘K has **Tag Note #…** for each. The tag goes on a last line of tags, or a
+  new line.
+- **Search.** `#work` and `tag:work` find the tag and the tags under it, with suggestions and the usual
+  underline for one that isn't in use. Go to… in ⌘K lists the tags.
+- **Smart Folders.** While there's a search, a button at the end of the field saves it as a Smart Folder (⌘K:
+  **Save Search as Smart Folder**), named in place. Searching inside a folder, Unfiled, a tag, Open To-dos or
+  Flagged saves that too (`in:Recipes flour`). It sits with the folders, with its own symbol and a count; its
+  search shows under the field with **Edit**, which puts it back in the field (Return or Save keeps the change,
+  Cancel or Escape doesn't). Notes aren't put in it: it isn't in Move to or the Move sheet, notes can't be
+  dropped on it, and deleting it moves nothing. A new note in one goes to the folder its search names, tagged
+  with the tags it names. It's a folder record with a `query` (§10), so it syncs and is renamed, coloured,
+  ordered and deleted like a folder.
+- **While you work in one.** In a tag or a Smart Folder, the open note stays in the list until you leave the
+  view, even if an edit makes it stop matching (a tag being retyped).
+- **Assistants.** `list_tags` lists the tags with how many notes have each. `search_notes` reads `#tag` as a tag
+  (children included; not `#workshop` or code), as the app does. `list_folders` and `create_note` leave Smart
+  Folders out (one named as the folder is refused, saying it's a saved search); `create_folder` makes a real
+  folder even when a Smart Folder has the name.
+- **Two fixes found on the way.** The open note no longer puts back its old text when you leave it after its
+  text changed from outside (sync, an assistant, Flagged, now a tag rename): its last save was still holding the
+  earlier version. And anything that edits notes' text from outside saves what was just typed in the open note
+  first, so the last few keystrokes aren't lost or undone. A new note now starts with the cursor in its title
+  (the editor's trailing empty line had been taking it).
+- **Tests.** Shared: where tags start and end (formatting, code, links, punctuation), renaming and removing whole
+  tags. Server: Smart Folders sync (and an older app's save keeps the search), aren't places for notes over MCP;
+  `list_tags`; `#tag` search. Web: `#`/`tag:` search and suggestions; the tag list (counts, nesting, the Trash).
+  End-to-end: typing and completing a tag, the sidebar, ⌘-click, search, a drop, rename and delete with Undo
+  (and that leaving the note keeps the rename); saving, renaming and editing a Smart Folder, Move to without it,
+  a new note in it, deleting it. The every-command tour covers the new commands.
+
+Not done: a tag colour or icon, and pinning tags; a Smart Folder's search can't yet say "edited this week" (no
+`edited:` operator) — later, if wanted.
+
 ---
 
 ## 9. Platform specifics
@@ -1093,7 +1145,8 @@ edits will silently strip them:
 | Collapsible sections | collapse state is per-device UI state, not synced | — | none |
 | Search text cache | new local Dexie field `text` (lowercased plain text) | — | none (Dexie schema v3) |
 | Note links | An ordinary `<a href="…/#/note/<id>">` (Phase 4; kept in Phase 7, as every link survives sync and Markdown as it is) | `[Title](…/#/note/<id>)` out; `[[Note title]]` in, resolved by title on write (Phase 7) | none |
-| Tags | parsed from `#tag` text | `#tag` as-is | none; optional tag index for an MCP `list_tags` |
+| Tags | parsed from `#tag` text (Phase 7: `noteTags` in `packages/shared/src/tags.ts`; not in code or links) | `#tag` as-is | none stored; MCP `list_tags`, and `#tag` in `search_notes` (Phase 7) |
+| Smart Folders | a `Folder` with `query` (the search text), synced like `color` (Phase 7) | — | `folders.query` column; MCP folder tools leave them out (Phase 7) |
 | Dates on checklist items | `data-due="2026-12-20"` on `<li>` (Phase 7) | `📅 2026-12-20` suffix (Phase 7) | none |
 | Folder order, color, icon, nesting | new `Folder` fields `sortOrder`, `color`, `icon`, `parentId` | `list_folders` returns them | DB migration + sync fields |
 | Note list sort/grouping, density, shortcut settings | local settings per device | — | none |

@@ -31,6 +31,20 @@ export const FolderPlus = (p: SVGProps<SVGSVGElement>) => (
     <path d="M12 10v6M9 13h6" />
   </svg>
 );
+/** A Smart Folder: a folder with a magnifier (a saved search). */
+export const SmartFolder = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M11 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2.5" />
+    <circle cx="16.5" cy="15.5" r="3" />
+    <path d="m18.7 17.7 2.3 2.3" />
+  </svg>
+);
+/** A tag: "#". */
+export const Hash = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16" />
+  </svg>
+);
 export const Trash = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />

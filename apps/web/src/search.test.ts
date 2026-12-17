@@ -82,7 +82,8 @@ test("due: finds unchecked items due today, overdue, this week or ever", () => {
   assert.deepEqual(found("due:today"), [late, today], "today includes what's overdue");
   assert.deepEqual(found("due:week"), [late, today, soon]);
   assert.deepEqual(found("due:any"), [late, today, soon, later], "checked items don't count");
-  assert.equal(tokenize("due:someday", folders)[0].kind === "op" && tokenize("due:someday", folders)[0].valid, false);
+  const [someday] = tokenize("due:someday", folders);
+  assert.equal(someday.kind === "op" && someday.valid, false);
 });
 
 test("suggestions complete the operator being typed", () => {
@@ -111,4 +112,36 @@ test("highlight ranges and a preview that starts near the match", () => {
   const text = "A long first sentence that goes on and on before the word we searched for appears";
   assert.equal(snippetAround(text, ["searched"]), "…the word we searched for appears");
   assert.equal(snippetAround("short searched", ["searched"]), "short searched");
+});
+
+test("#tag and tag: find a tag and the tags under it; unknown ones are marked", () => {
+  const tags = ["work", "work/clients", "travel"];
+  const a = note("<p>Plan #work</p>");
+  const b = note("<p>Call Ann #Work/Clients</p>");
+  const c = note("<p>Pack #travel</p>");
+  const d = note("<p>Workshop notes #workshop</p>");
+  const e = note("<p>Not a tag: <code>#work</code></p>");
+  const all = [a, b, c, d, e];
+  const found = (q: string) => all.filter(compileSearch(q, folders, tags).test);
+  assert.deepEqual(found("#work"), [a, b], "children count, #workshop doesn't");
+  assert.deepEqual(found("tag:work/clients"), [b]);
+  assert.deepEqual(found("#WORK/clients"), [b], "any case");
+  assert.deepEqual(found("tag:#travel"), [c], "tag:#x works too");
+  assert.deepEqual(found("#work ann"), [b], "with words");
+  const [known, unknown] = tokenize("#work #nope", folders, tags);
+  assert.equal(known.kind === "op" && known.op === "tag" && known.valid, true);
+  assert.equal(unknown.kind === "op" && unknown.valid, false);
+  assert.equal(tokenize("#1", folders, tags)[0].kind, "word", "a tag starts with a letter");
+});
+
+test("tags are suggested as #tag and tag:tag", () => {
+  const tags = [
+    { tag: "work", count: 3 },
+    { tag: "travel", count: 1 },
+  ];
+  assert.deepEqual(
+    suggest("#wo", 3, [], tags)?.items.map((s) => s.label),
+    ["#work"],
+  );
+  assert.deepEqual(suggest("tag:t", 5, [], tags)?.items.map((s) => [s.label, s.hint]), [["tag:travel", "Tag · 1 note"]]);
 });

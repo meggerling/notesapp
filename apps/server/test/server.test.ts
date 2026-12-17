@@ -254,7 +254,7 @@ describe("sync", () => {
     const t = await signup("linker");
     const key = (await json(await post("/api/connector-key", {}, t))).key;
     const client = await mcpClient(`${base}/mcp/${key}`);
-    const call = async (name: string, args: object) => parse(await client.callTool({ name, arguments: args }));
+    const call = async (name: string, args: Record<string, unknown>) => parse(await client.callTool({ name, arguments: args }));
     const pancakes = (await call("create_note", { title: "Pancakes", content: "Flour, eggs, milk." })).created;
     const plan = await call("create_note", {
       title: "Weekend",
@@ -268,6 +268,53 @@ describe("sync", () => {
     assert.match(md, /- \[ \] Buy eggs 📅 2026-12-19/, "the due date comes back as written");
     const stored = (await pull(t)).notes.find((n: Note) => n.id === plan.created.id);
     assert.match(stored.body, /data-due="2026-12-19"/);
+    await client.close();
+  });
+
+  test("Smart Folders sync, survive older apps, and aren't places for notes; tags are listed", async () => {
+    const t = await signup("smarty");
+    const id = crypto.randomUUID();
+    const smart = { id, name: "Work this week", query: "#work due:week", updatedAt: 1000, deleted: false };
+    await post("/api/sync", { folders: [smart], notes: [] }, t).then(json);
+    const stored = async () => (await pull(t)).folders.find((f: { id: string }) => f.id === id);
+    assert.equal((await stored()).query, "#work due:week");
+    // An app from before Smart Folders renames it: it stays a Smart Folder.
+    await post("/api/sync", { folders: [{ id, name: "This week", updatedAt: 2000, deleted: false }], notes: [] }, t).then(json);
+    assert.deepEqual([(await stored()).name, (await stored()).query], ["This week", "#work due:week"]);
+    // Turned back into an ordinary folder.
+    await post("/api/sync", { folders: [{ ...smart, name: "This week", query: null, updatedAt: 3000 }], notes: [] }, t).then(json);
+    assert.equal((await stored()).query, null);
+    await post("/api/sync", { folders: [{ ...smart, name: "This week", updatedAt: 4000 }], notes: [] }, t).then(json);
+
+    await push(t, [
+      note({ body: "<h1>Plan</h1><p>#work #Travel</p>", updatedAt: 1000 }),
+      note({ body: "<p>#work/clients call</p>", updatedAt: 1000 }),
+      note({ body: "<h1>Workshop</h1><p>#workshop, and <code>#work</code> in code</p>", updatedAt: 1000 }),
+    ]);
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const call = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const folders = parse(await call("list_folders", {}));
+    assert.deepEqual(folders.map((f: { name: string }) => f.name), ["Unfiled"], "a saved search isn't a folder to put notes in");
+    const refused = (await call("create_note", { title: "x", content: "y", folder: "This week" })) as { isError?: boolean; content: { text: string }[] };
+    assert.ok(refused.isError);
+    assert.match(refused.content[0].text, /Smart Folder/);
+    // A real folder of the same name can still be made, and is found by that name.
+    const made = parse(await call("create_folder", { name: "This week" }));
+    assert.notEqual(made.id, id);
+    assert.equal(made.alreadyExisted, undefined);
+    // Most used first, then by name.
+    assert.deepEqual(parse(await call("list_tags", {})), [
+      { tag: "Travel", notes: 1 },
+      { tag: "work", notes: 1 },
+      { tag: "work/clients", notes: 1 },
+      { tag: "workshop", notes: 1 },
+    ]);
+    // Searching a tag finds it and the tags under it: not #workshop, nor "#work" in code.
+    const titles = (r: unknown) => parse(r).map((n: { title: string }) => n.title).sort();
+    assert.deepEqual(titles(await call("search_notes", { query: "#work" })), ["#work/clients call", "Plan"]);
+    assert.deepEqual(titles(await call("search_notes", { query: "#WORK call" })), ["#work/clients call"]);
+    assert.deepEqual(titles(await call("search_notes", { query: "#travel" })), ["Plan"]);
     await client.close();
   });
 
@@ -344,7 +391,7 @@ describe("MCP", () => {
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(tools, [
       "create_folder", "create_note", "delete_note", "fetch", "get_note",
-      "list_folders", "list_notes", "search", "search_notes", "update_note",
+      "list_folders", "list_notes", "list_tags", "search", "search_notes", "update_note",
     ]);
 
     await client.callTool({ name: "create_folder", arguments: { name: "Recipes" } });

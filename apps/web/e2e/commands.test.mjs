@@ -234,6 +234,33 @@ async function tourDesktop(page, seen) {
   await collect(page, seen);
   await closeMenus(page);
 
+  // Tags and Smart Folders: a note's Tag submenu, a tag's right-click menu, a Smart Folder's search
+  // (with Edit) and menu, and the field's Save as Smart Folder button while there's a search.
+  await page.evaluate(async () => {
+    const { createNote, createFolder } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Plans</h1><p>Call Ann #work</p>");
+    await createFolder("Open work", "#work");
+  });
+  await page.locator('[data-scope="all"]').click();
+  await row(page, "Plans").click();
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Tag", exact: true }).hover();
+  await page.waitForSelector('[role="menu"] >> nth=1');
+  await collect(page, seen);
+  await closeMenus(page);
+  await openMenu(page, page.locator('.folder-item[data-tag="work"]'), { button: "right" });
+  await collect(page, seen);
+  await closeMenus(page);
+  await page.locator(".folder-item[data-smart]").click();
+  await page.waitForSelector(".smart-query");
+  await collect(page, seen);
+  await openMenu(page, page.locator(".folder-item[data-smart]"), { button: "right" });
+  await collect(page, seen);
+  await closeMenus(page);
+  await page.getByLabel("Search or start a note").fill("call");
+  await collect(page, seen);
+  await page.getByLabel("Search or start a note").fill("");
+
   // Settings (a sheet, which opens a moment after it's asked for).
   await page.locator('[data-command="app.settings"]').click();
   await page.waitForSelector('.sheet [data-command="app.shortcuts"]');
@@ -1136,6 +1163,155 @@ test("due dates: typed in words, a chip on the item, in Today and in search", as
   await picker.getByRole("button", { name: "Remove Due Date" }).click();
   await chip.waitFor({ state: "detached" });
   assert.equal(await passport.getAttribute("data-due"), null);
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test("tags: typed and completed in a note, listed in the sidebar; ⌘-click, search, drop, rename and delete", async () => {
+  const { page, errors } = await openApp();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const tagRow = (tag) => page.locator(`.folder-item[data-tag="${tag}"]`);
+  const titles = () => page.$$eval('[role="option"][data-title]', (els) => els.map((e) => e.dataset.title).sort());
+  const bodyOf = (title) =>
+    page.evaluate(async (t) => {
+      const { db } = await import("/src/db.ts");
+      return (await db.notes.toArray()).find((n) => n.body.includes(`<h1>${t}</h1>`))?.body;
+    }, title);
+  const toast = (text) => page.locator(".toast", { hasText: text });
+
+  // Typed: drawn as a tag, and listed under Tags with its count.
+  await row(page, "Ideas").click();
+  await editor.locator("p", { hasText: "Write more." }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" #work");
+  await editor.locator('.tag[data-hashtag="work"]').waitFor();
+  await tagRow("work").waitFor();
+  assert.equal(await tagRow("work").locator(".count").textContent(), "1");
+
+  // Completed: "#wo" offers #work; Tab puts it in.
+  await row(page, "Pancakes").click();
+  await editor.locator("p", { hasText: "Flour" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" #wo");
+  await page.locator('#tag-menu [data-tag-item="work"]').waitFor();
+  await page.keyboard.press("Tab");
+  await page.locator("#tag-menu").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector('.folder-item[data-tag="work"] .count')?.textContent === "2");
+  assert.match(await editor.locator("p", { hasText: "Flour" }).textContent(), /milk\. #work\s*$/);
+  // "# " at the start of a line still makes a heading (nothing to complete, so no menu).
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("## Steps");
+  await editor.locator("h2", { hasText: "Steps" }).waitFor();
+
+  // ⌘-click a tag shows its notes.
+  await editor.locator('.tag[data-hashtag="work"]').click({ modifiers: [mod] });
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "#work");
+  assert.deepEqual(await titles(), ["Ideas", "Pancakes"]);
+
+  // Search: #tag and tag:, with words.
+  const field = page.getByRole("combobox", { name: "Search or start a note" });
+  await page.locator('[data-scope="all"]').click();
+  await field.fill("#work");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 2);
+  await field.fill("tag:work flour");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  assert.deepEqual(await titles(), ["Pancakes"]);
+  await field.fill("");
+
+  // A note dropped on a tag gets it.
+  await row(page, "Bread").dragTo(tagRow("work"));
+  await page.waitForFunction(() => document.querySelector('.folder-item[data-tag="work"] .count')?.textContent === "3");
+  assert.match(await bodyOf("Bread"), /<p>#work<\/p>$/);
+
+  // Rename it, in every note; Undo puts it back.
+  await openMenu(page, tagRow("work"), { button: "right" });
+  await page.getByRole("menuitem", { name: "Rename Tag" }).click();
+  await page.getByLabel("Tag name").fill("job/now");
+  await page.keyboard.press("Enter");
+  await tagRow("job/now").waitFor();
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "#job/now");
+  await toast("Renamed #work to #job/now in 3 notes").waitFor();
+  assert.equal(await tagRow("job").count(), 1, "its parent is listed too");
+  assert.match(await bodyOf("Pancakes"), /#job\/now/);
+  // Leaving the open note doesn't put its old text back (it had been typed in, then changed from outside).
+  await row(page, "Ideas").click();
+  await page.waitForTimeout(100);
+  assert.match(await bodyOf("Pancakes"), /#job\/now <\/p><h2>Steps<\/h2>/, "the rename, and what was typed just before it");
+  await toast("Renamed #work").locator(".toast-action").click();
+  await tagRow("work").waitFor();
+  await tagRow("job/now").waitFor({ state: "detached" });
+
+  // Delete it: out of the notes' text (the notes stay); Undo puts it back.
+  await openMenu(page, tagRow("work"), { button: "right" });
+  await page.getByRole("menuitem", { name: "Delete Tag" }).click();
+  await tagRow("work").waitFor({ state: "detached" });
+  await toast("Deleted #work from 3 notes").waitFor();
+  assert.doesNotMatch(await bodyOf("Ideas"), /#work/);
+  assert.match(await bodyOf("Ideas"), /Write more\./);
+  await toast("Deleted #work").locator(".toast-action").click();
+  await tagRow("work").waitFor();
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test("Smart Folders: save a search, rename it, change its search; it holds no notes itself", async () => {
+  const { page, errors } = await openApp();
+  const smartRow = page.locator(".folder-item[data-smart]");
+  const titles = () => page.$$eval('[role="option"][data-title]', (els) => els.map((e) => e.dataset.title).sort());
+  const field = page.getByRole("combobox", { name: "Search or start a note" });
+
+  // Save a search: it's in the sidebar with the folders, named in place.
+  await field.fill("flour");
+  await page.getByRole("button", { name: "Save as Smart Folder" }).click();
+  await smartRow.waitFor();
+  await page.getByLabel("Folder name").fill("Baking");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "Baking");
+  assert.deepEqual(await titles(), ["Pancakes"]);
+  assert.equal(await smartRow.locator(".count").textContent(), "1");
+  assert.equal(await page.locator(".smart-query code").textContent(), "flour");
+
+  // Change its search: Edit puts it in the field; Return saves it.
+  await page.locator(".smart-query").getByRole("button", { name: "Edit" }).click();
+  await page.locator(".smart-editing").waitFor();
+  assert.equal(await field.inputValue(), "flour");
+  await field.fill("in:Recipes");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "Baking");
+  assert.equal(await page.locator(".smart-query code").textContent(), "in:Recipes");
+  assert.deepEqual(await titles(), ["Bread", "Pancakes"]);
+  assert.equal(await smartRow.locator(".count").textContent(), "2");
+
+  // Notes can't be moved into it, and a new note in it goes to the folder its search names.
+  await row(page, "Bread").click();
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Move to" }).hover();
+  await page.waitForSelector('[role="menu"] >> nth=1');
+  const places = await page.locator('[role="menu"]').nth(1).getByRole("menuitem").allTextContents();
+  assert.ok(!places.some((p) => p.includes("Baking")), `Move to lists ${places}`);
+  await closeMenus(page);
+  await page.locator('.list-pane [data-command="note.new"]').first().click();
+  await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror"));
+  await page.keyboard.type("Scones");
+  await row(page, "Scones").waitFor(); // saved
+  await page.locator(".editor-pane .ProseMirror h1", { hasText: "Scones" }).waitFor(); // typed in its title
+  const scones = await page.evaluate(async () => {
+    const { db } = await import("/src/db.ts");
+    const all = await db.notes.toArray();
+    const folders = await db.folders.toArray();
+    const n = all.find((x) => x.body.includes("Scones"));
+    return folders.find((f) => f.id === n?.folderId)?.name;
+  });
+  assert.equal(scones, "Recipes");
+
+  // Deleting it leaves the notes where they are.
+  await openMenu(page, smartRow, { button: "right" });
+  await page.getByRole("menuitem", { name: "Delete Smart Folder" }).click();
+  await smartRow.waitFor({ state: "detached" });
+  await page.locator("[data-folder]").filter({ hasText: "Recipes" }).click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 3);
 
   assert.deepEqual(errors, []);
   await page.context().close();

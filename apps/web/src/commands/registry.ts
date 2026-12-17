@@ -14,6 +14,7 @@ import { inBrowserTab, isMac } from "../platform";
 import { settings } from "../settings";
 import type { ViewPrefs } from "../viewPrefs";
 import { paneOf, type Pane } from "../panes";
+import type { TagInfo } from "../tags";
 
 export type Group = "Note" | "Edit" | "Format" | "List" | "Go" | "Folder" | "View" | "App";
 
@@ -37,8 +38,12 @@ export interface AppActions {
   forward(): void;
   /** Starts naming a new folder in the sidebar. */
   newFolder(): void;
-  /** Starts renaming a folder (the open one by default) in place. */
+  /** Starts renaming a folder (the open one by default) in place; in a tag's view, the tag. */
   renameFolder(id?: string): void;
+  /** Saves what's in the search field as a Smart Folder (or, editing one, as its new search). */
+  saveSearch(): void;
+  /** Puts the open Smart Folder's search in the search field, to change it. */
+  editSmartFolder(): void;
   /** Notes left this view (trashed, moved, deleted): if the open one went, show the next. */
   closeNote(ids?: string[]): void;
   /** Asks which folder to move these notes to: a sheet by touch, the ⌘K bar otherwise. */
@@ -55,10 +60,17 @@ export interface CommandContext {
   notes: LocalNote[];
   /** What note commands act on: the selected notes when there are several, otherwise the open note. */
   targets: LocalNote[];
-  /** The open folder, when a folder (not Everything, Flagged…) is showing. */
+  /** The open folder, when a folder (not Everything, Flagged…) is showing. A Smart Folder has a `query`. */
   folder: LocalFolder | null;
+  /** The sidebar's folders, Smart Folders among them (see `places` for where notes can go). */
   folders: LocalFolder[];
   scope: Scope;
+  /** The tags in use, nested ones after their parents. */
+  tags: TagInfo[];
+  /** The open tag, when a tag's notes are showing. */
+  tag: TagInfo | null;
+  /** What's typed in the search field, trimmed. */
+  query: string;
   /** The sidebar lists "From assistants" (signed in, or there are such notes). */
   showAssistants: boolean;
   signedIn: boolean;
@@ -367,3 +379,6 @@ export function editorKeymap(): Record<string, () => boolean> {
   }
   return map;
 }
+
+/** Folders notes can be in: not Smart Folders, which are saved searches. */
+export const places = (folders: LocalFolder[]) => folders.filter((f) => !f.query);

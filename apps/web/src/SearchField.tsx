@@ -7,6 +7,7 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { LocalFolder } from "./db";
+import type { TagInfo } from "./tags";
 import { applySuggestion, clearRecentSearches, recentSearches, suggest, tokenize, type Suggestion } from "./search";
 import * as I from "./icons";
 
@@ -14,7 +15,10 @@ export function SearchField(props: {
   inputRef: RefObject<HTMLInputElement | null>;
   value: string;
   onChange: (value: string) => void;
+  /** Where notes can be (for in:). */
   folders: LocalFolder[];
+  /** The tags in use (for #tag and tag:). */
+  tags: TagInfo[];
   placeholder: string;
   label: string;
   enterKeyHint: "go" | "search";
@@ -23,7 +27,8 @@ export function SearchField(props: {
   /** After the field, inside its box (the ⌘K button). */
   children?: ReactNode;
 }) {
-  const { value, folders } = props;
+  const { value, folders, tags } = props;
+  const tagKeys = useMemo(() => tags.map((t) => t.key), [tags]);
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(-1);
@@ -33,10 +38,10 @@ export function SearchField(props: {
   const mirror = useRef<HTMLDivElement>(null);
   const listId = useId();
 
-  const tokens = useMemo(() => tokenize(value, folders), [value, folders]);
+  const tokens = useMemo(() => tokenize(value, folders, tagKeys), [value, folders, tagKeys]);
   const hasOps = tokens.some((t) => t.kind === "op");
 
-  const completion = focused && value ? suggest(value, caret, folders) : null;
+  const completion = focused && value ? suggest(value, caret, folders, tags) : null;
   const items: Suggestion[] = completion
     ? completion.items
     : focused && !value

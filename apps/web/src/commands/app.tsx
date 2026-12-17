@@ -24,7 +24,9 @@ import { SORT_NAMES, type SortBy } from "../viewPrefs";
 import { confirmDialog, toast } from "../ui";
 import { haptic } from "../haptics";
 import * as I from "../icons";
-import type { Command, CommandContext } from "./registry";
+import { places, type Command, type CommandContext } from "./registry";
+import { tagScope } from "../tags";
+import { addTag, renameTag } from "../tagEdits";
 import type { Scope } from "../Sidebar";
 
 const live = (ctx: CommandContext) => ctx.targets.length > 0 && ctx.targets.every((n) => n.trashedAt === null);
@@ -79,7 +81,7 @@ export const appCommands: Command[] = [
   // ---- Notes ----
   {
     id: "note.new",
-    title: (ctx) => (ctx.folder ? `New Note in ${ctx.folder.name}` : "New Note"),
+    title: (ctx) => (ctx.folder ? `New Note in ${ctx.folder.name}` : ctx.tag ? `New Note Tagged #${ctx.tag.tag}` : "New Note"),
     name: "New Note",
     group: "Note",
     // ⌘N where the app gets it (Mac app, iPad, installed web app); a browser tab keeps ⌘N, so ⌥⌘N there.
@@ -118,7 +120,7 @@ export const appCommands: Command[] = [
     singleIn: "list",
     when: live,
     variants: (ctx) =>
-      [null, ...ctx.folders]
+      [null, ...places(ctx.folders)]
         .filter((f) => !one(ctx) || (f?.id ?? null) !== ctx.targets[0].folderId)
         .map((f) => ({ arg: f?.id ?? null, title: `Move ${noun(ctx)} to ${f?.name ?? "Unfiled"}`, icon: dot(f ? folderInk(f) : undefined) })),
     run: async (ctx, arg) => {
@@ -272,7 +274,8 @@ export const appCommands: Command[] = [
         ["flagged", "Flagged", <I.Flag width={16} height={16} />],
         ...(ctx.showAssistants ? [["assistants", "From assistants", <I.Spark width={16} height={16} />] as [Scope, string, React.ReactNode]] : []),
         ["notes", "Unfiled", dot()],
-        ...ctx.folders.map((f): [Scope, string, React.ReactNode] => [f.id, f.name, dot(folderInk(f))]),
+        ...ctx.folders.map((f): [Scope, string, React.ReactNode] => [f.id, f.name, f.query ? <I.SmartFolder width={16} height={16} /> : dot(folderInk(f))]),
+        ...ctx.tags.filter((t) => !t.implied).map((t): [Scope, string, React.ReactNode] => [tagScope(t.tag), `#${t.tag}`, <I.Hash width={16} height={16} />]),
         ["trash", "Trash", <I.Trash width={16} height={16} />],
       ];
       return views.filter(([scope]) => scope !== ctx.scope).map(([scope, name, icon]) => ({ arg: scope, title: `Go to ${name}`, icon }));
@@ -321,6 +324,80 @@ export const appCommands: Command[] = [
     keywords: "next note history",
     when: (ctx) => ctx.canGoForward,
     run: (ctx) => ctx.app.forward(),
+  },
+
+  // ---- Tags ----
+  {
+    id: "note.tag",
+    title: (ctx) => `Tag ${noun(ctx)}…`,
+    name: "Tag Note…",
+    group: "Note",
+    icon: I.Hash,
+    keywords: "label hashtag #",
+    when: (ctx) => live(ctx) && ctx.tags.some((t) => !t.implied),
+    // The tags in use; a new one is typed in the note (#tag).
+    variants: (ctx) =>
+      ctx.tags
+        .filter((t) => !t.implied)
+        .map((t) => ({ arg: t.tag, title: `Tag ${noun(ctx)} #${t.tag}`, icon: <I.Hash width={16} height={16} />, keywords: t.tag })),
+    run: async (ctx, arg) => {
+      if (typeof arg !== "string") return ctx.app.commandBar({ command: "note.tag" });
+      const { changed, undo } = await addTag(ids(ctx), arg);
+      if (!changed) return toast(ctx.targets.length > 1 ? `They’re all tagged #${arg} already` : `Tagged #${arg} already`);
+      toast(changed > 1 ? `Tagged ${changed} notes #${arg}` : `Tagged #${arg}`, undo);
+    },
+  },
+  {
+    id: "tag.rename",
+    title: (ctx) => `Rename #${ctx.tag?.tag}`,
+    name: "Rename Tag",
+    group: "Folder",
+    icon: I.Pencil,
+    keywords: "tag change",
+    when: (ctx) => !!ctx.tag && !ctx.tag.implied,
+    run: (ctx) => ctx.app.renameFolder(),
+  },
+  {
+    id: "tag.delete",
+    title: (ctx) => `Delete #${ctx.tag?.tag}`,
+    name: "Delete Tag",
+    group: "Folder",
+    icon: I.Trash,
+    keywords: "tag remove",
+    when: (ctx) => !!ctx.tag,
+    run: async (ctx) => {
+      // Like deleting a folder: no question first, and Undo puts it back. The notes stay; only the tag
+      // (and any under it) comes out of their text.
+      const tag = ctx.tag!;
+      const { changed, undo } = await renameTag(tag.tag, null);
+      ctx.app.goTo("all");
+      toast(`Deleted #${tag.tag} from ${changed} ${changed === 1 ? "note" : "notes"}`, async () => {
+        await undo();
+        ctx.app.goTo(tagScope(tag.tag));
+      });
+    },
+  },
+
+  // ---- Smart Folders ----
+  {
+    id: "search.save",
+    title: (ctx) => (ctx.query ? `Save “${ctx.query}” as a Smart Folder` : "Save Search as Smart Folder"),
+    name: "Save Search as Smart Folder",
+    group: "Folder",
+    icon: I.SmartFolder,
+    keywords: "smart folder saved search filter",
+    when: (ctx) => !!ctx.query && ctx.scope !== "trash",
+    run: (ctx) => ctx.app.saveSearch(),
+  },
+  {
+    id: "smart.edit",
+    title: "Edit Search…",
+    name: "Edit Smart Folder Search",
+    group: "Folder",
+    icon: I.Search,
+    keywords: "smart folder change query filter",
+    when: (ctx) => !!ctx.folder?.query,
+    run: (ctx) => ctx.app.editSmartFolder(),
   },
 
   // ---- Folders ----

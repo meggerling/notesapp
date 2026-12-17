@@ -3,9 +3,10 @@
  * behaviour as everywhere else: a note's ••• and right-click menu, a folder's, and the list's view
  * options. (docs/ux-plan.md §6.2)
  */
-import { FOLDER_ICONS, FOLDER_INKS, folderInk } from "@quill/shared";
+import { FOLDER_ICONS, FOLDER_INKS, folderInk, tagKey } from "@quill/shared";
 import { CommandItem } from "./CommandButton";
-import { ICON_NAMES, INK_NAMES, currentContext, isEnabled, command, run } from "./commands";
+import { ICON_NAMES, INK_NAMES, currentContext, isEnabled, command, places, run } from "./commands";
+import { statsOf } from "./stats";
 import { MenuCheckboxItem, MenuChoice, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSubmenu } from "./ui";
 import { SORT_NAMES, type SortBy } from "./viewPrefs";
 import { headings } from "./sections";
@@ -21,7 +22,7 @@ function MoveSubmenu() {
   const here = ctx.targets.length === 1 ? ctx.targets[0].folderId : undefined;
   return (
     <MenuSubmenu label="Move to" icon={icon(I.FolderIcon)} disabled={!enabled}>
-      {[null, ...ctx.folders].map((f) => {
+      {[null, ...places(ctx.folders)].map((f) => {
         const id = f?.id ?? null;
         return (
           <MenuItem
@@ -35,6 +36,24 @@ function MoveSubmenu() {
           </MenuItem>
         );
       })}
+    </MenuSubmenu>
+  );
+}
+
+/** Tags in use, ticked where every selected note has it already (a new tag is typed in the note). */
+function TagSubmenu() {
+  const ctx = currentContext();
+  const tags = ctx.tags.filter((t) => !t.implied);
+  if (!tags.length) return null;
+  const enabled = isEnabled(command("note.tag"), ctx);
+  const has = (key: string) => ctx.targets.length > 0 && ctx.targets.every((n) => statsOf(n).tags.some((t) => tagKey(t) === key));
+  return (
+    <MenuSubmenu label="Tag" icon={icon(I.Hash)} disabled={!enabled}>
+      {tags.map((t) => (
+        <MenuItem key={t.key} command="note.tag" checked={has(t.key)} onClick={() => run("note.tag", t.tag)}>
+          #{t.tag}
+        </MenuItem>
+      ))}
     </MenuSubmenu>
   );
 }
@@ -59,6 +78,7 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
       <CommandItem id="note.pin" />
       {/* A phone has no room for a menu beside a menu: Move to… opens a sheet of folders. */}
       {isMobile() ? <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} /> : <MoveSubmenu />}
+      {!isMobile() && <TagSubmenu />}
       <CommandItem id="note.duplicate" />
       {inEditor && (
         <>
@@ -78,19 +98,37 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
 }
 
 /** A folder's menu: the list header's ••• in a folder, and right-click on a folder in the sidebar. */
+/** A tag's menu: in the sidebar (right-click) and its view's options. */
+export function TagMenuItems() {
+  const ctx = currentContext();
+  if (!ctx.tag) return null;
+  return (
+    <>
+      <CommandItem id="note.new" />
+      <CommandItem id="tag.rename" label="Rename Tag" />
+      <MenuSeparator />
+      <CommandItem id="tag.delete" label="Delete Tag" danger />
+    </>
+  );
+}
+
 export function FolderMenuItems() {
   const ctx = currentContext();
   const folder = ctx.folder;
   if (!folder) return null;
+  const kind = folder.query ? "Smart Folder" : "Folder";
   return (
     <>
       <CommandItem id="note.new" />
-      <CommandItem id="folder.rename" label="Rename Folder" />
+      {folder.query && <CommandItem id="smart.edit" />}
+      <CommandItem id="folder.rename" label={`Rename ${kind}`} />
       <MenuRadioGroup label="Ink" className="ink-row" value={folderInk(folder)} onChange={(ink) => run("folder.ink", ink)}>
         {FOLDER_INKS.map((ink) => (
           <MenuRadioItem key={ink} value={ink} label={INK_NAMES[ink]} className="ink-swatch" data-ink={ink} data-command="folder.ink" />
         ))}
       </MenuRadioGroup>
+      {/* A Smart Folder has its own symbol. */}
+      {!folder.query && (
       <MenuRadioGroup label="Icon" className="icon-row" value={folder.icon ?? "none"} onChange={(icon) => run("folder.icon", icon)}>
         <MenuRadioItem value="none" label="Dot" className="icon-swatch" data-ink={folderInk(folder)} data-command="folder.icon">
           <i className="dot" data-ink={folderInk(folder)} />
@@ -101,11 +139,12 @@ export function FolderMenuItems() {
           </MenuRadioItem>
         ))}
       </MenuRadioGroup>
+      )}
       <MenuSeparator />
       <CommandItem id="folder.moveUp" />
       <CommandItem id="folder.moveDown" />
       <MenuSeparator />
-      <CommandItem id="folder.delete" label="Delete Folder" danger />
+      <CommandItem id="folder.delete" label={`Delete ${kind}`} danger />
     </>
   );
 }

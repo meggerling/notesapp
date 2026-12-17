@@ -8,18 +8,19 @@
  *   todo:open  todo:done                       unchecked items left, or all checked
  *   flag:red  flag:yellow  flag:green  flag:any  an open flagged item
  *   due:today  due:overdue  due:week  due:any      an unchecked item due then (today includes overdue)
+ *   #work  tag:work                            the tag, or one under it (#work/clients)
  *
  * Each note's text is kept lowercased, so a keystroke doesn't turn every note's HTML into text again.
  */
-import { daysUntil, htmlToText, type Folder, type Priority } from "@quill/shared";
+import { daysUntil, htmlToText, tagKey, tagWithin, type Folder, type Priority } from "@quill/shared";
 import type { LocalNote } from "./db";
 import { openFlags, statsOf } from "./stats";
 
-export const OPERATORS = ["in", "is", "has", "todo", "flag", "due"] as const;
+export const OPERATORS = ["in", "is", "has", "todo", "flag", "due", "tag"] as const;
 type Op = (typeof OPERATORS)[number];
 
-/** Each operator's values (in: is the folders). */
-const VALUES: Record<Exclude<Op, "in">, string[]> = {
+/** Each operator's values (in: is the folders, tag: the tags). */
+const VALUES: Record<Exclude<Op, "in" | "tag">, string[]> = {
   is: ["pinned"],
   has: ["checklist", "link", "reminder"],
   todo: ["open", "done"],
@@ -53,8 +54,15 @@ export function textOf(n: Pick<LocalNote, "id" | "body">): string {
   return text;
 }
 
-/** Splits a search into its parts, keeping where each is (for highlighting the field). Quotes group words. */
-export function tokenize(q: string, folders: Pick<Folder, "id" | "name">[] = []): Token[] {
+/** "#work" typed in the field: the tag operator, written as a tag. */
+const HASH_TAG = /^#(\p{L}[\p{L}\p{N}_\-/]*)$/u;
+
+/**
+ * Splits a search into its parts, keeping where each is (for highlighting the field). Quotes group
+ * words. `folders` are the places notes can be (for in:), `tags` the tags in use, lowercased.
+ */
+export function tokenize(q: string, folders: Pick<Folder, "id" | "name">[] = [], tags: string[] = []): Token[] {
+  const knownTag = (v: string) => tags.some((t) => tagWithin(t, tagKey(v)));
   const tokens: Token[] = [];
   const re = /(\w+):("[^"]*"?|\S*)|"([^"]*)"?|\S+/g;
   for (let m; (m = re.exec(q)); ) {
@@ -62,12 +70,17 @@ export function tokenize(q: string, folders: Pick<Folder, "id" | "name">[] = [])
     const start = m.index;
     const end = start + text.length;
     const op = m[1]?.toLowerCase();
-    if (op && (OPERATORS as readonly string[]).includes(op)) {
-      const value = m[2].replace(/^"|"$/g, "");
+    const hash = HASH_TAG.exec(text);
+    if (hash) {
+      tokens.push({ kind: "op", op: "tag", value: hash[1], text, start, end, valid: knownTag(hash[1]) });
+    } else if (op && (OPERATORS as readonly string[]).includes(op)) {
+      const value = m[2].replace(/^"|"$/g, "").replace(/^#/, "");
       const valid =
         op === "in"
           ? value.toLowerCase() === "unfiled" || folders.some((f) => f.name.toLowerCase() === value.toLowerCase())
-          : VALUES[op as Exclude<Op, "in">].includes(value.toLowerCase());
+          : op === "tag"
+            ? knownTag(value)
+            : VALUES[op as Exclude<Op, "in" | "tag">].includes(value.toLowerCase());
       tokens.push({ kind: "op", op: op as Op, value, text, start, end, valid });
     } else {
       const word = m[3] ?? text;
@@ -77,9 +90,9 @@ export function tokenize(q: string, folders: Pick<Folder, "id" | "name">[] = [])
   return tokens;
 }
 
-/** Compiles a search typed in the field. */
-export function compileSearch(q: string, folders: Pick<Folder, "id" | "name">[]): Search {
-  const tokens = tokenize(q, folders);
+/** Compiles a search typed in the field (or a Smart Folder's). */
+export function compileSearch(q: string, folders: Pick<Folder, "id" | "name">[], tags: string[] = []): Search {
+  const tokens = tokenize(q, folders, tags);
   const terms = tokens.flatMap((t) => (t.kind === "word" ? [t.text.toLowerCase()] : []));
   const checks: ((n: LocalNote) => boolean)[] = [];
   for (const t of tokens) {
@@ -98,6 +111,8 @@ export function compileSearch(q: string, folders: Pick<Folder, "id" | "name">[])
       checks.push(v === "open" ? (n) => statsOf(n).tasks > statsOf(n).done : (n) => statsOf(n).tasks > 0 && statsOf(n).tasks === statsOf(n).done);
     } else if (t.op === "flag") {
       checks.push(v === "any" ? (n) => openFlags(statsOf(n)) > 0 : (n) => statsOf(n).flags[v as Priority] > 0);
+    } else if (t.op === "tag") {
+      checks.push((n) => statsOf(n).tags.some((tag) => tagWithin(tagKey(tag), v)));
     } else if (t.op === "due") {
       // The earliest open date is enough: they're sorted.
       const within = { today: 0, overdue: -1, week: 6, any: Infinity }[v as "today"];
@@ -144,15 +159,23 @@ const HINTS: Record<string, string> = {
 const quote = (name: string) => (/\s/.test(name) ? `"${name}"` : name);
 
 /** Operators that complete the word being typed (at least two letters, or anything after a colon). */
-export function suggest(q: string, caret: number, folders: Pick<Folder, "name">[]): { from: number; to: number; items: Suggestion[] } | null {
+export function suggest(
+  q: string,
+  caret: number,
+  folders: Pick<Folder, "name">[],
+  tags: { tag: string; count: number }[] = [],
+): { from: number; to: number; items: Suggestion[] } | null {
   // The token the caret is at the end of.
   const before = q.slice(0, caret);
   const m = /(\w+:"[^"]*|\S+)$/.exec(before);
   if (!m || (caret < q.length && /\S/.test(q[caret]))) return null;
   const typed = m[0].toLowerCase();
   if (typed.length < 2 && !typed.includes(":")) return null;
+  const tagHint = (n: number) => `Tag · ${n} ${n === 1 ? "note" : "notes"}`;
   const all: Suggestion[] = [
     ...folders.map((f) => ({ text: `in:${quote(f.name)}`, label: `in:${f.name}`, hint: "Folder" })),
+    ...tags.map((t) => ({ text: `#${t.tag}`, label: `#${t.tag}`, hint: tagHint(t.count) })),
+    ...tags.map((t) => ({ text: `tag:${t.tag}`, label: `tag:${t.tag}`, hint: tagHint(t.count) })),
     ...Object.entries(HINTS).map(([text, hint]) => ({ text, label: text, hint })),
   ];
   const items = all.filter((s) => {

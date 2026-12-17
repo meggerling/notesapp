@@ -1,9 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { useLiveQuery } from "dexie-react-hooks";
-import { folderInk, isoDay, noteTitle, sortFolders } from "@quill/shared";
+import { cleanTag, escapeHtml, folderInk, isoDay, noteTitle, sortFolders } from "@quill/shared";
 import { db, type LocalFolder, type LocalNote } from "./db";
-import { bodyFromSearch, createNote, discardEmptyNotes, discardIfEmpty, renameFolder, type FlaggedItem } from "./actions";
+import {
+  bodyFromSearch,
+  createFolder,
+  createNote,
+  discardEmptyNotes,
+  discardIfEmpty,
+  EMPTY_BODY,
+  renameFolder,
+  setFolderQuery,
+  startedWithTags,
+  type FlaggedItem,
+} from "./actions";
+import { hasTag, scopeTag, tagList, tagScope } from "./tags";
+import { renameTag } from "./tagEdits";
 import { syncNow, syncStatus } from "./sync";
 import { settings } from "./settings";
 import { isUnread, markSeen, seenStore } from "./seen";
@@ -16,8 +29,8 @@ import { FlaggedView } from "./FlaggedView";
 import { CommandBar } from "./CommandBar";
 import { ShortcutsSheet } from "./ShortcutsSheet";
 import { SelectionSummary } from "./SelectionSummary";
-import { FolderMenuItems, NoteMenuItems, ViewMenuItems } from "./menus";
-import { bindAppKeys, currentContext, keysOf, run, setAppContext, type AppActions, type BarMode } from "./commands";
+import { FolderMenuItems, NoteMenuItems, TagMenuItems, ViewMenuItems } from "./menus";
+import { bindAppKeys, currentContext, keysOf, places, run, setAppContext, type AppActions, type BarMode } from "./commands";
 import { syncDesktopMenu } from "./desktopMenu";
 import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
 import { viewPrefs } from "./viewPrefs";
@@ -59,7 +72,11 @@ const hasTodos = (n: LocalNote) => {
   const s = statsOf(n);
   return s.tasks > s.done;
 };
-const isFolder = (s: Scope) => !SMART.has(s);
+/** A folder (or Smart Folder) id: not a view, and not a tag ("#work"). */
+const isFolder = (s: Scope) => !SMART.has(s) && !s.startsWith("#");
+/** What a tag can be renamed to: a letter first, then letters, digits, _ - and /. */
+const TAG_NAME = /^\p{L}[\p{L}\p{N}_\-/]*$/u;
+const quoteName = (name: string) => (/\s/.test(name) ? `"${name}"` : name);
 type View = "folders" | "list" | "note";
 
 const SIDEBAR_KEY = "quill.sidebarHidden";
@@ -91,6 +108,8 @@ export function App() {
   const viaHistory = useRef(false);
   const [listMenu, setListMenu] = useState<DOMRect | null>(null);
   const [renaming, setRenaming] = useState(false);
+  /** A Smart Folder whose search is in the search field to be changed (Edit Search). */
+  const [editingSmart, setEditingSmart] = useState<string | null>(null);
   const [namingFolder, setNamingFolder] = useState(false);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   /** On a phone, the note a long-press menu is open for: its commands act on it without opening it. */
@@ -119,6 +138,18 @@ export function App() {
     [] as LocalFolder[],
   );
   const folder = isFolder(scope) ? folders.find((f) => f.id === scope) : undefined;
+  // Smart Folders are saved searches: they're in the sidebar with the folders, but notes aren't put in them.
+  const placeList = useMemo(() => places(folders), [folders]);
+  const smart = folder?.query ? folder : undefined;
+  const place = folder && !folder.query ? folder : undefined;
+  const tags = useMemo(() => tagList(allNotes), [allNotes]);
+  const tagKeys = useMemo(() => tags.map((t) => t.key), [tags]);
+  const openTagKey = scopeTag(scope);
+  const openTag = openTagKey === null ? null : (tags.find((t) => t.key === openTagKey) ?? null);
+  const smartSearches = useMemo(
+    () => new Map(folders.filter((f) => f.query).map((f) => [f.id, compileSearch(f.query!, placeList, tagKeys)])),
+    [folders, placeList, tagKeys],
+  );
 
   // Links from Claude/ChatGPT look like  https://server/#/note/<id>
   useEffect(() => {
@@ -135,7 +166,7 @@ export function App() {
     return () => window.removeEventListener("hashchange", open);
   }, []);
 
-  const inScope = (n: LocalNote) => {
+  const matchesScope = (n: LocalNote) => {
     if (scope === "trash") return n.trashedAt !== null;
     if (n.trashedAt !== null) return false;
     if (scope === "all") return true;
@@ -144,11 +175,26 @@ export function App() {
     if (scope === "notes") return n.folderId === null;
     if (scope === "flagged") return openFlags(statsOf(n)) > 0;
     if (scope === "assistants") return !!n.editedBy;
+    if (openTagKey !== null) return hasTag(n, openTagKey);
+    const saved = smartSearches.get(scope);
+    if (saved) return saved.test(n);
     return n.folderId === scope;
   };
+  // In a tag's view or a Smart Folder, the open note stays while it's open, even once it stops matching
+  // (its tag being retyped, say), rather than vanishing mid-edit.
+  const kept = useRef<{ scope: Scope; id: string } | null>(null);
+  const dynamic = openTagKey !== null || !!smart;
+  const inScope = (n: LocalNote) =>
+    matchesScope(n) || (dynamic && n.trashedAt === null && n.id === selectedId && kept.current?.scope === scope && kept.current.id === n.id);
+  {
+    // Only while you stay: leaving the view (or changing a Smart Folder's search) starts afresh.
+    if (kept.current && kept.current.scope !== scope) kept.current = null;
+    const open = allNotes.find((n) => n.id === selectedId);
+    if (dynamic && open && matchesScope(open)) kept.current = { scope, id: open.id };
+  }
 
   const q = query.trim();
-  const search = useMemo(() => compileSearch(q, folders), [q, folders]);
+  const search = useMemo(() => compileSearch(q, placeList, tagKeys), [q, placeList, tagKeys]);
   const terms = search.terms;
   // The scope toggle shows while searching a folder or a view (not Everything, the Trash or Flagged).
   const canSearchAll = !!q && scope !== "all" && scope !== "trash" && scope !== "flagged";
@@ -167,7 +213,7 @@ export function App() {
               : b.updatedAt - a.updatedAt),
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allNotes, scope, search, everywhere, prefs]);
+  }, [allNotes, scope, search, everywhere, prefs, smartSearches, selectedId]);
 
   // A new folder or view starts by searching just there.
   useEffect(() => setSearchAll(false), [scope]);
@@ -367,21 +413,43 @@ export function App() {
         if (isUnread(n, seen)) c.unread++;
       }
     }
+    // A Smart Folder's count is how many notes its search finds.
+    for (const [id, s] of smartSearches) c.folders[id] = allNotes.filter((n) => n.trashedAt === null && s.test(n)).length;
     return c;
-  }, [allNotes, seen]);
+  }, [allNotes, seen, smartSearches]);
 
-  /** Where new notes go: the open folder, or Unfiled. Views a new note wouldn't show in switch to Everything. */
+  /**
+   * Where new notes go: the open folder, or Unfiled (a Smart Folder's own in:Folder, if its search has
+   * one). Views a new note wouldn't show in switch to Everything; a tag's view and a Smart Folder keep it.
+   */
+  const targetFolder = (): string | null => {
+    if (place) return place.id;
+    if (smart) {
+      const inOp = smartSearches.get(smart.id)?.tokens.find((t) => t.kind === "op" && t.op === "in" && t.valid);
+      return (inOp && placeList.find((f) => f.name.toLowerCase() === (inOp as { value: string }).value.toLowerCase())?.id) || null;
+    }
+    return null;
+  };
   const newNoteTarget = () => {
-    const folderId = folder ? folder.id : null;
-    if (!folder && scope !== "all" && scope !== "notes" && scope !== "today") setScope("all");
-    return folderId;
+    if (!folder && openTagKey === null && scope !== "all" && scope !== "notes" && scope !== "today") setScope("all");
+    return targetFolder();
   };
   const folderLabel = (id: string | null) => (id ? (folders.find((f) => f.id === id)?.name ?? "Unfiled") : "Unfiled");
+  /** The tags a new note starts with: the open tag, or those in the Smart Folder's search. */
+  const startingTags = (): string[] => {
+    if (openTag) return [openTag.tag];
+    if (smart) return (smartSearches.get(smart.id)?.tokens ?? []).flatMap((t) => (t.kind === "op" && t.op === "tag" && t.valid ? [t.value] : []));
+    return [];
+  };
 
   const newNote = async () => {
     const folderId = newNoteTarget();
+    const withTags = startingTags();
     setQuery("");
-    select(await createNote(folderId));
+    const id = await createNote(folderId, withTags.length ? `<h1></h1><p>${withTags.map((t) => `#${escapeHtml(t)}`).join(" ")}</p>` : EMPTY_BODY);
+    if (withTags.length) startedWithTags.add(id);
+    if (dynamic) kept.current = { scope, id };
+    select(id);
   };
 
   // Find or start: Return opens the first note whose title matches, otherwise starts a note with that title.
@@ -392,11 +460,18 @@ export function App() {
       ? visible[0]
       : visible.find((n) => noteTitle(n.body).toLowerCase().includes(q.toLowerCase()));
   const canStart = !!q && scope !== "trash" && !titleMatch && !search.hasOps;
+  // Where Return would start it, for the row that says so.
+  const startFolder = canStart ? placeList.find((f) => f.id === targetFolder()) : undefined;
+  const startTags = canStart ? startingTags() : [];
   const startFromSearch = async (open: boolean) => {
     const folderId = newNoteTarget();
-    const body = bodyFromSearch(q);
+    const withTags = startingTags();
+    let body = bodyFromSearch(q);
+    // In a tag's view (or a Smart Folder of tags), it's tagged, so it's here.
+    if (withTags.length) body = body.replace(/<p><\/p>$/, "") + `<p>${withTags.map((t) => `#${escapeHtml(t)}`).join(" ")}</p>`;
     setQuery(""); // straight away, so nothing typed while the note is saved lands in the search field
     const id = await createNote(folderId, body);
+    if (dynamic) kept.current = { scope, id };
     if (open) select(id);
     else toast(`Added “${noteTitle(body)}” to ${folderLabel(folderId)}`);
   };
@@ -406,7 +481,57 @@ export function App() {
     select(item.noteId);
   };
 
-  const scopeName = SCOPE_NAMES[scope] ?? folder?.name ?? "Unfiled";
+  const scopeName = SCOPE_NAMES[scope] ?? (openTagKey !== null ? `#${openTag?.tag ?? openTagKey}` : (folder?.name ?? "Unfiled"));
+
+  /** The search as it reads from here: searching in a folder or tag (not All Notes) searches that too. */
+  const scopedQuery = () => {
+    if (searchAll) return q;
+    const hasIn = search.tokens.some((t) => t.kind === "op" && t.op === "in");
+    if (place && !hasIn) return `in:${quoteName(place.name)} ${q}`;
+    if (scope === "notes" && !hasIn) return `in:unfiled ${q}`;
+    if (openTag) return `#${openTag.tag} ${q}`;
+    if (smart) return `${smart.query} ${q}`;
+    if (scope === "todo") return `todo:open ${q}`;
+    if (scope === "flagged") return `flag:any ${q}`;
+    return q;
+  };
+  const saveSearch = async () => {
+    if (!q) return;
+    if (editingSmart) {
+      const id = editingSmart;
+      const name = folders.find((f) => f.id === id)?.name ?? "Smart Folder";
+      await setFolderQuery(id, q);
+      goTo(id);
+      toast(`Changed the search of “${name}”`);
+      return;
+    }
+    const query = scopedQuery();
+    const id = await createFolder(query.replace(/\s+/g, " ").slice(0, 40), query);
+    goTo(id);
+    // Named in place, like a new folder: the search is the name until it's changed.
+    setRenaming(true);
+    setSidebarHidden(false);
+  };
+  // Clearing the search stops changing a Smart Folder's.
+  useEffect(() => {
+    if (!q) setEditingSmart(null);
+  }, [q]);
+
+  /** Renames the open tag in every note, from the title's rename field. */
+  const renameOpenTag = async (from: string, raw: string) => {
+    const to = cleanTag(raw.trim().replace(/^#/, ""));
+    if (!to || to === from) return;
+    if (!TAG_NAME.test(to)) {
+      toast("A tag starts with a letter, then letters, numbers, - _ or /");
+      return;
+    }
+    const { changed, undo } = await renameTag(from, to);
+    goTo(tagScope(to));
+    toast(`Renamed #${from} to #${to} in ${changed} ${changed === 1 ? "note" : "notes"}`, async () => {
+      await undo();
+      goTo(tagScope(from));
+    });
+  };
   const countLabel =
     scope === "flagged"
       ? `${counts.flagged} flagged ${counts.flagged === 1 ? "item" : "items"}`
@@ -449,6 +574,15 @@ export function App() {
       if (id && id !== scope) goTo(id);
       setRenaming(true);
     },
+    saveSearch: () => void saveSearch(),
+    editSmartFolder: () => {
+      if (!smart?.query) return;
+      const { id, query: saved } = smart;
+      goTo("all");
+      setQuery(saved);
+      setEditingSmart(id);
+      requestAnimationFrame(() => searchRef.current?.focus());
+    },
     newFolder: () => {
       setNamingFolder(true);
       setSidebarHidden(false);
@@ -487,6 +621,9 @@ export function App() {
     folder: folder ?? null,
     folders,
     scope,
+    tags,
+    tag: openTag,
+    query: q,
     showAssistants,
     signedIn: !!account.token,
     offline: !!account.offline,
@@ -536,6 +673,7 @@ export function App() {
       <Sidebar
         scope={scope}
         folders={folders}
+        tags={tags}
         counts={counts}
         showAssistants={showAssistants}
         onScope={goTo}
@@ -545,7 +683,7 @@ export function App() {
         naming={namingFolder}
         onNaming={setNamingFolder}
         onFolderMenu={(id) => id !== scope && goTo(id)}
-        folderMenu={<FolderMenuItems />}
+        folderMenu={openTagKey !== null ? <TagMenuItems /> : <FolderMenuItems />}
       />
 
       <section className="list-pane" aria-label={scopeName}>
@@ -574,6 +712,15 @@ export function App() {
                   if (name && name !== folder.name) void renameFolder(folder.id, name);
                 }}
               />
+            ) : renaming && openTag ? (
+              <RenameField
+                name={openTag.tag}
+                label="Tag name"
+                onDone={(name) => {
+                  setRenaming(false);
+                  void renameOpenTag(openTag.tag, name);
+                }}
+              />
             ) : (
               <h1>{scopeName}</h1>
             )}
@@ -581,10 +728,10 @@ export function App() {
           </div>
           <div className="toolbar-group">
             {showListMenu && (
-              <Tip label={folder ? "Folder and View Options" : "View Options"}>
+              <Tip label={folder ? "Folder and View Options" : openTag ? "Tag and View Options" : "View Options"}>
                 <button
                   className="icon-btn"
-                  aria-label={folder ? "Folder and view options" : "View options"}
+                  aria-label={folder ? "Folder and view options" : openTag ? "Tag and view options" : "View options"}
                   aria-haspopup="menu"
                   aria-expanded={!!listMenu}
                   onClick={(e) => setListMenu(e.currentTarget.getBoundingClientRect())}
@@ -613,7 +760,8 @@ export function App() {
             inputRef={searchRef}
             value={query}
             onChange={setQuery}
-            folders={folders}
+            folders={placeList}
+            tags={tags}
             enterKeyHint={canStart ? "go" : "search"}
             placeholder={scope === "trash" ? "Search the Trash" : scope === "flagged" ? "Search flagged items" : "Search or start a note"}
             label={scope === "trash" ? "Search the Trash" : "Search or start a note"}
@@ -626,7 +774,9 @@ export function App() {
               if (e.key === "ArrowDown" && !e.shiftKey && focusPane("list")) e.preventDefault();
               if (e.key !== "Enter" || !q || scope === "flagged") return;
               e.preventDefault();
-              if (canStart) void startFromSearch(!(e.metaKey || e.ctrlKey));
+              // Changing a Smart Folder's search: Return saves it.
+              if (editingSmart) run("search.save");
+              else if (canStart) void startFromSearch(!(e.metaKey || e.ctrlKey));
               else if (titleMatch) {
                 rememberSearch(q);
                 select(titleMatch.id);
@@ -638,6 +788,13 @@ export function App() {
                 <kbd>{keysOf("app.commands")}</kbd>
               </button>
             )}
+            {q && scope !== "trash" && !editingSmart && (
+              <Tip label="Save as Smart Folder">
+                <button className="icon-btn search-save" onClick={() => run("search.save")} aria-label="Save as Smart Folder" data-command="search.save">
+                  <I.SmartFolder width={18} height={18} />
+                </button>
+              </Tip>
+            )}
           </SearchField>
           {scope !== "trash" && (
             <button className="compose-btn mobile-only" onClick={() => run("note.new")} aria-label={folder ? `New note in ${folder.name}` : "New note"} data-command="note.new">
@@ -645,6 +802,29 @@ export function App() {
             </button>
           )}
         </div>
+        {editingSmart && q && (
+          <div className="smart-editing" role="group" aria-label="Changing a Smart Folder">
+            <I.SmartFolder width={16} height={16} aria-hidden="true" />
+            <span>
+              Search for <b>{folders.find((f) => f.id === editingSmart)?.name}</b>
+            </span>
+            <button className="text-btn" onClick={() => setQuery("")}>
+              Cancel
+            </button>
+            <button className="text-btn accent" onClick={() => run("search.save")} data-command="search.save">
+              Save
+            </button>
+          </div>
+        )}
+        {smart && !q && (
+          <div className="smart-query">
+            <I.SmartFolder width={15} height={15} aria-hidden="true" />
+            <code title="This Smart Folder’s search">{smart.query}</code>
+            <button className="text-btn" onClick={() => run("smart.edit")} data-command="smart.edit">
+              Edit
+            </button>
+          </div>
+        )}
         {canSearchAll && (
           <div className="search-scope" role="radiogroup" aria-label="Search in">
             {[false, true].map((all) => (
@@ -660,13 +840,15 @@ export function App() {
             ))}
           </div>
         )}
-        {canStart && scope !== "flagged" && (
+        {canStart && scope !== "flagged" && !editingSmart && (
           <button className="start-row" onClick={() => void startFromSearch(true)}>
             <I.Plus width={16} height={16} />
             <span className="start-label">
               Start <b>“{noteTitle(bodyFromSearch(q))}”</b>
               {/^\s*\[\s?\]/.test(q) ? " as a checklist" : ""} in{" "}
-              <i className={"dot" + (folder ? "" : " hollow")} data-ink={ink} /> {folder?.name ?? "Unfiled"}
+              <i className={"dot" + (startFolder ? "" : " hollow")} data-ink={startFolder ? folderInk(startFolder) : undefined} />{" "}
+              {startFolder?.name ?? "Unfiled"}
+              {startTags.length > 0 && <>, tagged {startTags.map((t) => `#${t}`).join(" ")}</>}
             </span>
             <kbd>↵</kbd>
           </button>
@@ -710,7 +892,7 @@ export function App() {
             />
           ) : (
             <div className="note-list">
-              <p className="list-empty">{emptyText(scope, !!q)}</p>
+              <p className="list-empty">{smart && !q ? "No notes match this Smart Folder’s search now." : emptyText(scope, !!q)}</p>
             </div>
           )}
           {scope === "trash" && <p className="list-footnote">Notes are deleted permanently after 30 days.</p>}
@@ -723,7 +905,7 @@ export function App() {
         <Editor
           key={selected.id}
           note={selected}
-          folders={folders}
+          folders={placeList}
           backLabel={scopeName}
           reveal={reveal?.noteId === selected.id ? reveal : null}
           searchTerm={q && terms.length && visible.some((n) => n.id === selected.id) ? terms[0] : null}
@@ -742,10 +924,21 @@ export function App() {
       )}
 
       {listMenu && (
-        <Menu anchor={listMenu} onClose={() => setListMenu(null)} label={folder ? `${folder.name} options` : "View options"} width={248}>
+        <Menu
+          anchor={listMenu}
+          onClose={() => setListMenu(null)}
+          label={folder ? `${folder.name} options` : openTag ? `#${openTag.tag} options` : "View options"}
+          width={248}
+        >
           {folder && (
             <>
               <FolderMenuItems />
+              <MenuSeparator />
+            </>
+          )}
+          {openTag && (
+            <>
+              <TagMenuItems />
               <MenuSeparator />
             </>
           )}
@@ -767,7 +960,7 @@ export function App() {
           onClose={() => setBar(null)}
         />
       )}
-      {moving && <MoveSheet notes={allNotes.filter((n) => moving.includes(n.id))} folders={folders} onClose={() => setMoving(null)} />}
+      {moving && <MoveSheet notes={allNotes.filter((n) => moving.includes(n.id))} folders={placeList} onClose={() => setMoving(null)} />}
       <ShortcutsSheet open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       {showSettings && (
         <SettingsSheet
@@ -794,12 +987,13 @@ function emptyText(scope: Scope, searching: boolean): string {
   if (scope === "notes") return "Notes that aren't in a folder show up here.";
   if (scope === "trash") return "The Trash is empty.";
   if (scope === "assistants") return "Notes that Claude or ChatGPT write or change show up here. Connect them in Settings.";
+  if (scope.startsWith("#")) return `No notes have ${scope} now. Type it in a note to tag the note.`;
   return "This folder is empty. Type a title in the field above and press Return to start a note in it.";
 }
 
 // ---------------------------------------------------------------------------
 
-function RenameField({ name, onDone }: { name: string; onDone: (name: string) => void }) {
+function RenameField({ name, label = "Folder name", onDone }: { name: string; label?: string; onDone: (name: string) => void }) {
   const [value, setValue] = useState(name);
   const done = useRef(false);
   const finish = (v: string) => {
@@ -811,7 +1005,7 @@ function RenameField({ name, onDone }: { name: string; onDone: (name: string) =>
     <input
       className="title-input"
       autoFocus
-      aria-label="Folder name"
+      aria-label={label}
       value={value}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setValue(e.target.value)}

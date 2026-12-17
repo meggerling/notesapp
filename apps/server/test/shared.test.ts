@@ -10,7 +10,9 @@ import {
   markdownToHtml,
   noteStats,
   parseDue,
+  replaceTag,
   sortFolders,
+  tagRanges,
 } from "@quill/shared";
 
 test("flagged checklist items round-trip through Markdown", () => {
@@ -44,7 +46,7 @@ test("noteStats counts checklist progress, open flags and words", () => {
   assert.equal(s.done, 2);
   assert.deepEqual(s.flags, { red: 1, yellow: 1, green: 1 }, "checked items don't count as open flags");
   assert.equal(s.words, 12);
-  assert.deepEqual(noteStats("<h1></h1>"), { tasks: 0, done: 0, flags: { red: 0, yellow: 0, green: 0 }, due: [], words: 0 });
+  assert.deepEqual(noteStats("<h1></h1>"), { tasks: 0, done: 0, flags: { red: 0, yellow: 0, green: 0 }, due: [], tags: [], words: 0 });
 });
 
 test("folderInk keeps a chosen ink and otherwise picks a stable one from the id", () => {
@@ -69,7 +71,7 @@ test("sortFolders: placed folders in their order, then the rest by name", () => 
 
 // ---- Markdown round trips (docs/ux-plan.md §10): what an assistant reads, edits and sends back ----
 
-import { appendMarkdown, composeBody, htmlToMarkdown } from "@quill/shared";
+import { appendMarkdown, composeBody } from "@quill/shared";
 
 /** The editor's own HTML for a note with every kind of content. */
 const RICH =
@@ -249,4 +251,30 @@ test("[[Note title]] from an assistant links to that note", () => {
   assert.equal(linkNoteTitles("`[[Pancakes]]` stays code", href), "`[[Pancakes]]` stays code");
   assert.equal(linkNoteTitles("```\n[[Pancakes]]\n```", href), "```\n[[Pancakes]]\n```");
   assert.match(markdownToHtml(linkNoteTitles("- [[Pancakes]]", href)), /<a href="https:\/\/q.test\/#\/note\/n1">Pancakes<\/a>/);
+});
+
+test("#tags: where they start and end, and what isn't one", () => {
+  const tags = (html: string) => noteStats(html).tags;
+  assert.deepEqual(tags("<h1>Trip</h1><p>Packing for #travel and #Work/clients, (#errands).</p>"), ["travel", "Work/clients", "errands"]);
+  assert.deepEqual(tags("<p>#work and #WORK and #work</p>"), ["work"], "one tag whatever its case");
+  assert.deepEqual(tags("<p>C# a#b #1 #2026 # heading example.com/#top &amp;#x</p>"), [], "not after a letter, a slash or an &; must start with a letter");
+  assert.deepEqual(tags("<p>#to-do/ #a//b #café #日本</p>"), ["to-do", "a/b", "café", "日本"]);
+  assert.deepEqual(tags('<pre><code>#include</code></pre><p><code>#notatag</code> <a href="x">#nope</a></p>'), [], "not in code or links");
+  assert.deepEqual(tags("<p>end of one</p><p>#next line</p>"), ["next"], "a new paragraph starts a word");
+  assert.deepEqual(tags("<p><b>bold</b>#glued <b>#bold</b> <mark>#lit</mark></p>"), ["bold", "lit"], "formatting doesn't split words");
+  assert.deepEqual(tags('<p><a href="x">link</a>#glued <a href="x">link</a> #free</p>'), ["free"]);
+  assert.deepEqual(tags('<ul data-type="taskList"><li data-checked="false"><p>Call Sam #errand</p></li></ul>'), ["errand"]);
+  assert.deepEqual(
+    tagRanges("a #b c"),
+    [{ from: 2, to: 4, tag: "b" }],
+  );
+});
+
+test("renaming and removing a tag changes whole tags only", () => {
+  assert.equal(replaceTag("#work and #workshop and #Work/clients", "work", "job"), "#job and #workshop and #job/clients");
+  assert.equal(replaceTag("#work/clients and #work", "work/clients", "clients"), "#clients and #work");
+  assert.equal(replaceTag("buy milk #errand today", "errand", null), "buy milk today");
+  assert.equal(replaceTag("#errand buy milk", "errand", null), "buy milk");
+  assert.equal(replaceTag("buy milk #errand", "errand", null), "buy milk");
+  assert.equal(replaceTag("(#errand)", "errand", null), "()");
 });

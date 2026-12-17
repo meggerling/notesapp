@@ -9,7 +9,7 @@ import Typography from "@tiptap/extension-typography";
 import type { Slice } from "@tiptap/pm/model";
 import { ASSISTANT_NAMES, folderInk, htmlToMarkdown } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
-import { justCreated, saveNoteBody, setReminder } from "./actions";
+import { justCreated, saveNoteBody, setOpenNoteSaver, setReminder } from "./actions";
 import * as I from "./icons";
 import {
   LIST_KINDS,
@@ -42,7 +42,19 @@ import { SlashMenu } from "./slash";
 import { NoteLinks } from "./noteLinks";
 import { DueDates, openDuePicker } from "./dueDates";
 import { editorUi, useEditorUi } from "./editorUi";
-import { BlockMenu, DuePicker, FindBar, FormatPanel, LinkPopover, NoteLinkMenuView, SelectionToolbar, SlashMenuView, usePopup } from "./EditorPopovers";
+import {
+  BlockMenu,
+  DuePicker,
+  FindBar,
+  FormatPanel,
+  LinkPopover,
+  NoteLinkMenuView,
+  SelectionToolbar,
+  SlashMenuView,
+  TagMenuView,
+  usePopup,
+} from "./EditorPopovers";
+import { Tags } from "./tagMarks";
 import { blockAtPos, duplicateAt } from "./blocks";
 import { noteHref, openLink } from "./links";
 import { isMac } from "./platform";
@@ -81,7 +93,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
   const trashed = note.trashedAt !== null;
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const flush = useRef<() => void>(() => {});
+  const flush = useRef<() => Promise<void> | void>(() => {});
   const scrollRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [moveMenu, setMoveMenu] = useState<DOMRect | null>(null);
@@ -128,6 +140,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       FindInNote,
       SlashMenu,
       NoteLinks,
+      Tags,
       DueDates,
       TaskList,
       TaskItem.configure({ nested: true }),
@@ -173,7 +186,11 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
     onCreate: ({ editor }) => {
       if (!focusAtEnd) return;
       editor.view.focus();
-      editor.commands.focus("end");
+      // In its title while that's empty (the editor adds an empty line after it, which is the end); a
+      // note started from a search has its title already, and goes on below it.
+      const first = editor.state.doc.firstChild;
+      if (first?.type.name === "heading" && first.content.size === 0) editor.commands.focus(1);
+      else editor.commands.focus("end");
     },
     onUpdate: ({ editor, transaction }) => {
       // Only real edits save. (setEditable also emits "update", and saving then would rewrite a note
@@ -185,12 +202,12 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       // own schema. The editor may already be torn down when we flush on leaving the
       // note, and editor.getHTML() throws then: the edit was lost and the app crashed.
       const doc = editor.state.doc;
-      const save = () => {
+      const save = async () => {
         pending.current = undefined;
         const html = getHTMLFromFragment(doc.content, doc.type.schema);
         if (html === lastSaved.current) return;
         lastSaved.current = html;
-        void saveNoteBody(note.id, html);
+        await saveNoteBody(note.id, html);
       };
       flush.current = save;
       pending.current = setTimeout(save, 350);
@@ -200,14 +217,19 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
     },
   });
 
-  // Save immediately when leaving the note.
-  useEffect(
-    () => () => {
+  // Save immediately when leaving the note, or when something else is about to change notes' text.
+  useEffect(() => {
+    const stop = setOpenNoteSaver(async () => {
+      if (!pending.current) return;
       clearTimeout(pending.current);
-      flush.current();
-    },
-    [],
-  );
+      await flush.current();
+    });
+    return () => {
+      stop();
+      clearTimeout(pending.current);
+      void flush.current();
+    };
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => setLive(true), 400);
@@ -217,17 +239,20 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
   // A newer version arrived via sync (another device, Claude, ChatGPT).
   useEffect(() => {
     if (!editor || note.body === lastSaved.current) return;
-    if (editor.isFocused && pending.current) return; // user is mid-edit; their save will win
+    if (pending.current) return; // an edit here is about to be saved; it wins
     lastSaved.current = note.body;
     // Marked as someone else's version, so lists in it aren't re-sorted as if this device changed them.
     editor.chain().setMeta(REMOTE, true).setContent(note.body, { emitUpdate: false }).run();
+    // Nothing of this device's is waiting to be saved now. (The last save still held the document as
+    // it was before, and leaving the note would have written that back over the newer version.)
+    flush.current = () => {};
   }, [editor, note.body]);
 
   useEffect(() => editor?.setEditable(!trashed, false), [editor, trashed]);
 
   // Popovers belong to this note: leaving it closes them.
   const ui = useEditorUi();
-  useEffect(() => () => editorUi.set({ panel: false, linkEditing: false, slash: null, noteLink: null, due: null }), []);
+  useEffect(() => () => editorUi.set({ panel: false, linkEditing: false, slash: null, noteLink: null, due: null, tagMenu: null }), []);
 
   // Editing commands (keys, ⌘K, the format bar) act on this editor while it's open, and Return in
   // the note list (or → from it) puts the cursor back where it was.
@@ -384,6 +409,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       {editor && <LinkPopover editor={editor} hidden={!!menu} />}
       <SlashMenuView />
       <NoteLinkMenuView />
+      <TagMenuView />
       {editor && !trashed && <DuePicker editor={editor} />}
       {editor &&
         menu &&

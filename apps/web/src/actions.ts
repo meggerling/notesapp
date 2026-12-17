@@ -77,6 +77,23 @@ export function bodyFromSearch(text: string): string {
 
 /** The user edited the text on this device: it's theirs now, not an assistant's. */
 export const saveNoteBody = (id: string, body: string) => patchNote(id, { body, editedBy: null });
+
+/** The open note's editor, while it has edits waiting to be saved (Editor.tsx). */
+let openNoteSaver: (() => Promise<void>) | null = null;
+export function setOpenNoteSaver(save: () => Promise<void>): () => void {
+  openNoteSaver = save;
+  return () => {
+    if (openNoteSaver === save) openNoteSaver = null;
+  };
+}
+/**
+ * Saves what's just been typed in the open note now, rather than in a moment. Anything that changes
+ * notes' text from outside the editor (renaming a tag, checking an item in Flagged) does this first,
+ * so it works on the latest text and the editor's own save doesn't put the old text back after.
+ */
+export const saveOpenNote = async () => {
+  await openNoteSaver?.();
+};
 export const setPinned = (id: string, pinned: boolean) => undoablePatch(id, { pinned });
 /** Reminder time in ms, or null to remove it. Each iPhone schedules it locally (see notifications.ts). */
 export const setReminder = (id: string, remindAt: number | null) => patchNote(id, { remindAt });
@@ -94,10 +111,14 @@ export const deleteForever = (id: string) => patchNote(id, { deleted: true, body
 
 const isBlank = (n: LocalNote) => htmlToText(n.body).trim() === "";
 
+/** Notes started here with tags in them (a new note in a tag's view): only those tags is still blank. */
+export const startedWithTags = new Set<string>();
+const onlyTags = (n: LocalNote) => htmlToText(n.body).replace(/(^|\s)#\p{L}[\p{L}\p{N}_\-/]*/gu, "").trim() === "";
+
 /** Notes you created and left blank are dropped when you leave them. */
 export async function discardIfEmpty(id: string) {
   const n = await db.notes.get(id);
-  if (n && !n.deleted && isBlank(n)) await deleteForever(id);
+  if (n && !n.deleted && (isBlank(n) || (startedWithTags.has(id) && onlyTags(n)))) await deleteForever(id);
 }
 
 /**
@@ -113,14 +134,33 @@ export async function discardEmptyNotes(keep: string | null) {
   for (const n of blank) await deleteForever(n.id);
 }
 
-/** A new folder goes at the end of the sidebar (once folders have been put in order; until then they go by name). */
-export async function createFolder(name: string): Promise<string> {
+/**
+ * A new folder goes at the end of the sidebar (once folders have been put in order; until then they go
+ * by name). With a `query`, it's a Smart Folder: that search, saved.
+ */
+export async function createFolder(name: string, query: string | null = null): Promise<string> {
   const id = newId();
   const orders = (await db.folders.filter((f) => !f.deleted).toArray()).map((f) => f.sortOrder).filter((o) => typeof o === "number");
   const sortOrder = orders.length ? Math.max(...orders) + 1 : null;
-  await db.folders.add({ id, name: name.trim() || "New Folder", color: null, sortOrder, icon: null, updatedAt: now(), deleted: false, dirty: 1 });
+  await db.folders.add({
+    id,
+    name: name.trim() || (query ? "Smart Folder" : "New Folder"),
+    color: null,
+    sortOrder,
+    icon: null,
+    query: query?.trim() || null,
+    updatedAt: now(),
+    deleted: false,
+    dirty: 1,
+  });
   scheduleSync();
   return id;
+}
+
+/** Changes a Smart Folder's search. */
+export async function setFolderQuery(id: string, query: string) {
+  await db.folders.update(id, { query: query.trim(), updatedAt: now(), dirty: 1 });
+  scheduleSync();
 }
 
 /**
@@ -246,6 +286,7 @@ export function flaggedItems(note: Pick<LocalNote, "id" | "body">): FlaggedItem[
 
 /** Ticks a flagged checklist item (or unticks it) without opening the note. Returns how to undo it. */
 export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean): Promise<Undo | null> {
+  await saveOpenNote();
   const n = await db.notes.get(item.noteId);
   if (!n) return null;
   const doc = new DOMParser().parseFromString(n.body, "text/html");

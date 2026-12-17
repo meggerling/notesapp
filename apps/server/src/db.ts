@@ -15,7 +15,10 @@ import {
   type SyncPushRequest,
   type SyncPushResponse,
   htmlToText,
+  noteTags,
   noteTitle,
+  tagKey,
+  tagWithin,
 } from "@quill/shared";
 
 /** A device registered for push notifications, tied to the session that registered it. */
@@ -161,6 +164,7 @@ export class NotesDB {
     // Where a folder goes in the sidebar, and its symbol.
     addColumn("folders", "sort_order", "REAL");
     addColumn("folders", "icon", "TEXT");
+    addColumn("folders", "query", "TEXT");
     this.db.exec(`
       -- A verified address belongs to one account; unverified claims can overlap until one is verified.
       CREATE UNIQUE INDEX IF NOT EXISTS users_verified_email ON users(email) WHERE email_verified = 1;
@@ -453,6 +457,7 @@ export class NotesDB {
       color: inkOrNull(r.color),
       sortOrder: typeof r.sort_order === "number" ? r.sort_order : null,
       icon: isFolderIcon(r.icon) ? r.icon : null,
+      query: queryOrNull(r.query),
       updatedAt: r.updated_at,
       deleted: !!r.deleted,
     };
@@ -488,13 +493,15 @@ export class NotesDB {
     const order = f.sortOrder === undefined ? (existing?.sort_order ?? null) : f.sortOrder;
     const sortOrder = typeof order === "number" && Number.isFinite(order) ? order : null;
     const icon = f.icon === undefined ? (isFolderIcon(existing?.icon) ? existing.icon : null) : isFolderIcon(f.icon) ? f.icon : null;
+    // A Smart Folder's search. Clients from before Smart Folders leave it out: it stays one.
+    const query = f.query === undefined ? queryOrNull(existing?.query) : queryOrNull(f.query);
     this.db
       .prepare(
-        `INSERT INTO folders (id, user_id, name, color, sort_order, icon, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO folders (id, user_id, name, color, sort_order, icon, query, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order,
-           icon=excluded.icon, updated_at=excluded.updated_at, deleted=excluded.deleted, seq=excluded.seq`,
+           icon=excluded.icon, query=excluded.query, updated_at=excluded.updated_at, deleted=excluded.deleted, seq=excluded.seq`,
       )
-      .run(f.id, userId, f.name, color, sortOrder, icon, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
+      .run(f.id, userId, f.name, color, sortOrder, icon, query, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
     this.onChange?.(userId, origin, []);
     return null;
   }
@@ -599,8 +606,11 @@ export class NotesDB {
 
   findFolder(userId: string, idOrName: string): Folder | undefined {
     const r = this.db
-      .prepare("SELECT * FROM folders WHERE user_id = ? AND deleted = 0 AND (id = ? OR name = ? COLLATE NOCASE) LIMIT 1")
-      .get(userId, idOrName, idOrName);
+      // The id first; then a folder before a Smart Folder of the same name (a name usually means a place).
+      .prepare(
+        "SELECT * FROM folders WHERE user_id = ? AND deleted = 0 AND (id = ? OR name = ? COLLATE NOCASE) ORDER BY id = ? DESC, (query IS NOT NULL) LIMIT 1",
+      )
+      .get(userId, idOrName, idOrName, idOrName);
     return r ? NotesDB.folder(r) : undefined;
   }
 
@@ -627,19 +637,37 @@ export class NotesDB {
       .map(NotesDB.note);
   }
 
+  /**
+   * Every word must be in the note's text. A "#tag" must be one of its tags (or under it: #work finds
+   * #work/clients, not #workshop, and not "#work" in code), as the apps' search reads it.
+   */
   searchNotes(userId: string, query: string, limit = 20): Note[] {
     const terms = query.trim().split(/\s+/).filter(Boolean);
     if (terms.length === 0) return this.listNotes(userId, { limit });
+    const tags = terms.filter((t) => /^#\p{L}/u.test(t)).map((t) => tagKey(t.slice(1)));
     const where = terms.map(() => "plain LIKE ? ESCAPE '\\'").join(" AND ");
     const args = terms.map((t) => `%${t.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
-    return this.db
+    const found = this.db
       .prepare(
         `SELECT * FROM notes WHERE user_id = ? AND deleted = 0 AND trashed_at IS NULL AND ${where}
          ORDER BY (title LIKE ? ESCAPE '\\') DESC, updated_at DESC LIMIT ?`,
       )
-      .all(userId, ...args, args[0], limit)
+      // With tags, the text match only narrows it down: they're checked below, then it's cut to size.
+      .all(userId, ...args, args[0], tags.length ? -1 : limit)
       .map(NotesDB.note);
+    if (!tags.length) return found;
+    return found
+      .filter((n) => {
+        const has = noteTags(n.body).map(tagKey);
+        return tags.every((key) => has.some((t) => tagWithin(t, key)));
+      })
+      .slice(0, limit);
   }
+}
+
+/** A Smart Folder's search: some text, not too long. Anything else means an ordinary folder. */
+function queryOrNull(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : null;
 }
 
 function inkOrNull(v: unknown): FolderInk | null {

@@ -11,6 +11,9 @@ import { currentContext, keysOf, run } from "./commands";
 import { canDrag, dragged, endDrag, startDrag } from "./dnd";
 import { PaneResizer } from "./PaneResizer";
 import { folderMenuEntries, popupMenu } from "./desktopMenu";
+import { tagScope, type TagInfo } from "./tags";
+
+const TAGS_HIDDEN_KEY = "quill.tagsHidden";
 
 export type Scope = string;
 
@@ -31,6 +34,8 @@ export interface Counts {
 export function Sidebar(props: {
   scope: Scope;
   folders: LocalFolder[];
+  /** The tags in use, nested ones after their parents. */
+  tags: TagInfo[];
   counts: Counts;
   showAssistants: boolean;
   onScope: (s: Scope) => void;
@@ -41,17 +46,34 @@ export function Sidebar(props: {
   /** Naming a new folder (the New Folder command starts it). */
   naming: boolean;
   onNaming: (naming: boolean) => void;
-  /** Right-click on a folder: open it and show its menu. */
+  /** Right-click on a folder or tag: open it and show its menu. */
   onFolderMenu: (id: string) => void;
   folderMenu: ReactNode;
 }) {
-  const { scope, folders, counts, onScope, naming, onNaming: setNaming } = props;
+  const { scope, folders, tags, counts, onScope, naming, onNaming: setNaming } = props;
+  const [tagsHidden, setTagsHidden] = useState(() => localStorage.getItem(TAGS_HIDDEN_KEY) === "1");
+  const toggleTags = () => {
+    localStorage.setItem(TAGS_HIDDEN_KEY, tagsHidden ? "0" : "1");
+    setTagsHidden(!tagsHidden);
+  };
   const treeRef = useRef<HTMLUListElement>(null);
   // Where a drag would drop: onto a view (notes), or before or after a folder (a folder).
   const [drop, setDrop] = useState<{ scope: Scope; where: "into" | "before" | "after" } | null>(null);
   const draggable = canDrag();
 
-  const item = (key: Scope, label: string, glyph: ReactNode, count: ReactNode, isFolder = false) => (
+  /**
+   * A row. A folder can be dragged to reorder it and has a menu; a Smart Folder too, but notes aren't
+   * dropped in it (it's a search); a tag has a menu, and notes dropped on it get the tag.
+   */
+  const item = (
+    key: Scope,
+    label: string,
+    glyph: ReactNode,
+    count: ReactNode,
+    kind?: { folder?: boolean; smart?: boolean; tag?: TagInfo },
+  ) => {
+    const isFolder = !!kind?.folder;
+    return (
     <li key={key} role="none">
       <button
         className={"folder-item" + (scope === key ? " selected" : "")}
@@ -60,6 +82,10 @@ export function Sidebar(props: {
         tabIndex={scope === key ? 0 : -1}
         data-scope={key}
         data-folder={isFolder || undefined}
+        data-smart={kind?.smart || undefined}
+        data-tag={kind?.tag?.tag}
+        title={kind?.tag ? `#${kind.tag.tag}` : undefined}
+        style={kind?.tag?.depth ? ({ "--depth": kind.tag.depth } as React.CSSProperties) : undefined}
         data-drop={drop?.scope === key ? drop.where : undefined}
         data-command="go.scope"
         onClick={() => onScope(key)}
@@ -72,7 +98,8 @@ export function Sidebar(props: {
         {count}
       </button>
     </li>
-  );
+    );
+  };
   const count = (n: number) => <span className="count">{n}</span>;
 
   // Arrow keys move through the views and show each one (Apple Notes); → or Return goes to its notes.
@@ -88,7 +115,7 @@ export function Sidebar(props: {
       if (!isMobile()) onScope(next.dataset.scope!);
     } else if (e.key === "ArrowRight" || (e.key === "Enter" && isMobile() === false)) {
       e.preventDefault();
-      if (e.key === "Enter" && (e.target as HTMLElement).dataset.folder) {
+      if (e.key === "Enter" && ((e.target as HTMLElement).dataset.folder || (e.target as HTMLElement).dataset.tag)) {
         props.onRename();
         return;
       }
@@ -103,8 +130,10 @@ export function Sidebar(props: {
     const key = row?.dataset.scope;
     if (!what || !row || !key) return null;
     if (what.kind === "notes") {
-      // Into a folder, Unfiled or the Trash; not a view that only shows notes (Flagged, Today…).
-      return row.dataset.folder || key === "notes" || key === "trash" ? { scope: key, where: "into" } : null;
+      // Into a folder, Unfiled or the Trash, or onto a tag (tagging them); not a view that only shows
+      // notes (Flagged, Today…), or a Smart Folder (a search).
+      const into = (row.dataset.folder && !row.dataset.smart) || row.dataset.tag || key === "notes" || key === "trash";
+      return into ? { scope: key, where: "into" } : null;
     }
     // A folder goes before or after another folder (or first, just below Unfiled).
     if (key === what.id || !(row.dataset.folder || key === "notes")) return null;
@@ -129,7 +158,9 @@ export function Sidebar(props: {
     e.preventDefault();
     if (what.kind === "notes") {
       const ctx = { ...currentContext(), targets: what.notes };
+      const tag = tags.find((t) => tagScope(t.tag) === at.scope);
       if (at.scope === "trash") run("note.trash", undefined, ctx);
+      else if (tag) run("note.tag", tag.tag, ctx);
       else run("note.moveTo", at.scope === "notes" ? null : at.scope, ctx);
       return;
     }
@@ -170,7 +201,7 @@ export function Sidebar(props: {
         Folders
       </li>
       {item("notes", "Unfiled", <i className="dot hollow" />, count(counts.notes))}
-      {folders.map((f) => item(f.id, f.name, <FolderGlyph folder={f} />, count(counts.folders[f.id] ?? 0), true))}
+      {folders.map((f) => item(f.id, f.name, <FolderGlyph folder={f} />, count(counts.folders[f.id] ?? 0), { folder: true, smart: !!f.query }))}
       {naming && (
         <li role="none">
           <NewFolderField
@@ -181,6 +212,18 @@ export function Sidebar(props: {
           />
         </li>
       )}
+      {tags.length > 0 && (
+        <li className="folder-caption tags-caption" role="none">
+          <button className="caption-toggle" aria-expanded={!tagsHidden} onClick={toggleTags} tabIndex={-1}>
+            Tags
+            <I.Chevron className="caption-chevron" width={12} height={12} aria-hidden="true" />
+          </button>
+        </li>
+      )}
+      {!tagsHidden &&
+        tags.map((t) =>
+          item(tagScope(t.tag), t.tag.split("/").pop()!, <I.Hash className="tag-glyph" width={16} height={16} />, count(t.count), { tag: t }),
+        )}
       <li className="folder-gap" aria-hidden="true" />
       {item("trash", "Trash", <I.Trash width={18} height={18} />, count(counts.trash))}
     </ul>
@@ -203,7 +246,7 @@ export function Sidebar(props: {
         trigger={tree}
         label="Folder"
         width={248}
-        itemAt={(target) => target.closest<HTMLElement>("[data-folder]")?.dataset.scope ?? null}
+        itemAt={(target) => target.closest<HTMLElement>("[data-folder], [data-tag]")?.dataset.scope ?? null}
         onOpen={props.onFolderMenu}
         menu={props.folderMenu}
         native={() => popupMenu(folderMenuEntries())}
@@ -227,8 +270,9 @@ export function Sidebar(props: {
   );
 }
 
-/** A folder's symbol in its ink, or its ink dot. */
+/** A folder's symbol in its ink, or its ink dot; a Smart Folder's own symbol (a folder with a magnifier). */
 export function FolderGlyph({ folder, size = 18 }: { folder: LocalFolder; size?: number }) {
+  if (folder.query) return <I.SmartFolder className="folder-symbol" data-ink={folderInk(folder)} width={size} height={size} />;
   return folder.icon ? (
     <I.FolderSymbol icon={folder.icon} className="folder-symbol" data-ink={folderInk(folder)} width={size} height={size} />
   ) : (
