@@ -99,7 +99,7 @@ when you first connect.
 ## Claude & ChatGPT (MCP)
 
 The server exposes an MCP endpoint with these tools:
-`search`, `fetch` (ChatGPT deep-research shape), `list_folders`, `list_notes`, `search_notes`, `get_note`,
+`search`, `fetch` (ChatGPT deep-research shape), `list_folders`, `list_notes`,
 `create_note`, `update_note` (append or replace), `delete_note`, `create_folder`.
 Content goes in and out as Markdown (headings, lists, `- [ ]` checklists, bold/italic).
 

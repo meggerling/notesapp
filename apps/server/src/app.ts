@@ -48,6 +48,8 @@ export interface AppOptions {
   pushSender?: PushSender;
   /** Batching of pushes after writes (see Notifier). */
   pushTiming?: { debounceMs?: number; maxWaitMs?: number };
+  /** Gets one line per MCP request (status, method, tool, time, client). Off when left out. */
+  mcpLog?: (line: string) => void;
 }
 
 const SIX_MONTHS = 182 * 86_400_000;
@@ -75,6 +77,7 @@ export function createApp({
   pushSender,
   pushTiming,
   apple,
+  mcpLog,
 }: AppOptions) {
   const app = express();
   // Every accepted write tells the user's other devices to sync.
@@ -562,8 +565,36 @@ export function createApp({
   const mcpNotAllowed = (_req: Request, res: Response) =>
     void res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
 
-  app.post("/mcp", requireConnectorKey, handleMcp);
-  app.post("/mcp/*token", requireConnectorKey, handleMcp);
+  // One log line per MCP call, so a connector that "only works sometimes" leaves a trace:
+  //   mcp 200 tools/call search 42ms chatgpt
+  //   mcp 401 initialize 3ms chatgpt (no or unknown key)
+  //   mcp aborted tools/call update_note 30012ms claude (the client hung up first)
+  // Never logs the path: it can hold the connector key.
+  const logMcp = (req: Request, res: Response, next: NextFunction) => {
+    if (!mcpLog) return next();
+    const started = Date.now();
+    const calls = (Array.isArray(req.body) ? req.body : [req.body]) as { method?: unknown; params?: { name?: unknown } }[];
+    const what = calls
+      .map((c) => [c?.method, c?.method === "tools/call" ? c.params?.name : undefined].filter((x) => typeof x === "string").join(" "))
+      .join(", ") || "(no method)";
+    const via = req.header("authorization") ? "header" : "url";
+    let done = false;
+    const line = (status: string) => {
+      if (done) return;
+      done = true;
+      const ms = Date.now() - started;
+      const client = assistantFromUserAgent(req.header("user-agent"));
+      const ua = (req.header("user-agent") ?? "").slice(0, 80);
+      const note = status === "401" ? " (no or unknown key)" : status === "aborted" ? " (the client hung up first)" : "";
+      mcpLog(`mcp ${status} ${what} ${ms}ms ${client} via ${via}${note} ua="${ua}"`);
+    };
+    res.on("finish", () => line(String(res.statusCode)));
+    res.on("close", () => line("aborted"));
+    next();
+  };
+
+  app.post("/mcp", logMcp, requireConnectorKey, handleMcp);
+  app.post("/mcp/*token", logMcp, requireConnectorKey, handleMcp);
   app.get(["/mcp", "/mcp/*token"], mcpNotAllowed);
   app.delete(["/mcp", "/mcp/*token"], mcpNotAllowed);
 

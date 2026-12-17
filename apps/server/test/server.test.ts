@@ -293,8 +293,8 @@ describe("MCP", () => {
     const client = await mcpClient(`${base}/mcp`, { Authorization: `Bearer ${created.key}` });
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(tools, [
-      "create_folder", "create_note", "delete_note", "fetch", "get_note",
-      "list_folders", "list_notes", "search", "search_notes", "update_note",
+      "create_folder", "create_note", "delete_note", "fetch",
+      "list_folders", "list_notes", "search", "update_note",
     ]);
 
     await client.callTool({ name: "create_folder", arguments: { name: "Recipes" } });
@@ -306,14 +306,16 @@ describe("MCP", () => {
     );
     assert.equal(made.created.folder, "Recipes");
     await client.callTool({ name: "update_note", arguments: { id: made.created.id, content: "- [ ] buttermilk" } });
-    const read = parse(await client.callTool({ name: "get_note", arguments: { id: made.created.id } }));
-    assert.equal(read.content, "Pancakes\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
+    const read = parse(await client.callTool({ name: "fetch", arguments: { id: made.created.id } }));
+    assert.equal(read.text, "Pancakes\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
+    assert.equal(read.metadata.folder, "Recipes");
 
     const found = parse(await client.callTool({ name: "search", arguments: { query: "buttermilk eggs" } }));
     assert.equal(found.results[0].url, `http://notes.test/#/note/${made.created.id}`);
+    assert.equal(found.results[0].folder, "Recipes");
 
     await client.callTool({ name: "delete_note", arguments: { id: made.created.id } });
-    assert.equal(parse(await client.callTool({ name: "search_notes", arguments: { query: "buttermilk" } })).length, 0);
+    assert.equal(parse(await client.callTool({ name: "search", arguments: { query: "buttermilk" } })).results.length, 0);
 
     // Changes made by the assistant sync to the user's devices.
     assert.ok((await pull(session)).notes.find((n: Note) => n.id === made.created.id).trashedAt);
@@ -404,6 +406,34 @@ describe("MCP", () => {
     }
     await assert.rejects(mcpClient(`${s.base}/mcp/wrong-token`));
     s.server.close();
+  });
+
+  test("every MCP request is logged, rejected ones too, and the key never is", async () => {
+    const lines: string[] = [];
+    const s = await startServer({ mcpLog: (l) => lines.push(l) });
+    const t = (
+      await (
+        await fetch(`${s.base}/api/auth/signup`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: "logme", password: "longenough" }),
+        })
+      ).json() as any
+    ).token;
+    const { key } = (await (
+      await fetch(`${s.base}/api/connector-key`, { method: "POST", headers: { Authorization: `Bearer ${t}` } })
+    ).json()) as any;
+
+    const client = await mcpClient(`${s.base}/mcp/${key}`);
+    await client.callTool({ name: "search", arguments: { query: "anything" } });
+    await client.close();
+    await assert.rejects(mcpClient(`${s.base}/mcp/wrong-token`));
+    s.server.close();
+
+    assert.ok(lines.some((l) => /^mcp 200 initialize \d+ms assistant via url/.test(l)), lines.join("\n"));
+    assert.ok(lines.some((l) => /^mcp 200 tools\/call search \d+ms/.test(l)), lines.join("\n"));
+    assert.ok(lines.some((l) => /^mcp 401 initialize .*\(no or unknown key\)/.test(l)), lines.join("\n"));
+    assert.ok(lines.every((l) => !l.includes(key) && !l.includes("wrong-token")));
   });
 });
 

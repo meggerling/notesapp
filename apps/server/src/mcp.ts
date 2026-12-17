@@ -20,8 +20,8 @@ export function assistantFromUserAgent(ua: string | undefined): Assistant {
 /**
  * MCP tools for Claude (custom connectors / Claude Code / Claude Desktop) and
  * ChatGPT (developer-mode connectors / Apps SDK). `search` and `fetch` follow
- * the shape ChatGPT uses for deep research and company knowledge; the rest are
- * full read/write tools.
+ * the shape ChatGPT uses for deep research and company knowledge; the rest
+ * list, write and organise notes.
  *
  * Builds the MCP server for one user; every tool only sees that user's notes. Notes it writes are
  * marked as edited by `assistant`, so the apps can show what the assistant changed.
@@ -32,7 +32,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     {
       instructions:
         "ProperNotes is the user's personal notes app. " +
-        "Use search_notes or list_notes to find notes, get_note to read one, and create_note / update_note to write. " +
+        "Use search or list_notes to find notes, fetch to read one, and create_note / update_note to write. " +
         "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic). " +
         "List and checklist items can be flagged by starting their text with 🔴 (urgent), 🟡 or 🟢, " +
         "e.g. '- [ ] 🔴 Call the bank'; flagged items are kept at the top of their list.",
@@ -75,25 +75,34 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     return f ? { id: f.id } : { error: `No folder named "${folder}". Use list_folders or create_folder first.` };
   };
 
-  // ---- ChatGPT-compatible search/fetch --------------------------------------
+  // ---- Finding and reading notes ---------------------------------------------
+  // One search tool and one read tool. The names and result shapes are the ones ChatGPT expects for
+  // deep research and company knowledge ({ results: [{ id, title, url }] } and { id, title, text, url,
+  // metadata }); the extra fields are for every other client. Two near-identical pairs used to sit
+  // side by side here, and assistants hesitated or picked the thinner one.
 
   server.registerTool(
     "search",
     {
       title: "Search notes",
-      description: "Search the user's notes. Returns matching note ids and titles; use fetch to read one.",
-      inputSchema: { query: z.string().describe("Words to search for") },
+      description:
+        "Full-text search across the user's notes (all words must match). Returns each match's id, title, " +
+        "snippet and folder; use fetch with the id to read the whole note.",
+      inputSchema: {
+        query: z.string().describe("Words to search for"),
+        limit: z.number().int().min(1).max(100).optional().describe("Most results to return (default 20)"),
+      },
       annotations: { readOnlyHint: true },
     },
-    async ({ query }) =>
-      json({ results: db.searchNotes(userId, query, 20).map((n) => ({ id: n.id, title: noteTitle(n.body), url: noteUrl(n.id) })) }),
+    async ({ query, limit }) =>
+      json({ results: db.searchNotes(userId, query, limit ?? 20).map((n) => ({ ...summary(n), url: noteUrl(n.id) })) }),
   );
 
   server.registerTool(
     "fetch",
     {
-      title: "Fetch note",
-      description: "Read the full text of a note by id.",
+      title: "Read note",
+      description: "Read a note's full content by id, as plain text (checklists shown as '- [ ]' / '- [x]').",
       inputSchema: { id: z.string() },
       annotations: { readOnlyHint: true },
     },
@@ -105,7 +114,12 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         title: noteTitle(n.body),
         text: htmlToText(n.body),
         url: noteUrl(n.id),
-        metadata: { folder: folderName(n.folderId), updatedAt: new Date(n.updatedAt).toISOString() },
+        metadata: {
+          folder: folderName(n.folderId),
+          pinned: n.pinned,
+          trashed: n.trashedAt !== null,
+          updatedAt: new Date(n.updatedAt).toISOString(),
+        },
       });
     },
   );
@@ -142,32 +156,6 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         folderId = r.id;
       }
       return json(db.listNotes(userId, { folderId, limit: limit ?? 30 }).map(summary));
-    },
-  );
-
-  server.registerTool(
-    "search_notes",
-    {
-      title: "Search notes",
-      description: "Full-text search across all notes. All words must match.",
-      inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() },
-      annotations: { readOnlyHint: true },
-    },
-    async ({ query, limit }) => json(db.searchNotes(userId, query, limit ?? 20).map(summary)),
-  );
-
-  server.registerTool(
-    "get_note",
-    {
-      title: "Read note",
-      description: "Read a note's full content as plain text (checklists shown as '- [ ]' / '- [x]').",
-      inputSchema: { id: z.string() },
-      annotations: { readOnlyHint: true },
-    },
-    async ({ id }) => {
-      const n = db.getNote(userId, id);
-      if (!n) return fail(`Note ${id} not found`);
-      return json({ ...summary(n), trashed: n.trashedAt !== null, content: htmlToText(n.body), url: noteUrl(n.id) });
     },
   );
 

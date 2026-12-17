@@ -48,7 +48,9 @@ export function App() {
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const account = useSyncExternalStore(settings.subscribe, settings.get);
-  const syncState = useSyncExternalStore(syncStatus.subscribe, syncStatus.get);
+  // Just the one fact this needs: the whole state changes twice a sync, and re-rendering everything
+  // that often made the note list stutter while scrolling.
+  const sessionEnded = useSyncExternalStore(syncStatus.subscribe, () => syncStatus.get().kind === "signedOut");
   const seen = useSyncExternalStore(seenStore.subscribe, seenStore.get);
   useKeyboardInset();
   // First launch, or the session ended: ask to sign in (or continue without an account).
@@ -117,14 +119,16 @@ export function App() {
     if (selected && (view === "note" || !isMobile())) markSeen(selected);
   }, [selected, view]);
 
-  const select = useCallback(
-    (id: string | null) => {
-      if (selectedId && selectedId !== id) void discardIfEmpty(selectedId);
-      setSelectedId(id);
-      if (id) setView("note");
-    },
-    [selectedId],
-  );
+  // Stable, so the note list's rows don't all re-render when the selection changes.
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  const select = useCallback((id: string | null) => {
+    const current = selectedRef.current;
+    if (current && current !== id) void discardIfEmpty(current);
+    selectedRef.current = id;
+    setSelectedId(id);
+    if (id) setView("note");
+  }, []);
 
   const goTo = (s: Scope) => {
     setScope(s);
@@ -447,7 +451,7 @@ export function App() {
         />
       )}
       {(mustChoose || (showAuth && !account.token)) && (
-        <AuthScreen signedOut={syncState.kind === "signedOut" && !!account.userId} onClose={mustChoose ? undefined : () => setShowAuth(false)} />
+        <AuthScreen signedOut={sessionEnded && !!account.userId} onClose={mustChoose ? undefined : () => setShowAuth(false)} />
       )}
       <Overlays />
     </div>
