@@ -260,7 +260,7 @@ describe("sync", () => {
       title: "Weekend",
       content: "Make [[pancakes]] and read [[Nothing by that name]].\n\n- [ ] Buy eggs 📅 2026-12-19",
     });
-    const read = await call("get_note", { id: plan.created.id });
+    const read = await call("fetch", { id: plan.created.id });
     const md: string = read.content ?? read.markdown ?? JSON.stringify(read);
     // The words stay as the assistant wrote them; the link goes to the note with that title.
     assert.match(md, new RegExp(`\\[pancakes\\]\\([^)]*#/note/${pancakes.id}\\)`), "the title became a link to that note");
@@ -311,10 +311,10 @@ describe("sync", () => {
       { tag: "workshop", notes: 1 },
     ]);
     // Searching a tag finds it and the tags under it: not #workshop, nor "#work" in code.
-    const titles = (r: unknown) => parse(r).map((n: { title: string }) => n.title).sort();
-    assert.deepEqual(titles(await call("search_notes", { query: "#work" })), ["#work/clients call", "Plan"]);
-    assert.deepEqual(titles(await call("search_notes", { query: "#WORK call" })), ["#work/clients call"]);
-    assert.deepEqual(titles(await call("search_notes", { query: "#travel" })), ["Plan"]);
+    const titles = (r: unknown) => parse(r).results.map((n: { title: string }) => n.title).sort();
+    assert.deepEqual(titles(await call("search", { query: "#work" })), ["#work/clients call", "Plan"]);
+    assert.deepEqual(titles(await call("search", { query: "#WORK call" })), ["#work/clients call"]);
+    assert.deepEqual(titles(await call("search", { query: "#travel" })), ["Plan"]);
     await client.close();
   });
 
@@ -341,7 +341,7 @@ describe("sync", () => {
     ]);
     const titles = (r: { title: string }[]) => r.map((n) => n.title);
     assert.deepEqual(titles(await call("list_notes")), ["Standup notes"]);
-    assert.deepEqual(titles(await call("search_notes", { query: "standup" })), ["Standup notes"]);
+    assert.deepEqual(titles((await call("search", { query: "standup" })).results), ["Standup notes"]);
     assert.deepEqual(await call("list_tags"), [{ tag: "work", notes: 1 }]);
     // A note started from it, with a table.
     const made = await call("create_note", {
@@ -349,7 +349,7 @@ describe("sync", () => {
       content: "Yesterday, today, blockers\n\n| Who | Done |\n| --- | --- |\n| Ana | Gallery |",
     });
     assert.equal(made.created.template, undefined);
-    const read = await call("get_note", { id: made.created.id });
+    const read = await call("fetch", { id: made.created.id });
     assert.equal(read.content, "# Standup December 16\n\nYesterday, today, blockers\n\n| Who | Done |\n| --- | --- |\n| Ana | Gallery |");
     await client.close();
   });
@@ -426,8 +426,8 @@ describe("MCP", () => {
     const client = await mcpClient(`${base}/mcp`, { Authorization: `Bearer ${created.key}` });
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(tools, [
-      "create_folder", "create_note", "delete_note", "fetch", "get_note",
-      "list_folders", "list_notes", "list_tags", "list_templates", "search", "search_notes", "update_note",
+      "create_folder", "create_note", "delete_note", "fetch",
+      "list_folders", "list_notes", "list_tags", "list_templates", "search", "update_note",
     ]);
 
     await client.callTool({ name: "create_folder", arguments: { name: "Recipes" } });
@@ -439,14 +439,17 @@ describe("MCP", () => {
     );
     assert.equal(made.created.folder, "Recipes");
     await client.callTool({ name: "update_note", arguments: { id: made.created.id, content: "- [ ] buttermilk" } });
-    const read = parse(await client.callTool({ name: "get_note", arguments: { id: made.created.id } }));
+    const read = parse(await client.callTool({ name: "fetch", arguments: { id: made.created.id } }));
+    assert.equal(read.text, "Pancakes\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
     assert.equal(read.content, "# Pancakes\n\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
+    assert.equal(read.metadata.folder, "Recipes");
 
     const found = parse(await client.callTool({ name: "search", arguments: { query: "buttermilk eggs" } }));
     assert.equal(found.results[0].url, `http://notes.test/#/note/${made.created.id}`);
+    assert.equal(found.results[0].folder, "Recipes");
 
     await client.callTool({ name: "delete_note", arguments: { id: made.created.id } });
-    assert.equal(parse(await client.callTool({ name: "search_notes", arguments: { query: "buttermilk" } })).length, 0);
+    assert.equal(parse(await client.callTool({ name: "search", arguments: { query: "buttermilk" } })).results.length, 0);
 
     // Changes made by the assistant sync to the user's devices.
     assert.ok((await pull(session)).notes.find((n: Note) => n.id === made.created.id).trashedAt);
@@ -537,6 +540,34 @@ describe("MCP", () => {
     }
     await assert.rejects(mcpClient(`${s.base}/mcp/wrong-token`));
     s.server.close();
+  });
+
+  test("every MCP request is logged, rejected ones too, and the key never is", async () => {
+    const lines: string[] = [];
+    const s = await startServer({ mcpLog: (l) => lines.push(l) });
+    const t = (
+      await (
+        await fetch(`${s.base}/api/auth/signup`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: "logme", password: "longenough" }),
+        })
+      ).json() as any
+    ).token;
+    const { key } = (await (
+      await fetch(`${s.base}/api/connector-key`, { method: "POST", headers: { Authorization: `Bearer ${t}` } })
+    ).json()) as any;
+
+    const client = await mcpClient(`${s.base}/mcp/${key}`);
+    await client.callTool({ name: "search", arguments: { query: "anything" } });
+    await client.close();
+    await assert.rejects(mcpClient(`${s.base}/mcp/wrong-token`));
+    s.server.close();
+
+    assert.ok(lines.some((l) => /^mcp 200 initialize \d+ms assistant via url/.test(l)), lines.join("\n"));
+    assert.ok(lines.some((l) => /^mcp 200 tools\/call search \d+ms/.test(l)), lines.join("\n"));
+    assert.ok(lines.some((l) => /^mcp 401 initialize .*\(no or unknown key\)/.test(l)), lines.join("\n"));
+    assert.ok(lines.every((l) => !l.includes(key) && !l.includes("wrong-token")));
   });
 });
 

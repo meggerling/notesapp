@@ -8,6 +8,8 @@
  *  - Typing "- ", "1. " or "[ ] " in a one-item list turns it into that kind; pasting lines into a list makes
  *    an item of each, and pasting Markdown elsewhere makes rich text; ⌘-click on a checkbox toggles them all.
  *  - The checked items at the bottom of a checklist can fold into one "7 completed" row (per device).
+ *  - Select Multiple (multiSelect.ts): commands that act on several items wherever they are (flag, nest,
+ *    move out, change kind, delete, move elsewhere), for the picked items or the items a selection touches.
  * The drag handle and the touch gestures are in listHandle.ts.
  */
 import { Extension, InputRule } from "@tiptap/react";
@@ -17,6 +19,7 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { PRIORITIES, PRIORITY_EMOJI, isIsoDay, markdownToHtml, type Priority } from "@quill/shared";
 import { ListMotion, HOLD, SLIDE } from "./listMotion";
 import { HandleView } from "./listHandle";
+import { MultiSelectPlugin, mapThrough, pickState, recordRemap, topItems } from "./multiSelect";
 import { haptic } from "./haptics";
 import { isMac } from "./platform";
 
@@ -84,6 +87,17 @@ declare module "@tiptap/core" {
       indentItem: (pos?: number) => ReturnType;
       /** Shift-Tab: move the list item at `pos` (or holding the cursor) out one level. */
       outdentListItem: (pos?: number) => ReturnType;
+      /** Flags (or with null, unflags) every list item starting at `positions`. */
+      setItemsPriority: (priority: Priority | null, positions: number[]) => ReturnType;
+      /**
+       * Tab / Shift-Tab for several items at once (sub-items of one of them go along with it):
+       * all nest under the item above, or all move out a level. Nothing nests if the first can't.
+       */
+      shiftItems: (dir: "in" | "out", positions: number[]) => ReturnType;
+      /** Deletes every list item starting at `positions`, with their sub-items. */
+      deleteItems: (positions: number[]) => ReturnType;
+      /** Makes every list item at `positions` a bullet or a checkbox. */
+      setItemsKind: (kind: "bullet" | "task", positions: number[]) => ReturnType;
     };
   }
 }
@@ -124,6 +138,9 @@ export function selectedItems(state: EditorState, pos?: number): ItemRef[] {
   }
   const { from, to, empty } = state.selection;
   const out: ItemRef[] = [];
+  // The cursor in one of several picked items: all of them.
+  const picked = empty ? pickedAtCursor(state) : null;
+  if (picked) return picked.map((p) => findItem(state.doc, 0, p)!).filter(Boolean);
   if (!empty) {
     state.doc.nodesBetween(from, to, (node, p) => {
       if (!ITEM_TYPES.has(node.type.name) || !node.firstChild) return true;
@@ -137,6 +154,23 @@ export function selectedItems(state: EditorState, pos?: number): ItemRef[] {
     if (item) out.push(item);
   }
   return out;
+}
+
+/** The picked items, when there are several and the cursor is in one of them (multiSelect.ts). */
+function pickedAtCursor(state: EditorState): number[] | null {
+  const { active, picks } = pickState(state);
+  if (!active || picks.length < 2) return null;
+  const here = findItem(state.doc, state.selection.from);
+  return here && picks.includes(here.pos) ? picks : null;
+}
+
+/**
+ * The items a keyboard command acts on together, if more than one: those a text selection
+ * reaches, or the picked items when the cursor is in one of them. Null otherwise.
+ */
+export function groupAtCursor(state: EditorState): number[] | null {
+  const items = selectedItems(state).map((i) => i.pos);
+  return items.length > 1 ? items : null;
 }
 
 /** A run of sibling items: `from` to `to` (inclusive) of the list at `listPos`. */
@@ -274,6 +308,7 @@ export function reorderList(tr: Transaction, listPos: number, order: number[]): 
     return pos; // outside the list: unaffected, since the list keeps its size
   };
   const sel = tr.selection;
+  const step = tr.steps.length;
   // Take out the items that move (last first, so the earlier positions hold), then put each in its place.
   for (let i = items.length - 1; i >= 0; i--) if (!keep.has(i)) tr.delete(oldStarts[i], oldStarts[i] + items[i].nodeSize);
   p = listPos + 1;
@@ -281,6 +316,8 @@ export function reorderList(tr: Transaction, listPos: number, order: number[]): 
     if (!keep.has(i)) tr.insert(p, items[i]);
     p += items[i].nodeSize;
   }
+  // The items were only moved: say where each went (for picked items).
+  recordRemap(tr, step, remap);
   if (sel instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, remap(sel.anchor), remap(sel.head)));
   return true;
 }
@@ -317,7 +354,18 @@ function convertItem(tr: Transaction, item: ItemRef, to: "listItem" | "taskItem"
   const sel = tr.selection;
   const end = item.pos + item.node.nodeSize;
   const inside = sel instanceof TextSelection && sel.from > item.pos && sel.to < end;
+  const step = tr.steps.length;
   tr.replaceWith(item.listPos, item.listPos + item.list.nodeSize, lists);
+  // The list's items are only regrouped: say where each lands (for picked items).
+  const oldEnd = item.listPos + item.list.nodeSize;
+  const grown = lists.reduce((s, l) => s + l.nodeSize, 0) - item.list.nodeSize;
+  const afterNew = newItemPos + converted.nodeSize + 2;
+  recordRemap(tr, step, (p) => {
+    if (p < item.pos) return p;
+    if (p >= oldEnd) return p + grown;
+    if (p < end) return newItemPos + (p - item.pos);
+    return afterNew + (p - end);
+  });
   if (inside) tr.setSelection(TextSelection.create(tr.doc, newItemPos + (sel.anchor - item.pos), newItemPos + (sel.head - item.pos)));
   return true;
 }
@@ -688,6 +736,65 @@ function paste(view: EditorView, event: ClipboardEvent): boolean {
 
 // ---------- Extension -------------------------------------------------------
 
+// ---------- Several items at once (Select Multiple) --------------------------
+
+/** Deletes the items at `top` (none inside another), and any list they leave empty. */
+function removeItems(tr: Transaction, top: number[]) {
+  for (const p of [...top].sort((a, b) => b - a)) {
+    const $p = tr.doc.resolve(p);
+    if ($p.parent.childCount === 1) tr.delete($p.before(), $p.after());
+    else tr.delete(p, p + tr.doc.nodeAt(p)!.nodeSize);
+  }
+  if (tr.doc.childCount === 0) tr.insert(0, tr.doc.type.schema.nodes.paragraph.create());
+}
+
+/**
+ * Moves the items at `positions` (with their sub-items) so they sit one after another
+ * before child `index` of the list at `listPos`, becoming that list's kind of item.
+ * Returns where the picked items are afterwards, or null if nothing moved.
+ */
+export function moveItemsTo(tr: Transaction, positions: number[], listPos: number, index: number, sinkChecked: boolean): number[] | null {
+  const doc = tr.doc;
+  const top = topItems(doc, positions);
+  const list = doc.nodeAt(listPos);
+  if (top.length === 0 || !list || !LIST_TYPES.has(list.type.name)) return null;
+  let target = listPos + 1;
+  for (let i = 0; i < index; i++) target += list.child(i).nodeSize;
+  const itemType = doc.type.schema.nodes[list.type.name === "taskList" ? "taskItem" : "listItem"];
+  let moved: PMNode[];
+  try {
+    moved = top.map((p) => {
+      const n = doc.nodeAt(p)!;
+      if (n.type === itemType) return n;
+      const attrs = itemType.name === "taskItem" ? { checked: false, priority: n.attrs.priority } : { priority: n.attrs.priority };
+      return itemType.createChecked(attrs, n.content);
+    });
+  } catch {
+    return null;
+  }
+  // Picked sub-items stay picked: where they sit inside the item they move with.
+  const inner = positions
+    .map((q) => {
+      const root = top.findIndex((p) => q > p && q < p + doc.nodeAt(p)!.nodeSize);
+      return root < 0 ? null : { root, offset: q - top[root] };
+    })
+    .filter((x): x is { root: number; offset: number } => !!x);
+  const start = tr.steps.length;
+  removeItems(tr, top);
+  tr.insert(tr.mapping.slice(start).map(target), Fragment.fromArray(moved));
+  sortAllLists(tr, sinkChecked);
+  const found = new Map<PMNode, number>();
+  tr.doc.descendants((node, pos) => {
+    if (moved.includes(node) && !found.has(node)) found.set(node, pos);
+    return true;
+  });
+  const roots = moved.map((n) => found.get(n));
+  return [
+    ...roots.filter((p): p is number => p !== undefined),
+    ...inner.flatMap(({ root, offset }) => (roots[root] === undefined ? [] : [roots[root]! + offset])),
+  ];
+}
+
 export const ListTools = Extension.create<ListToolsOptions>({
   name: "listTools",
   // Ahead of the list extensions, so its input rules and paste handling come first.
@@ -868,6 +975,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
             const sel = tr.selection;
             const anchor = sel.anchor - item.pos;
             const head = sel.head - item.pos;
+            const step = tr.steps.length;
             // Take the item out (or its whole list, if it was the only item)...
             if (item.list.childCount === 1) tr.delete(item.listPos, item.listPos + item.list.nodeSize);
             else tr.delete(item.pos, item.pos + item.node.nodeSize);
@@ -883,6 +991,9 @@ export const ListTools = Extension.create<ListToolsOptions>({
               tr.insert(lastContentEnd, item.list.type.create(null, item.node));
               newPos = lastContentEnd + 1;
             }
+            const moves = tr.mapping.slice(step);
+            const end = item.pos + item.node.nodeSize;
+            recordRemap(tr, step, (p) => (p >= item.pos && p < end ? newPos + (p - item.pos) : moves.map(p, 1)));
             if (sel instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, newPos + anchor, newPos + head));
           }
           return true;
@@ -911,6 +1022,79 @@ export const ListTools = Extension.create<ListToolsOptions>({
           return withCursorIn(chain(), state, item)
             .first(({ commands }) => [() => commands.outdentItem(), () => commands.liftListItem(type)])
             .run();
+        },
+      setItemsPriority:
+        (priority, positions) =>
+        ({ tr, dispatch }) => {
+          const items = positions.filter((p) => ITEM_TYPES.has(tr.doc.nodeAt(p)?.type.name ?? ""));
+          if (!items.length) return false;
+          if (dispatch) for (const p of items) tr.setNodeAttribute(p, "priority", priority);
+          return true;
+        },
+      shiftItems:
+        (dir, positions) =>
+        ({ state, tr, dispatch, commands }) => {
+          const top = topItems(state.doc, positions);
+          if (top.length === 0) return false;
+          if (dir === "in") {
+            const first = findItem(state.doc, 0, top[0])!;
+            if (first.index === 0 && !listAbove(state.doc, first)) return false;
+          }
+          if (!dispatch) return true;
+          const start = tr.steps.length;
+          const sel = tr.selection;
+          // Outward from the last one, so an item moving out doesn't adopt the ones after it.
+          for (const p of dir === "in" ? top : [...top].reverse()) {
+            const pos = mapThrough(tr, start, p);
+            const node = pos === null ? null : tr.doc.nodeAt(pos);
+            if (pos === null || !node || !ITEM_TYPES.has(node.type.name)) continue;
+            commands.setTextSelection(pos + 2);
+            // The shared state only catches up with the edits so far when its `tr` is read;
+            // the list commands below read its doc and selection directly.
+            void state.tr;
+            const type = node.type.name;
+            if (dir === "in") commands.sinkListItem(type) || commands.nestUnderPreviousList();
+            else commands.outdentItem() || commands.liftListItem(type);
+          }
+          // Put back the selection the items had.
+          const moves = tr.mapping.slice(start);
+          try {
+            if (sel instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, moves.map(sel.anchor), moves.map(sel.head)));
+          } catch {
+            /* keep the cursor where the last move left it */
+          }
+          return true;
+        },
+      deleteItems:
+        (positions) =>
+        ({ tr, dispatch }) => {
+          const top = topItems(tr.doc, positions);
+          if (top.length === 0) return false;
+          if (dispatch) {
+            const head = tr.selection.head;
+            removeItems(tr, top);
+            cursorBefore(tr, head);
+          }
+          return true;
+        },
+      setItemsKind:
+        (kind, positions) =>
+        ({ tr, dispatch }) => {
+          const to = kind === "task" ? "taskItem" : "listItem";
+          const todo = positions.filter((p) => {
+            const n = tr.doc.nodeAt(p);
+            return !!n && ITEM_TYPES.has(n.type.name) && n.type.name !== to;
+          });
+          if (todo.length === 0) return false;
+          if (dispatch) {
+            const start = tr.steps.length;
+            for (const p of todo) {
+              const pos = mapThrough(tr, start, p);
+              const item = pos === null ? null : findItem(tr.doc, 0, pos);
+              if (item) convertItem(tr, item, to);
+            }
+          }
+          return true;
         },
       nestUnderList:
         () =>
@@ -958,14 +1142,19 @@ export const ListTools = Extension.create<ListToolsOptions>({
         const e = this.editor;
         // In a table, Tab goes to the next cell (tables.ts).
         if (!e.isEditable || e.isActive("codeBlock") || e.isActive("table")) return false;
-        if (findItem(e.state.doc, e.state.selection.from)) e.commands.indentItem();
+        // Several items selected or picked: they all nest.
+        const group = groupAtCursor(e.state);
+        if (group) e.commands.shiftItems("in", group);
+        else if (findItem(e.state.doc, e.state.selection.from)) e.commands.indentItem();
         else e.commands.nestUnderList();
         return true;
       },
       "Shift-Tab": () => {
         const e = this.editor;
         if (!e.isEditable || e.isActive("codeBlock") || e.isActive("table")) return false;
-        if (findItem(e.state.doc, e.state.selection.from)) e.commands.outdentListItem();
+        const group = groupAtCursor(e.state);
+        if (group) e.commands.shiftItems("out", group);
+        else if (findItem(e.state.doc, e.state.selection.from)) e.commands.outdentListItem();
         return true;
       },
     };
@@ -1034,6 +1223,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
     let motion: ListMotion | null = null;
     let foldView: { lingerTimer?: ReturnType<typeof setTimeout> } = {};
     return [
+      MultiSelectPlugin(),
       // Keep lists sorted after every change made here: a flag or a check, and also an indent, an
       // outdent or a paste that puts an item among others of another kind. (Not when another device's
       // version replaces the note.) A list already in order costs one pass. Plays the move.
@@ -1194,7 +1384,12 @@ export const ListTools = Extension.create<ListToolsOptions>({
             if (meta) return meta.drag;
             if (!prev) return null;
             const map = (r: DragRange) => ({ from: tr.mapping.map(r.from), to: tr.mapping.map(r.to, -1) });
-            return { ...prev, ...map(prev), shift: prev.shift && { ...map(prev.shift), dy: prev.shift.dy } };
+            return {
+              ...prev,
+              ...map(prev),
+              more: prev.more?.map(map),
+              shift: prev.shift && { ...map(prev.shift), dy: prev.shift.dy },
+            };
           },
         },
         props: {
@@ -1211,6 +1406,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
               });
             if (drag) {
               mark(drag, { class: drag.lifted ? "li-lifted" : "li-dragging" });
+              for (const r of drag.more ?? []) mark(r, { class: drag.lifted ? "li-lifted" : "li-dragging" });
               if (drag.shift) mark(drag.shift, { class: "li-shifted", style: `transform: translateY(${drag.shift.dy}px)` });
             }
             // On touch screens the handle covers the bullet of the item being edited (see listHandle.ts),
@@ -1235,6 +1431,8 @@ export interface DragRange {
 export interface DragState extends DragRange {
   /** Dragged with a pointer (hidden while a lifted copy follows it), rather than picked up with the keyboard (faded). */
   lifted: boolean;
+  /** Picked items dragged together, which aren't next to each other: the rest of them. */
+  more?: DragRange[];
   shift: (DragRange & { dy: number }) | null;
 }
 

@@ -24,7 +24,36 @@ export { openFlags, statsOf };
 /** The preview line. Flags show as tabs in the row, so their emoji are left out here. */
 const snippet = (body: string, max?: number) => noteSnippet(body, max).replace(/[\u{1F534}\u{1F7E1}\u{1F7E2}]\s?/gu, "");
 
+interface RowText {
+  body: string;
+  title: string;
+  snippet: string;
+  card: string;
+  /** A longer preview, for showing a search's words in context (made when first needed). */
+  long?: string;
+}
+const textCache = new Map<string, RowText>();
+
+/** A row's title and preview lines, remembered per note until its body changes (each reads all of its HTML). */
+function textOf(n: { id: string; body: string }): RowText {
+  const hit = textCache.get(n.id);
+  if (hit && hit.body === n.body) return hit;
+  const t: RowText = { body: n.body, title: noteTitle(n.body), snippet: snippet(n.body), card: snippet(n.body, 120) };
+  textCache.set(n.id, t);
+  return t;
+}
+const longSnippet = (n: { id: string; body: string }) => {
+  const t = textOf(n);
+  return (t.long ??= snippet(n.body, 2000));
+};
+
 export const BADGE: Record<Assistant, string> = { claude: "Claude", chatgpt: "ChatGPT", assistant: "Assistant" };
+
+// toLocale*String builds a new formatter on every call, which adds up over hundreds of rows.
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+const shortFmt = new Intl.DateTimeFormat(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
+const monthFmt = new Intl.DateTimeFormat(undefined, { month: "long" });
 
 const DAY = 86_400_000;
 function groupOf(t: number, now: number): string {
@@ -34,17 +63,14 @@ function groupOf(t: number, now: number): string {
   if (t >= startOfToday - 7 * DAY) return "This week";
   if (t >= startOfToday - 30 * DAY) return "Earlier this month";
   const d = new Date(t);
-  return d.getFullYear() === new Date(now).getFullYear()
-    ? d.toLocaleDateString(undefined, { month: "long" })
-    : String(d.getFullYear());
+  return d.getFullYear() === new Date(now).getFullYear() ? monthFmt.format(d) : String(d.getFullYear());
 }
 
 function shortDate(t: number): string {
-  const d = new Date(t);
-  const today = new Date();
-  if (d.toDateString() === today.toDateString()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  if (today.getTime() - t < 7 * DAY) return d.toLocaleDateString(undefined, { weekday: "long" });
-  return d.toLocaleDateString(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
+  const now = Date.now();
+  if (new Date(t).toDateString() === new Date(now).toDateString()) return timeFmt.format(t);
+  if (now - t < 7 * DAY) return weekdayFmt.format(t);
+  return shortFmt.format(t);
 }
 
 /** How a click or key changes the selection: just this note, add or remove it, or everything from the last one to it. */
@@ -303,7 +329,7 @@ function optionProps(props: RowProps) {
     "aria-selected": picked,
     tabIndex: props.tabStop ? 0 : -1,
     "data-note-id": n.id,
-    "data-title": noteTitle(n.body),
+    "data-title": textOf(n).title,
     // Keep ⇧-click from selecting text.
     onMouseDown: (e: React.MouseEvent) => e.shiftKey && e.preventDefault(),
     // Drag onto a folder in the sidebar to move it: the selection, if it's one of them.
@@ -324,12 +350,12 @@ function NoteRow({ n, time, ...props }: RowProps & { time: number }) {
     <button className={"note-item" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
       <span className="note-title">
-        <Highlighted text={noteTitle(n.body)} terms={props.terms} />
+        <Highlighted text={textOf(n).title} terms={props.terms} />
       </span>
       <span className="note-meta">
         <span className="note-time">{shortDate(time)}</span>
         <span className="note-snippet">
-          {props.terms.length ? <Highlighted text={snippetAround(snippet(n.body, 2000), props.terms)} terms={props.terms} /> : snippet(n.body) || "Just a title, so far"}
+          {props.terms.length ? <Highlighted text={snippetAround(longSnippet(n), props.terms)} terms={props.terms} /> : textOf(n).snippet || "Just a title, so far"}
         </span>
       </span>
       <Facts n={n} showFolder={props.showFolder} folders={props.folders} />
@@ -346,10 +372,10 @@ function NoteCard({ n, ...props }: RowProps) {
     <button className={"note-card" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
       <span className="note-title">
-        <Highlighted text={noteTitle(n.body)} terms={props.terms} />
+        <Highlighted text={textOf(n).title} terms={props.terms} />
       </span>
       <span className="card-snippet">
-        {props.terms.length ? <Highlighted text={snippetAround(snippet(n.body, 2000), props.terms).slice(0, 160)} terms={props.terms} /> : snippet(n.body, 120) || "Just a title, so far"}
+        {props.terms.length ? <Highlighted text={snippetAround(longSnippet(n), props.terms).slice(0, 160)} terms={props.terms} /> : textOf(n).card || "Just a title, so far"}
       </span>
       <Facts n={n} showFolder={props.showFolder} folders={props.folders} compact />
     </button>
@@ -371,7 +397,7 @@ function GalleryCard({ n, time, ...props }: RowProps & { time: number }) {
       <span className="gc-caption">
         <span className="note-title">
           {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
-          <Highlighted text={noteTitle(n.body)} terms={props.terms} />
+          <Highlighted text={textOf(n).title} terms={props.terms} />
         </span>
         <span className="note-time">{shortDate(time)}</span>
         <Facts n={n} showFolder={props.showFolder} folders={props.folders} compact />

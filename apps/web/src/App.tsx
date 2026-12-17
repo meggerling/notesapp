@@ -129,7 +129,9 @@ export function App() {
   const pullRef = useRef<HTMLDivElement>(null);
   const dark = useSyncExternalStore(onDarkModeChange, () => darkMode.matches);
   const account = useSyncExternalStore(settings.subscribe, settings.get);
-  const syncState = useSyncExternalStore(syncStatus.subscribe, syncStatus.get);
+  // Just the one fact this needs: the whole state changes twice a sync, and re-rendering everything
+  // that often made the note list stutter while scrolling.
+  const sessionEnded = useSyncExternalStore(syncStatus.subscribe, () => syncStatus.get().kind === "signedOut");
   const seen = useSyncExternalStore(seenStore.subscribe, seenStore.get);
   const views = useSyncExternalStore(viewPrefs.subscribe, viewPrefs.get);
   const prefs = useMemo(() => viewPrefs.of(scope), [views, scope]);
@@ -267,10 +269,12 @@ export function App() {
     if (selected && (view === "note" || !isMobile())) markSeen(selected);
   }, [selected, view]);
 
-  // Clear away blank notes left from earlier sessions, at launch and when the app comes back to the
-  // front (an iPhone app is resumed far more often than it's launched).
+  // Stable, so the note list's rows don't all re-render when the selection changes.
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
+
+  // Clear away blank notes left from earlier sessions, at launch and when the app comes back to the
+  // front (an iPhone app is resumed far more often than it's launched).
   useEffect(() => {
     const sweep = () => {
       if (document.visibilityState === "visible") void discardEmptyNotes(selectedRef.current);
@@ -281,16 +285,15 @@ export function App() {
   }, []);
 
   /** Opens a note. In the gallery on a wide screen it fills the room of the cards, unless `show` is false (an arrow key moving among them). */
-  const select = useCallback(
-    (id: string | null, show = true) => {
-      if (selectedId && selectedId !== id) void discardIfEmpty(selectedId);
-      setSelectedId(id);
-      setPicked([]);
-      if (id) setView("note");
-      if (id && show) setGalleryOpen(true);
-    },
-    [selectedId],
-  );
+  const select = useCallback((id: string | null, show = true) => {
+    const current = selectedRef.current;
+    if (current && current !== id) void discardIfEmpty(current);
+    selectedRef.current = id;
+    setSelectedId(id);
+    setPicked([]);
+    if (id) setView("note");
+    if (id && show) setGalleryOpen(true);
+  }, []);
 
   // ---- Phone screens (stack.ts): a deeper screen slides in over the last, going back slides it away. ----
   const shownView = useRef(view);
@@ -1056,7 +1059,7 @@ export function App() {
         />
       )}
       {(mustChoose || (showAuth && !account.token)) && (
-        <AuthScreen signedOut={syncState.kind === "signedOut" && !!account.userId} onClose={mustChoose ? undefined : () => setShowAuth(false)} />
+        <AuthScreen signedOut={sessionEnded && !!account.userId} onClose={mustChoose ? undefined : () => setShowAuth(false)} />
       )}
       <Overlays />
     </div>

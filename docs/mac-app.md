@@ -1,4 +1,4 @@
-# Quill Notes for Mac
+# ProperNotes for Mac
 
 The Mac app is the same web app in its own window (built with [Electron](https://www.electronjs.org/)),
 in `apps/desktop`. It has its own Dock icon and menu bar, remembers its window size, and keeps notes
@@ -32,8 +32,8 @@ shows up right away. It keeps its own notes, separate from the installed app's.
 npm run desktop:dist
 ```
 
-Makes `apps/desktop/release/Quill Notes-0.1.0-arm64.dmg` (and a `.zip`). Open the DMG and drag
-**Quill Notes** to Applications.
+Makes `apps/desktop/release/ProperNotes-0.1.0-arm64.dmg` (and a `.zip`). Open the DMG and drag
+**ProperNotes** to Applications.
 
 The app isn't signed with an Apple Developer ID yet, so it's only meant for your own Mac. If macOS
 says it can't be opened, right-click it in Applications → **Open**, or go to **System Settings →

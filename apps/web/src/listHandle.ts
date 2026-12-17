@@ -11,12 +11,29 @@
  *    it with a drop line, Space or Return drops it, Escape puts it back.
  *  - On touch screens: long-press a checkbox to drag its item; swipe an item right to indent it and left
  *    to outdent it.
+ *  - Select Multiple (multiSelect.ts): a circle left of the grip starts picking items, and then every
+ *    item has one. Dragging the grip of a picked item moves them all; they land together in any list at
+ *    any level (a line shows where), taking that list's kind of item.
  */
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { liftListItem, sinkListItem } from "@tiptap/pm/schema-list";
 import type { EditorView } from "@tiptap/pm/view";
-import { findItem, groupRange, handleKey, itemPosOf, ITEM_TYPES, moveTo, reorderList, type DragState, type ListToolsOptions } from "./listTools";
+import {
+  findItem,
+  groupRange,
+  handleKey,
+  itemPosOf,
+  ITEM_TYPES,
+  LIST_TYPES,
+  moveItemsTo,
+  moveTo,
+  reorderList,
+  type DragRange,
+  type DragState,
+  type ListToolsOptions,
+} from "./listTools";
+import { pickState, setPicks, togglePick, topItems } from "./multiSelect";
 import { haptic } from "./haptics";
 import { blockAtPos, cursorBlock } from "./blocks";
 
@@ -60,6 +77,20 @@ interface DragPlan {
   listPos: number;
   /** For items, the list element: the lifted copy is drawn in one like it. */
   listEl: HTMLElement | null;
+  /** Picked items dragged together: which ones (none inside another; `els` shows them), and where they may land. */
+  picks?: number[];
+  drops?: Drop[];
+}
+
+/** A place picked items may land: before child `index` of the list at `listPos`. */
+interface Drop {
+  listPos: number;
+  index: number;
+  /** In the scroll pane's content coordinates, like DragPlan.tops. */
+  y: number;
+  /** Relative to the grip's container. */
+  left: number;
+  width: number;
 }
 
 interface DragSession {
@@ -70,6 +101,9 @@ interface DragSession {
   /** Released: the card is gliding into place. */
   settling: boolean;
   slot: number | null;
+  /** For picked items: where they'd land. */
+  drop: Drop | null;
+  lastX: number;
   plan: DragPlan | null;
   ghost: HTMLElement | null;
   /** The pointer's distance below the card's top, unzoomed. */
@@ -94,6 +128,11 @@ const nameOf = (text: string | undefined) => (text?.trim() ? `"${text.trim().sli
 
 const isItem = (el: HTMLElement) => el.tagName === "LI";
 
+/** How far left of an item's list its picking circle sits (the grip is at 22; the note's margin is about 38). */
+const BOX_OFFSET = 38;
+const CHECK =
+  '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 /** Distance from a block's top to the middle of its first line. */
 function firstLineMiddle(el: HTMLElement): number {
   if (el.tagName === "HR") return el.getBoundingClientRect().height / 2;
@@ -106,6 +145,12 @@ export class HandleView {
   private handle = document.createElement("button");
   private line = document.createElement("div");
   private status = document.createElement("div");
+  /** The circle left of the grip (on hover), which starts picking several items. */
+  private pick = document.createElement("button");
+  /** While picking: a circle beside every list item, and which item each is for. */
+  private boxes: HTMLButtonElement[] = [];
+  private boxPos: number[] = [];
+  private resize = new ResizeObserver(() => this.placeBoxes());
   private container: HTMLElement;
   /** The note's scrolling pane. */
   private area: HTMLElement;
@@ -154,7 +199,18 @@ export class HandleView {
     this.status.className = "sr-only";
     this.status.setAttribute("role", "status");
     this.status.setAttribute("aria-live", "assertive");
-    this.container.append(this.handle, this.line, this.status);
+    this.pick.type = "button";
+    this.pick.className = "ms-box ms-hover";
+    this.pick.tabIndex = -1;
+    this.pick.setAttribute("aria-label", "Select multiple items");
+    this.pick.title = "Select · then pick more items to change or drag together";
+    this.pick.addEventListener("mousedown", (e) => e.preventDefault()); // keep the editor's cursor
+    this.pick.addEventListener("click", () => {
+      const t = this.current;
+      if (t && isItem(t.li)) this.view.dispatch(togglePick(this.view.state, t.pos));
+    });
+    this.container.append(this.handle, this.line, this.status, this.pick);
+    this.resize.observe(view.dom);
 
     view.dom.addEventListener("mousemove", this.onHover);
     this.container.addEventListener("mouseleave", this.onLeave);
@@ -221,6 +277,54 @@ export class HandleView {
     this.handle.remove();
     this.line.remove();
     this.status.remove();
+    this.pick.remove();
+    for (const b of this.boxes) b.remove();
+    this.resize.disconnect();
+  }
+
+  // ---- Picking several items ----
+
+  /** A circle for the picking column (reused as the list changes). */
+  private newBox(): HTMLButtonElement {
+    const box = document.createElement("button");
+    box.type = "button";
+    box.className = "ms-box";
+    box.tabIndex = -1;
+    box.innerHTML = CHECK;
+    box.addEventListener("mousedown", (e) => e.preventDefault()); // keep the editor's cursor
+    box.addEventListener("click", () => {
+      const pos = this.boxPos[this.boxes.indexOf(box)];
+      if (pos !== undefined) this.view.dispatch(togglePick(this.view.state, pos));
+    });
+    this.container.append(box);
+    this.boxes.push(box);
+    return box;
+  }
+
+  /** While picking, a circle beside every list item (left of where the grip goes). */
+  private placeBoxes() {
+    const { active, picks } = pickState(this.view.state);
+    let n = 0;
+    if (active && this.view.editable) {
+      const c = this.container.getBoundingClientRect();
+      this.view.state.doc.descendants((node, pos) => {
+        if (!ITEM_TYPES.has(node.type.name)) return true;
+        const li = this.view.nodeDOM(pos) as HTMLElement | null;
+        if (!li?.parentElement || !li.getClientRects().length) return true;
+        const box = this.boxes[n] ?? this.newBox();
+        this.boxPos[n++] = pos;
+        const on = picks.includes(pos);
+        box.style.left = `${li.parentElement.getBoundingClientRect().left - c.left - BOX_OFFSET}px`;
+        box.style.top = `${li.getBoundingClientRect().top - c.top + FIRST_LINE_MIDDLE - 9}px`;
+        box.style.display = "";
+        box.classList.toggle("on", on);
+        box.setAttribute("aria-pressed", String(on));
+        box.setAttribute("aria-label", on ? "Unselect item" : "Select item");
+        return true;
+      });
+    }
+    for (let i = n; i < this.boxes.length; i++) this.boxes[i].style.display = "none";
+    this.boxPos.length = n;
   }
 
   // ---- Placing the grip ----
@@ -283,8 +387,10 @@ export class HandleView {
       }
     }
     this.current = target;
+    this.placeBoxes();
     if (!target || !target.li.getClientRects().length) {
       this.handle.classList.remove("visible");
+      this.pick.classList.remove("visible");
       return;
     }
     const c = this.container.getBoundingClientRect();
@@ -296,7 +402,15 @@ export class HandleView {
       const left = touchScreen.matches ? Math.max(EDGE, li.left - this.handle.offsetWidth - 2) : list.left - 22;
       this.handle.style.left = `${left - c.left}px`;
       this.handle.style.top = `${li.top - c.top + FIRST_LINE_MIDDLE - this.handle.offsetHeight / 2}px`;
+      // Left of the grip, with a mouse, a circle to start picking (once picking, every item has one).
+      const hoverPick = !touchScreen.matches && !pickState(state).active && this.hoverLi === target.li;
+      this.pick.classList.toggle("visible", hoverPick);
+      if (hoverPick) {
+        this.pick.style.left = `${list.left - c.left - BOX_OFFSET}px`;
+        this.pick.style.top = `${li.top - c.top + FIRST_LINE_MIDDLE - 9}px`;
+      }
     } else {
+      this.pick.classList.remove("visible");
       // Left of the block, and left of a heading's fold chevron.
       const gutter = target.li.querySelector(":scope > .fold-chev") ? 42 : 22;
       this.handle.style.left = `${li.left - gutter - c.left}px`;
@@ -355,15 +469,16 @@ export class HandleView {
     // Still gliding into place from the last drop: land it now, so this press isn't lost.
     if (this.drag?.settling) {
       window.clearTimeout(this.drag.settleTimer);
-      this.finish(this.drag.slot !== this.drag.plan?.start ? this.drag.slot : null, false);
+      const d = this.drag;
+      this.finish(d.plan?.picks ? (d.drop ? 0 : null) : d.slot !== d.plan?.start ? d.slot : null, false);
     } else if (this.drag) {
       this.cleanup();
     }
-    if (this.current) this.begin(e.pointerId, e.clientY);
+    if (this.current) this.begin(e.pointerId, e.clientY, e.clientX);
   };
 
   /** Watches a press on the grip: moving makes it a drag; letting go without moving opens the menu. */
-  private begin(pointerId: number, y: number) {
+  private begin(pointerId: number, y: number, x = 0) {
     this.stopZoom();
     try {
       this.handle.setPointerCapture(pointerId);
@@ -374,9 +489,11 @@ export class HandleView {
       pointerId,
       startY: y,
       lastY: y,
+      lastX: x,
       active: false,
       settling: false,
       slot: null,
+      drop: null,
       plan: null,
       ghost: null,
       grab: 0,
@@ -398,6 +515,7 @@ export class HandleView {
     const d = this.drag;
     if (!d || e.pointerId !== d.pointerId || d.settling || d.stale) return;
     d.lastY = e.clientY;
+    d.lastX = e.clientX;
     if (!d.active && (Math.abs(e.clientY - d.startY) < 4 || !this.lift(e.clientY))) return;
     this.follow();
   };
@@ -420,7 +538,9 @@ export class HandleView {
     // Taller than half the visible note: zoom out, to see where it can go.
     const r = this.area.getBoundingClientRect();
     const visible = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
-    const height = plan.tops[plan.end] - plan.tops[plan.start];
+    const height = plan.picks
+      ? plan.els.reduce((h, el) => h + el.getBoundingClientRect().height, 0)
+      : plan.tops[plan.end] - plan.tops[plan.start];
     if (height > visible * ZOOM_WHEN) {
       const target = Math.max(0.5, Math.min(0.85, (visible * 0.5) / height));
       ghost.style.maxHeight = `${(window.innerHeight * 0.6) / target}px`;
@@ -433,6 +553,12 @@ export class HandleView {
   }
 
   private dragState(p: DragPlan, shift: DragState["shift"]): DragState {
+    if (p.picks) {
+      // Each picked item is hidden in place.
+      const doc = this.view.state.doc;
+      const [first, ...rest]: DragRange[] = p.picks.map((q) => ({ from: q, to: q + doc.nodeAt(q)!.nodeSize }));
+      return { ...first, more: rest, lifted: true, shift: null };
+    }
     return { from: p.posAt(p.start), to: p.posAt(p.end), lifted: true, shift };
   }
 
@@ -456,6 +582,13 @@ export class HandleView {
       return p;
     };
     const blockPos = posIn(-1, doc);
+
+    // Grabbing one of several picked items: they all go, and land together.
+    const picked = pickState(this.view.state);
+    if (isItem(cur.li) && picked.active && picked.picks.includes(cur.pos)) {
+      const top = topItems(doc, picked.picks);
+      if (top.length > 1) return this.multiPlan(top);
+    }
 
     if (!sel.empty) {
       const fi = sel.$from.index(0);
@@ -530,6 +663,53 @@ export class HandleView {
     tops.push(bottoms[n - 1] + Math.max(0, gap));
     const mids = bottoms.map((b, k) => (tops[k] + b) / 2);
     return { els, start, end, lo, hi, tops, mids, posAt, listPos, listEl };
+  }
+
+  /** Dragging picked items: they may land in any gap between list items that isn't inside one of them. */
+  private multiPlan(top: number[]): DragPlan | null {
+    const { doc } = this.view.state;
+    const els = top.map((p) => this.view.nodeDOM(p) as HTMLElement | null);
+    if (els.some((el) => !el)) return null;
+    const set = new Set(top);
+    const c = this.container.getBoundingClientRect();
+    const drops: Drop[] = [];
+    doc.descendants((node, pos) => {
+      if (set.has(pos)) return false;
+      if (!LIST_TYPES.has(node.type.name)) return true;
+      const listEl = this.view.nodeDOM(pos) as HTMLElement | null;
+      const lis = this.lineEls(pos);
+      if (!listEl || !lis || !listEl.getClientRects().length) return true;
+      // A list whose items are all picked goes away: nothing can land in it.
+      let p = pos + 1;
+      let staying = false;
+      node.forEach((child) => {
+        if (!set.has(p)) staying = true;
+        p += child.nodeSize;
+      });
+      if (!staying) return true;
+      const lr = listEl.getBoundingClientRect();
+      for (let j = 0; j <= lis.length; j++) {
+        const y = j < lis.length ? lis[j].getBoundingClientRect().top : lis[lis.length - 1].getBoundingClientRect().bottom;
+        drops.push({ listPos: pos, index: j, y: this.contentY(y), left: lr.left - c.left, width: lr.width });
+      }
+      return true;
+    });
+    if (drops.length === 0) return null;
+    const tops = els.map((el) => this.contentY(el!.getBoundingClientRect().top));
+    return {
+      els: els as HTMLElement[],
+      start: 0,
+      end: els.length,
+      lo: 0,
+      hi: 0,
+      tops,
+      mids: [],
+      posAt: () => 0,
+      listPos: -1,
+      listEl: els[0]!.parentElement,
+      picks: top,
+      drops,
+    };
   }
 
   /** Content y → the note's own (unzoomed) layout y, and back. */
@@ -608,6 +788,7 @@ export class HandleView {
 
     const first = plan.els[plan.start].getBoundingClientRect();
     const box = (plan.listEl ?? this.view.dom).getBoundingClientRect();
+    for (const el of holder.querySelectorAll(".ms-picked")) el.classList.remove("ms-picked");
     const note = this.container.getBoundingClientRect();
     const PAD_X = 12;
     const left = box.left - PAD_X;
@@ -616,7 +797,8 @@ export class HandleView {
     ghost.style.padding = `${this.padY}px ${PAD_X}px`;
     // Zoom shrinks the note toward its centre line, so the copy shrinks about the same line.
     ghost.style.transformOrigin = `${note.left + note.width / 2 - left}px 0`;
-    const top = first.top - this.padY;
+    // Picked items come from all over: their copy starts at the pointer.
+    const top = (plan.picks ? clientY - 14 : first.top) - this.padY;
     ghost.style.top = `${top}px`;
     document.body.append(host);
     // Lifted on the next frame, so the scale and shadow animate.
@@ -631,6 +813,7 @@ export class HandleView {
     d.ghost.style.top = `${d.lastY - d.grab * this.zoom.s}px`;
     const p = d.plan;
     const y = this.toLayout(this.contentY(d.lastY));
+    if (p.picks) return this.followMulti(d, y);
     let slot = p.els.length;
     for (let k = 0; k < p.els.length; k++) {
       if (y < p.mids[k]) {
@@ -649,6 +832,38 @@ export class HandleView {
     if (slot > p.end) shift = { from: p.posAt(p.end), to: p.posAt(slot), dy: -height };
     else if (slot < p.start) shift = { from: p.posAt(slot), to: p.posAt(p.start), dy: height };
     this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: this.dragState(p, shift) }));
+  }
+
+  /**
+   * Picked items land in the closest gap between list items, at any level; where gaps at different levels
+   * meet (the end of a sub-list), the pointer's left-right position picks the level. A line shows where.
+   */
+  private followMulti(d: DragSession, y: number) {
+    const drops = d.plan!.drops!;
+    if (d.slot === null) {
+      // Starting, or the picked items' hiding was mapped away (see update): hide them again.
+      d.slot = -1;
+      this.view.dispatch(this.view.state.tr.setMeta(handleKey, { drag: this.dragState(d.plan!, null) }));
+    }
+    // In the note's own (unzoomed) layout, like the measured drops.
+    const x = (d.lastX - this.container.getBoundingClientRect().left) / this.zoom.s;
+    const min = Math.min(...drops.map((b) => Math.abs(b.y - y)));
+    let best = drops[0];
+    let bestX = Infinity;
+    for (const b of drops) {
+      if (Math.abs(b.y - y) > min + 8) continue;
+      const dx = Math.abs(x - (b.left + 8));
+      if (dx < bestX) {
+        best = b;
+        bestX = dx;
+      }
+    }
+    if (best !== d.drop && d.drop) haptic.tick();
+    d.drop = best;
+    this.line.style.top = `${best.y - this.zoom.top - 1}px`;
+    this.line.style.left = `${best.left}px`;
+    this.line.style.width = `${best.width}px`;
+    this.line.classList.add("visible");
   }
 
   /** Every frame of a drag: near the pane's top or bottom, scroll it, faster closer to the edge. */
@@ -688,8 +903,10 @@ export class HandleView {
     if (!d || e.pointerId !== d.pointerId || d.settling) return;
     if (d.active) {
       d.lastY = e.clientY;
+      d.lastX = e.clientX;
       this.follow();
-      this.settle(!d.stale && d.slot !== null && d.slot !== d.plan?.start);
+      const moved = d.plan?.picks ? d.drop !== null : d.slot !== null && d.slot !== d.plan?.start;
+      this.settle(!d.stale && moved);
     } else {
       const current = this.current;
       this.cleanup();
@@ -704,6 +921,18 @@ export class HandleView {
     d.settling = true;
     cancelAnimationFrame(d.frame);
     const p = d.plan;
+    if (p.picks) {
+      // Into the gap the line marks, or back to where the first of them was.
+      this.line.classList.remove("visible");
+      if (!commit) d.drop = null;
+      const landing = d.drop ? d.drop.y : p.tops[0];
+      const clientTop = this.toVisual(landing) - this.area.scrollTop + this.area.getBoundingClientRect().top;
+      d.ghost.classList.remove("lifted");
+      d.ghost.classList.add("settling");
+      d.ghost.style.top = `${clientTop - this.padY * this.zoom.s}px`;
+      d.settleTimer = window.setTimeout(() => this.finish(d.drop ? 0 : null), reducedMotion() ? 0 : SETTLE_MS);
+      return;
+    }
     const slot = commit ? d.slot! : p.start;
     if (!commit && d.slot !== p.start && !d.stale) {
       // The lines slide back as the copy returns.
@@ -728,7 +957,10 @@ export class HandleView {
       // Stop the sliding first, so the gap doesn't animate shut once the move lands.
       document.body.classList.remove("list-dragging");
       const tr = this.view.state.tr.setMeta(handleKey, { drag: null });
-      if (p && slot !== null && !d.stale && this.view.state.doc.eq(d.doc)) {
+      if (p?.picks && slot !== null && d.drop && !d.stale && this.view.state.doc.eq(d.doc)) {
+        const picks = moveItemsTo(tr, pickState(this.view.state).picks, d.drop.listPos, d.drop.index, this.opts.sinkChecked());
+        if (picks) setPicks(tr, true, picks);
+      } else if (p && !p.picks && slot !== null && !d.stale && this.view.state.doc.eq(d.doc)) {
         const list = p.listPos < 0 ? tr.doc : tr.doc.nodeAt(p.listPos);
         if (list) {
           const order = Array.from({ length: list.childCount }, (_, i) => i);
@@ -739,7 +971,11 @@ export class HandleView {
       }
       if (p && this.zoom.s !== 1) {
         const s = slot ?? p.start;
-        const y = s > p.end ? p.tops[p.start] + p.tops[s] - p.tops[p.end] : s < p.start ? p.tops[s] : p.tops[p.start];
+        const y = p.picks
+          ? slot !== null && d.drop
+            ? d.drop.y
+            : p.tops[0]
+          : s > p.end ? p.tops[p.start] + p.tops[s] - p.tops[p.end] : s < p.start ? p.tops[s] : p.tops[p.start];
         anchor = { y, clientY: this.toVisual(y) - this.area.scrollTop + this.area.getBoundingClientRect().top };
       }
       this.view.dispatch(tr);

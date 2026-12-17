@@ -181,7 +181,7 @@ export function htmlToText(html: string): string {
 
 /**
  * Builds a note body from a title plus Markdown content. Content that already starts with the title
- * as a "# " heading (as get_note returns it) doesn't get it twice.
+ * as a "# " heading (as fetch returns it in `content`) doesn't get it twice.
  */
 export function composeBody(title: string, markdown: string): string {
   const t = title.trim();
