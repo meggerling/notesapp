@@ -36,6 +36,19 @@ interface DesktopBridge {
   onCommand(cb: (msg: { id: string; arg?: unknown; byKey: boolean }) => void): () => void;
   /** Shows a native context menu at the pointer; resolves with what was chosen, once it closes. (Mac apps from Phase 6 on.) */
   popup?(entries: MenuEntry[]): Promise<{ id: string; arg?: unknown } | null>;
+  /** The Quick Note shortcut, for Settings (Mac apps from Phase 7d on). */
+  quickNote?: {
+    get(): Promise<QuickNoteKeys>;
+    set(keys: string | null): Promise<QuickNoteKeys>;
+    /** Hides the Quick Note window, keeping it for next time. */
+    hide?(): void;
+  };
+}
+/** The Quick Note shortcut as an Electron accelerator (null: off), whether it works, and the ones offered. */
+export interface QuickNoteKeys {
+  keys: string | null;
+  active: boolean;
+  choices: string[];
 }
 declare global {
   interface Window {

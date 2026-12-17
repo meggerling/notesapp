@@ -21,6 +21,7 @@ import {
   unsyncedCount,
 } from "./account";
 import { AppleCanceled, appleSignInAvailable, authorizeWithApple } from "./appleSignIn";
+import type { QuickNoteKeys } from "./desktopMenu";
 
 export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSignIn: () => void }) {
   const s = useSyncExternalStore(settings.subscribe, settings.get);
@@ -112,6 +113,8 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
           Show All Shortcuts <kbd className="hide-touch">{keysOf("app.shortcuts")}</kbd>
         </button>
       </section>
+
+      {window.quillDesktop?.quickNote && <QuickNoteSection />}
 
       {signedIn && isNative && (
         <section className="sheet-section">
@@ -611,5 +614,51 @@ function CopyField({ value }: { value: string }) {
         {copied ? "Copied" : "Copy"}
       </button>
     </div>
+  );
+}
+
+/** "Control+Alt+Command+N" as the Mac writes it: ⌃⌥⌘N. */
+const macKeys = (accel: string) =>
+  accel
+    .split("+")
+    .map((k) => ({ Control: "⌃", Alt: "⌥", Shift: "⇧", Command: "⌘", Space: "Space" })[k] ?? k)
+    .join("");
+
+/** The Mac app's Quick Note shortcut (QuickNote.tsx): which one, or none. */
+function QuickNoteSection() {
+  const bridge = window.quillDesktop!.quickNote!;
+  const [state, setState] = useState<QuickNoteKeys | null>(null);
+  useEffect(() => void bridge.get().then(setState), [bridge]);
+  if (!state) return null;
+  return (
+    <section className="sheet-section">
+      <h3>Quick Note</h3>
+      <label className="switch-row">
+        <span>
+          Shortcut in Any App
+          <small>
+            Opens a small window over whatever you're doing, to jot a note. It goes in Unfiled, or the folder you pick
+            there.
+          </small>
+        </span>
+        <select
+          className="keys-select"
+          value={state.keys ?? ""}
+          onChange={async (e) => setState(await bridge.set(e.target.value || null))}
+        >
+          {state.choices.map((k) => (
+            <option key={k} value={k}>
+              {macKeys(k)}
+            </option>
+          ))}
+          <option value="">Off</option>
+        </select>
+      </label>
+      {state.keys && !state.active && (
+        <p className="error" role="alert">
+          {macKeys(state.keys)} is taken by another app. Choose another.
+        </p>
+      )}
+    </section>
   );
 }

@@ -1,4 +1,4 @@
-import { escapeHtml, htmlToText, newId, sortFolders, type FolderIcon, type FolderInk } from "@quill/shared";
+import { escapeHtml, htmlToText, isBlankBody, newId, sortFolders, type FolderIcon, type FolderInk } from "@quill/shared";
 import { db, type LocalNote } from "./db";
 import { RANK } from "./listTools";
 import { settings } from "./settings";
@@ -114,7 +114,7 @@ export async function forEach(ids: string[], action: (id: string) => Promise<Und
 /** Permanent delete: leaves a tombstone so the deletion reaches other devices. */
 export const deleteForever = (id: string) => patchNote(id, { deleted: true, body: "" });
 
-const isBlank = (n: LocalNote) => htmlToText(n.body).trim() === "";
+const isBlank = (n: LocalNote) => isBlankBody(n.body);
 
 /** Notes started here with tags in them (a new note in a tag's view): only those tags is still blank. */
 export const startedWithTags = new Set<string>();

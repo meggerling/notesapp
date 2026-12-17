@@ -1139,6 +1139,41 @@ What shipped:
 Not done: merged cells, and sorting a table by a column; a cover image on gallery cards (waits for images);
 placeholders beyond `{{date}}`, `{{time}}` and `{{cursor}}`.
 
+#### 7d — Quick capture — done Dec 16, 2026
+
+What shipped:
+
+- **Quick Note on the Mac.** ⌃⌥⌘N in any app, File ▸ Quick Note or the Dock menu opens a small window over
+  whatever you're doing (on every Space, full-screen apps too), near the top of the screen the pointer is on. The
+  first line is the note's title; `[ ] ` starts a checklist; a folder menu picks where it goes (remembered; Unfiled
+  by default). **⌘↩ / Add Note** adds it, says so, and hides the window; **Esc** hides it and keeps what was typed
+  for next time. The note appears in the main window at once (`apps/web/src/QuickNote.tsx`, `#quick-note`).
+- **Choosing the shortcut.** Settings ▸ **Quick Note** (Mac app only): ⌃⌥⌘N, ⌃⌥N, ⌃⌘N, ⌃⌥Space or Off. If another
+  app holds the one picked, it says so. Kept in the app's own settings file, not synced.
+- **Share sheet on iPhone.** ProperNotes is in the share sheet for a web page, a link or text. It shows Title, Note,
+  the link's site and a Folder picker; **Save** puts it in an inbox the app and its extensions share, and the
+  app turns it into a note when it next opens or comes forward ("Added … from the share sheet", with Undo). A
+  page's title becomes the note's title, then the link (`ios/App/ShareExtension`, `apps/web/src/capture.ts`).
+- **Widgets.** **New Note** (small, and a round Lock Screen widget) opens a new note. **Recent Notes** (medium and
+  large) has Note and Checklist buttons and the latest 3 or 6 notes, pinned first, with checklist progress;
+  tapping one opens it. The app writes what the widget shows a second after notes change, and asks iOS to
+  redraw it (`ios/App/Widgets`).
+- **Links into the app.** `propernotes://new`, `propernotes://new?checklist=1`, `propernotes://note/<id>` and
+  `propernotes://search`, for widgets, Shortcuts and other apps (`parseAppLink` in `apps/web/src/captureText.ts`).
+- **Smaller fixes it needed.** A note that is only an empty checklist counts as empty, so it's dropped like a
+  blank note and is titled "New Note", not "[ ]" (`isBlankBody` and `noteTitle` in `packages/shared`). Sync runs
+  in one window at a time (Web Locks), since the Mac app can have several windows saving notes.
+- **Tests.** Unit: a shared page, shared text, the `propernotes://` links, a Quick Note's title, an empty
+  checklist. iPhone simulator: Safari ▸ Share ▸ ProperNotes ▸ Save, then the note in the app; both widgets in the
+  gallery and on the Home Screen; a widget's note opening it; `propernotes://new?checklist=1`. Mac app, scripted
+  with its own data folder: the shortcut and menu item, the window over the main one, ⌘↩ adding a note the main
+  window lists, Esc keeping the draft, and changing or turning off the shortcut.
+
+Not done: the web app as a share target (Web Share Target API); images and files from the share sheet (wait for
+attachments); widget settings (choose a folder) and ticking checklist items from a widget; recording any key
+combination for Quick Note (four choices for now); the share extension and widgets on a real iPhone (simulator
+only), and Quick Note on Windows and Linux.
+
 ---
 
 ## 9. Platform specifics
@@ -1167,7 +1202,8 @@ placeholders beyond `{{date}}`, `{{time}}` and `{{cursor}}`.
 - **Native context menus** via `webContents` `context-menu` + `Menu.popup({ frame })` (also brings macOS Writing
   Tools and Services); HTML menus on web and iPhone. Both come from the same command lists.
 - **Window chrome:** `titleBarStyle: "hiddenInset"`, traffic lights over the sidebar, `vibrancy: "sidebar"`.
-- **Quick Note (P3):** a global hotkey opens a small capture window.
+- **Quick Note (Phase 7d):** ⌃⌥⌘N in any app opens a small floating capture window; the shortcut is chosen in
+  Settings.
 
 ### 9.3 Web / PWA
 
@@ -1197,6 +1233,7 @@ edits will silently strip them:
 | Tables | `<table>` with `<th>`/`<td>` cells holding paragraphs (TipTap Table, Phase 7) | GFM pipe table; `\|` in a cell, `<br>` between its paragraphs (Phase 7) | none |
 | Templates | `template: true` on the note, synced like `remindAt` (Phase 7) | — | `notes.template` column; MCP `list_templates`, and templates left out of the other note tools (Phase 7) |
 | Gallery view | per-view setting on the device, like the sort | — | none |
+| Quick capture | ordinary notes; on iPhone the share-sheet inbox and the widget's note list live in the App Group `group.com.meggerling.notes`, on the device only (Phase 7) | — | none |
 | Folder order, color, icon, nesting | new `Folder` fields `sortOrder`, `color`, `icon`, `parentId` | `list_folders` returns them | DB migration + sync fields |
 | Note list sort/grouping, density, shortcut settings | local settings per device | — | none |
 

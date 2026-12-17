@@ -194,11 +194,17 @@ export function composeBody(title: string, markdown: string): string {
 /** A note as Markdown, for assistants and Copy as Markdown. */
 export const noteMarkdown = (body: string) => htmlToMarkdown(body);
 
-/** The title is the first non-empty line, like Apple Notes. */
+/** A list item with nothing in it yet, as htmlToText writes it: "- [ ]", "-", "1.". */
+const EMPTY_ITEM = /^\s*(- ?(\[[ x]\])?|\d+\.)\s*$/;
+
+/** The title is the first line with something in it, like Apple Notes. */
 export function noteTitle(body: string): string {
-  const first = htmlToText(body).split("\n").find((l) => l.trim() !== "");
-  return (first ?? "").replace(/^- (\[[ x]\] )?/, "").trim().slice(0, 120) || "New Note";
+  const first = htmlToText(body).split("\n").find((l) => l.trim() !== "" && !EMPTY_ITEM.test(l));
+  return (first ?? "").replace(/^- (\[[ x]\](\s|$))?/, "").trim().slice(0, 120) || "New Note";
 }
+
+/** Nothing written yet: no text, at most empty list items (a new checklist left as it was). */
+export const isBlankBody = (body: string) => htmlToText(body).split("\n").every((l) => l.trim() === "" || EMPTY_ITEM.test(l));
 
 /** Text after the title, collapsed to one line, for list previews. */
 export function noteSnippet(body: string, max = 140): string {

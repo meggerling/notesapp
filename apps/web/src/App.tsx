@@ -18,6 +18,8 @@ import {
 import { hasTag, scopeTag, tagList, tagScope } from "./tags";
 import { renameTag } from "./tagEdits";
 import { noteFromTemplate } from "./templates";
+import { onAppLink } from "./capture";
+import { CHECKLIST_BODY, type AppLink } from "./captureText";
 import { syncNow, syncStatus } from "./sync";
 import { settings } from "./settings";
 import { isUnread, markSeen, seenStore } from "./seen";
@@ -714,6 +716,19 @@ export function App() {
     if (!note) return;
     run(action === "pin" ? "note.pin" : action === "move" ? "note.moveTo" : "note.trash", undefined, { ...currentContext(), targets: [note] });
   };
+
+  // propernotes:// links, from the iPhone's widgets (capture.ts): a new note or checklist in Unfiled, a note, or search.
+  const followLink = useRef<(link: AppLink) => void>(() => {});
+  followLink.current = (link) => {
+    setShowSettings(false);
+    setBar(null);
+    if (link.kind === "open") return open(link.id);
+    if (link.kind === "search") return actions.focusSearch();
+    if (scope !== "all" && scope !== "notes" && scope !== "today") goTo("all");
+    setQuery("");
+    void createNote(null, link.checklist ? CHECKLIST_BODY : EMPTY_BODY).then((id) => select(id));
+  };
+  useEffect(() => onAppLink((link) => followLink.current(link)), []);
 
   const ink = folder ? folderInk(folder) : undefined;
   const paneWidths = usePaneWidths();
