@@ -8,7 +8,7 @@ import { ASSISTANT_NAMES, folderInk } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPinned, setReminder, trashNote } from "./actions";
 import * as I from "./icons";
-import { ListTools, currentItemPriority, type MoveDir, type Priority } from "./listTools";
+import { ListTools, SORT_MODES, currentItemPriority, findItem, listAutoSort, type MoveDir, type Priority } from "./listTools";
 import { BlockTools, Highlight, allHighlighted, blockSpan, indexAtPos, isHighlighted, selectedLines } from "./blockTools";
 import { ITEM_TYPES, pickState, setPicks, togglePick, type PickState } from "./multiSelect";
 import { isNative, settings } from "./settings";
@@ -452,6 +452,7 @@ const MOVES: { dir: MoveDir; label: string; keys: string }[] = [
 function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const node = editor.state.doc.nodeAt(pos);
+  const [sorting, setSorting] = useState(false);
 
   useEffect(() => {
     const down = (e: PointerEvent) => {
@@ -479,6 +480,59 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
   const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 228));
   const below = anchor.bottom + 450 < window.innerHeight;
   const style = below ? { left, top: anchor.bottom + 4 } : { left, bottom: window.innerHeight - anchor.top + 4 };
+  const list = findItem(editor.state.doc, 0, pos)?.list;
+  const auto = list ? listAutoSort(list) : null;
+  // A list kept in an order of its own (not just by flag) can't be rearranged by hand.
+  const fixed = !!auto && auto !== "priority";
+
+  if (sorting && list) {
+    const last = list.attrs.sortBy as string | null;
+    return (
+      <div className="item-menu" ref={ref} style={style} role="menu" aria-label="Sort list">
+        <button role="menuitem" className="menu-back" onClick={() => setSorting(false)}>
+          <span className="menu-with-swatch">
+            <I.Chevron width={16} height={16} style={{ transform: "rotate(90deg)" }} />
+            Sort List
+          </span>
+        </button>
+        <button
+          role="menuitemcheckbox"
+          aria-checked={!!auto}
+          onClick={run(() => editor.chain().focus().setListAutoSort(!auto, pos).run())}
+          title="Keep this list in order as items are added, edited, flagged or checked"
+        >
+          Keep Sorted
+          <i className={"switch" + (auto ? " on" : "")} aria-hidden="true" />
+        </button>
+        <div className="menu-caption">{auto ? "Keep sorted by" : "Sort once by"}</div>
+        {SORT_MODES.map(({ mode, label }) => {
+          const on = auto ? auto === mode : last === mode;
+          return (
+            <button
+              key={mode}
+              role={auto ? "menuitemradio" : "menuitem"}
+              aria-checked={auto ? on : undefined}
+              onClick={run(() =>
+                auto ? editor.chain().focus().setListAutoSort(true, pos, mode).run() : editor.chain().focus().sortList(mode, pos).run(),
+              )}
+            >
+              {label}
+              {on && <I.Check className="menu-check" width={16} height={16} />}
+            </button>
+          );
+        })}
+        {!auto && (
+          <button role="menuitem" disabled={!editor.can().reverseList(pos)} onClick={run(() => editor.chain().focus().reverseList(pos).run())}>
+            Reverse Order
+          </button>
+        )}
+        <p className="menu-hint">
+          Flagged items stay on top{settings.get().sinkChecked ? " and checked items at the bottom" : ""}; the rest sort
+          within. Sub-items move with their item.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="item-menu" ref={ref} style={style} role="menu">
@@ -510,7 +564,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         <button
           key={dir}
           role="menuitem"
-          disabled={!editor.can().moveListItem(dir, pos)}
+          disabled={fixed || !editor.can().moveListItem(dir, pos)}
           onClick={run(() => editor.chain().focus().moveListItem(dir, pos).run())}
         >
           {label} <kbd>{keys}</kbd>
@@ -525,6 +579,13 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
         onClick={run(() => editor.chain().focus().outdentListItem(pos).run())}
       >
         Move Out a Level <kbd>⇧⇥</kbd>
+      </button>
+      <button role="menuitem" aria-haspopup="menu" onClick={() => setSorting(true)}>
+        Sort List…
+        <span className="menu-sort-state">
+          {auto ? `Auto · ${SORT_MODES.find((m) => m.mode === auto)?.label}` : ""}
+          <I.Chevron width={14} height={14} style={{ transform: "rotate(-90deg)" }} />
+        </span>
       </button>
       {editor.state.doc.nodeAt(pos)?.type.name === "taskItem" ? (
         <button role="menuitem" onClick={run(() => editor.chain().focus().setItemKind("bullet", pos).run())}>
