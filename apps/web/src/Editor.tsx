@@ -496,12 +496,22 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           {label} <kbd>{keys}</kbd>
         </button>
       ))}
+      {editor.state.doc.nodeAt(pos)?.type.name === "taskItem" ? (
+        <button role="menuitem" onClick={run(() => editor.chain().focus().setItemKind("bullet", pos).run())}>
+          Turn into Bullet
+        </button>
+      ) : (
+        <button role="menuitem" onClick={run(() => editor.chain().focus().setItemKind("task", pos).run())}>
+          Turn into Checkbox
+        </button>
+      )}
       <button role="menuitem" className="danger" onClick={run(() => editor.chain().focus().deleteListItem(pos).run())}>
         Delete Item
       </button>
       <p className="menu-hint">
         Drag the handle to move an item · right-click any item for this menu · type <code>!!!</code>,{" "}
-        <code>!!</code> or <code>!</code> at the start of an item to flag it
+        <code>!!</code> or <code>!</code> at the start of an item to flag it · Tab nests an item under the one
+        above; <code>-</code> or <code>[ ]</code> at its start makes it a bullet or a checkbox
       </p>
     </div>
   );
