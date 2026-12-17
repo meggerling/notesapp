@@ -285,7 +285,11 @@ describe("display names", () => {
     const vic = await person("vic");
     const wes = await person("wes");
     const n = await sharedNote(vic, [[wes, "viewer"]]);
+    const { cursor } = await pullV2(wes);
     const set = await send("POST", "/api/me/profile", { displayName: "  Victoria   R. " }, vic.token);
+    // Devices that already have the note download it again, with the new name.
+    const since = await pullV2(wes, cursor);
+    assert.deepEqual(since.notes.map((x: SharedNote) => [x.id, x.members![0].name]), [[n.id, "Victoria R."]]);
     assert.equal((await json(set)).user.displayName, "Victoria R.");
     assert.equal((await find(wes, n.id))!.members![0].name, "Victoria R.");
     assert.equal((await json(await send("GET", "/api/me", undefined, vic.token))).user.displayName, "Victoria R.");

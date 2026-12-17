@@ -2214,3 +2214,79 @@ i.glyph {
   border-radius: 8px;
   padding: 6px 8px;
 }
+
+/* ---- sharing ---- */
+.note-facts > .shared-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+}
+.shared-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 720px;
+  width: fit-content;
+  margin: 4px auto 14px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.share-title {
+  margin: 0 0 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.share-invite .notice {
+  margin: 0 0 10px;
+}
+.share-loading {
+  margin: 0 0 12px;
+}
+.member-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.member-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 14px;
+}
+.member-list .avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--wash);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 13px;
+}
+.member-list .avatar.pending {
+  background: var(--hover);
+  color: var(--muted);
+}
+.member-list .member-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.member-list .member-role {
+  font-size: 13px;
+}

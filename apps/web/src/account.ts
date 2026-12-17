@@ -9,6 +9,13 @@ export interface AccountUser {
   username: string;
   email: string | null;
   emailVerified: boolean;
+  /** Shown to people the user shares notes with; null shows the username. */
+  displayName?: string | null;
+}
+
+/** The name people you share notes with see. Blank goes back to your username. */
+export async function setDisplayName(displayName: string): Promise<AccountUser> {
+  return (await api<{ user: AccountUser }>("/api/me/profile", { body: { displayName } })).user;
 }
 
 interface AuthResponse {

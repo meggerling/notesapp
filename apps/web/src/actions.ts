@@ -52,6 +52,7 @@ export async function createNote(folderId: string | null, body = EMPTY_BODY): Pr
     deleted: false,
     editedBy: null,
     dirty: 1,
+    bodyDirty: 1,
     baseUpdatedAt: null,
   });
   justCreated.add(id);
@@ -74,15 +75,22 @@ export function bodyFromSearch(text: string): string {
 }
 
 /** The user edited the text on this device: it's theirs now, not an assistant's. */
-export const saveNoteBody = (id: string, body: string) => patchNote(id, { body, editedBy: null });
+export async function saveNoteBody(id: string, body: string) {
+  // A view-only note can't change (the server would refuse it); the editor is read-only anyway.
+  if ((await db.notes.get(id))?.role === "viewer") return;
+  await patchNote(id, { body, editedBy: null, bodyDirty: 1 });
+}
 export const setPinned = (id: string, pinned: boolean) => patchNote(id, { pinned });
 /** Reminder time in ms, or null to remove it. Each iPhone schedules it locally (see notifications.ts). */
 export const setReminder = (id: string, remindAt: number | null) => patchNote(id, { remindAt });
 export const moveNote = (id: string, folderId: string | null) => undoablePatch(id, { folderId });
 export const trashNote = (id: string) => undoablePatch(id, { trashedAt: Date.now(), pinned: false });
 export const restoreNote = (id: string) => patchNote(id, { trashedAt: null });
-/** Permanent delete: leaves a tombstone so the deletion reaches other devices. */
-export const deleteForever = (id: string) => patchNote(id, { deleted: true, body: "" });
+/**
+ * Permanent delete: leaves a tombstone so the deletion reaches other devices. On a note someone else
+ * shared, it removes it from this account only (the server treats it as leaving).
+ */
+export const deleteForever = (id: string) => patchNote(id, { deleted: true, body: "", bodyDirty: 1 });
 
 /** Notes you created and left blank are dropped when you leave them. */
 export async function discardIfEmpty(id: string) {
@@ -185,7 +193,7 @@ export function flaggedItems(note: Pick<LocalNote, "id" | "body">): FlaggedItem[
 /** Ticks a flagged checklist item (or unticks it) without opening the note. Returns how to undo it. */
 export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean): Promise<Undo | null> {
   const n = await db.notes.get(item.noteId);
-  if (!n) return null;
+  if (!n || n.role === "viewer") return null;
   const doc = new DOMParser().parseFromString(n.body, "text/html");
   const lis = flaggedLis(doc);
   // The note may have changed since the list was drawn: find the item by its text if it moved.

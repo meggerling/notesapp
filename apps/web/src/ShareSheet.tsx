@@ -1,0 +1,177 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { noteTitle } from "@quill/shared";
+import type { LocalNote } from "./db";
+import { describeError } from "./account";
+import { settings } from "./settings";
+import { confirmDialog, toast } from "./ui";
+import { ROLE_LABEL, type SharingInfo, leaveNote, loadSharing, removeMember, shareNote, withdrawInvite } from "./sharing";
+
+/**
+ * Who a note is shared with. The owner invites people by email or username and removes them;
+ * anyone else sees the members and can leave.
+ */
+export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose: () => void; onLeft: () => void }) {
+  const me = useSyncExternalStore(settings.subscribe, settings.get).userId;
+  const [info, setInfo] = useState<SharingInfo | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [to, setTo] = useState("");
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const title = noteTitle(note.body);
+
+  useEffect(() => {
+    loadSharing(note.id).then(setInfo, (e) => setLoadError(describeError(e)));
+  }, [note.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await fn();
+    } catch (e) {
+      setStatus({ ok: false, text: describeError(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const owner = info?.role === "owner";
+
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet share-sheet" role="dialog" aria-modal="true" aria-label={`Share “${title}”`} onClick={(e) => e.stopPropagation()}>
+        <header className="sheet-header">
+          <h2>Share</h2>
+          <button className="text-btn" onClick={onClose}>
+            Done
+          </button>
+        </header>
+        <p className="share-title">{title}</p>
+
+        {!info && !loadError && <p className="muted share-loading">Loading…</p>}
+        {loadError && <p className="error">{loadError}</p>}
+
+        {info && owner && (
+          <form
+            className="share-invite"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(async () => {
+                const res = await shareNote(note.id, to.trim());
+                setInfo(res);
+                setTo("");
+                setStatus({
+                  ok: true,
+                  text: res.invited.includes("@")
+                    ? `Invited ${res.invited}. If they don't have an account yet, the email explains how to get one.`
+                    : `Shared with ${res.invited}.`,
+                });
+              });
+            }}
+          >
+            <label className="field">
+              <span>Add people by email or username</span>
+              <div className="code-row">
+                <input
+                  type="text"
+                  inputMode="email"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="name@example.com"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  autoFocus
+                />
+                <button className="primary-btn small" disabled={busy || !to.trim()}>
+                  {busy ? "Sharing…" : "Share"}
+                </button>
+              </div>
+            </label>
+            <p className="notice">People you add can read this note. Shared editing is coming.</p>
+          </form>
+        )}
+        {status && <p className={status.ok ? "success" : "error"}>{status.text}</p>}
+
+        {info && (
+          <section className="sheet-section">
+            <h3>People with access</h3>
+            <ul className="member-list">
+              {info.members.map((m) => (
+                <li key={m.userId}>
+                  <span className="avatar" aria-hidden="true">
+                    {m.name.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="member-name">
+                    {m.name}
+                    {m.userId === me && <span className="muted"> (you)</span>}
+                  </span>
+                  <span className="muted member-role">{ROLE_LABEL[m.role]}</span>
+                  {owner && m.role !== "owner" && (
+                    <button
+                      className="text-btn danger"
+                      disabled={busy}
+                      aria-label={`Remove ${m.name}`}
+                      onClick={() => void run(async () => setInfo(await removeMember(note.id, m.userId)))}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </li>
+              ))}
+              {info.invites.map((i) => (
+                <li key={i.id}>
+                  <span className="avatar pending" aria-hidden="true">
+                    @
+                  </span>
+                  <span className="member-name">{i.email}</span>
+                  <span className="muted member-role">Invited</span>
+                  <button
+                    className="text-btn"
+                    disabled={busy}
+                    aria-label={`Withdraw the invite to ${i.email}`}
+                    onClick={() => void run(async () => setInfo(await withdrawInvite(note.id, i.id)))}
+                  >
+                    Withdraw
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {info.members.length < 2 && !info.invites.length && <p className="muted">Only you can see this note.</p>}
+          </section>
+        )}
+
+        {info && !owner && (
+          <section className="sheet-section">
+            <button
+              className="text-btn danger"
+              disabled={busy}
+              onClick={async () => {
+                const ok = await confirmDialog({
+                  title: `Leave “${title}”?`,
+                  message: "It will be removed from your notes on all your devices. The owner can share it with you again.",
+                  confirmLabel: "Leave",
+                  destructive: true,
+                });
+                if (!ok) return;
+                void run(async () => {
+                  await leaveNote(note.id, me);
+                  toast(`You left “${title}”`);
+                  onLeft();
+                });
+              }}
+            >
+              Leave this note
+            </button>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}

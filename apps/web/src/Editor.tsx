@@ -14,6 +14,8 @@ import { isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { statsOf } from "./NoteList";
 import { Menu, confirmDialog, keyLabel as key, toast } from "./ui";
+import { ShareSheet } from "./ShareSheet";
+import { ownerName, sharedByMe, sharedWithMe, viewOnly } from "./db";
 
 interface MenuState {
   pos: number;
@@ -44,6 +46,9 @@ const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month
 
 export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: Props) {
   const trashed = note.trashedAt !== null;
+  const readOnly = viewOnly(note);
+  const [sharing, setSharing] = useState(false);
+  const { token } = useSyncExternalStore(settings.subscribe, settings.get);
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
   const flush = useRef<() => void>(() => {});
@@ -80,7 +85,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
       }),
     ],
     content: note.body,
-    editable: !trashed,
+    editable: !trashed && !readOnly,
     autofocus: focusAtEnd ? "end" : false,
     onUpdate: ({ editor, transaction }) => {
       // Only real edits save. (setEditable also emits "update", and saving then would rewrite a note
@@ -129,7 +134,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
     editor.commands.setContent(note.body, { emitUpdate: false });
   }, [editor, note.body]);
 
-  useEffect(() => editor?.setEditable(!trashed, false), [editor, trashed]);
+  useEffect(() => editor?.setEditable(!trashed && !readOnly, false), [editor, trashed, readOnly]);
 
   // Opened from the Flagged view: scroll to the item, put the cursor in it and light it up briefly.
   useEffect(() => {
@@ -176,12 +181,25 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
             <button
               className="text-btn danger"
               onClick={async () => {
-                const ok = await confirmDialog({
-                  title: "Delete this note forever?",
-                  message: "It will be removed from all your devices. This can't be undone.",
-                  confirmLabel: "Delete",
-                  destructive: true,
-                });
+                const others = (note.members?.length ?? 1) - 1;
+                const ok = await confirmDialog(
+                  sharedWithMe(note)
+                    ? {
+                        title: "Remove this note from your notes?",
+                        message: `It's ${ownerName(note)}'s note, so it stays theirs. You'll lose access on all your devices.`,
+                        confirmLabel: "Remove",
+                        destructive: true,
+                      }
+                    : {
+                        title: "Delete this note forever?",
+                        message:
+                          others > 0
+                            ? `It's shared with ${others === 1 ? "1 other person" : `${others} other people`}: it will be deleted for them too, and from all your devices. This can't be undone.`
+                            : "It will be removed from all your devices. This can't be undone.",
+                        confirmLabel: "Delete",
+                        destructive: true,
+                      },
+                );
                 if (ok) {
                   void deleteForever(note.id);
                   onDeleted();
@@ -193,6 +211,17 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
           </div>
         ) : (
           <div className="toolbar-group">
+            {token && (
+              <button
+                className={"icon-btn" + (sharedByMe(note) || sharedWithMe(note) ? " active" : "")}
+                onClick={() => setSharing(true)}
+                aria-haspopup="dialog"
+                aria-label={sharedWithMe(note) ? `Shared by ${ownerName(note)}` : sharedByMe(note) ? "Shared. Manage sharing" : "Share"}
+                title="Share"
+              >
+                {sharedByMe(note) || sharedWithMe(note) ? <I.People /> : <I.Share />}
+              </button>
+            )}
             <button
               className="move-btn"
               aria-haspopup="menu"
@@ -239,6 +268,12 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
       </header>
       <div className="editor-scroll" ref={scrollRef}>
         {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}
+        {!trashed && sharedWithMe(note) && (
+          <button className="shared-banner" onClick={() => setSharing(true)}>
+            <I.People width={15} height={15} /> Shared with you by {ownerName(note)}
+            {readOnly ? " · View only" : ""}
+          </button>
+        )}
         {remindAt && !trashed && (
           <button
             className={"reminder-chip" + (remindAt <= now ? " past" : "")}
@@ -258,7 +293,17 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
           />
         )}
       </div>
-      {editor && !trashed && <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />}
+      {sharing && (
+        <ShareSheet
+          note={note}
+          onClose={() => setSharing(false)}
+          onLeft={() => {
+            setSharing(false);
+            onDeleted();
+          }}
+        />
+      )}
+      {editor && !trashed && !readOnly && <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />}
       {editor &&
         menu &&
         (menuLines(editor, menu.pos).length > 1 ? (
@@ -339,11 +384,19 @@ function NoteFooter({ note }: { note: LocalNote }) {
   const { token } = useSyncExternalStore(settings.subscribe, settings.get);
   const words = statsOf(note).words;
   const sync = !token ? "On this device" : note.dirty ? "Waiting to sync" : "Synced";
+  const { userId } = settings.get();
+  // Someone else changed the text last (on a shared note).
+  const editor = note.lastEditorId && note.lastEditorId !== userId ? note.members?.find((m) => m.userId === note.lastEditorId)?.name : undefined;
   return (
     <footer className="note-footer">
       {note.editedBy && (
         <p className="by">
           <I.Spark width={13} height={13} /> {ASSISTANT_NAMES[note.editedBy]} changed this note {ago(note.updatedAt, now)}
+        </p>
+      )}
+      {editor && !note.editedBy && (
+        <p className="by">
+          <I.People width={13} height={13} /> {editor} changed this note {ago(note.updatedAt, now)}
         </p>
       )}
       <p>

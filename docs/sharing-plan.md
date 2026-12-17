@@ -302,8 +302,23 @@ Email invites are also claimed as soon as an account verifies the invited addres
 sharing is offered (`editSharing` turns on edit access once note bodies merge). Invites are limited to
 50 a day per sender and 5 emails a day per recipient; a note can have up to 50 people.
 
-**Next slices:** the web app on sync v2 with a "Shared with me" view and read-only notes for viewers ·
-the share sheet and a display-name setting · the `#/invite/<token>` landing flow · publish to web.
+**Slice 2 (web app), done:**
+
+- Sync uses v2 (falling back to v1 on servers without it), and downloads everything once after the
+  switch, since v1 cursors skipped shared notes. A push leaves the text out when only the folder, pin,
+  trash or reminder changed (`bodyDirty`), so someone else's edit meanwhile isn't a conflict.
+- Notes shared with you appear in Everything with a badge naming the owner, and in a "Shared with me"
+  view. View-only notes open read-only, with a "Shared with you by … · View only" banner; the footer
+  names whoever else changed the note last.
+- A Share button opens the share sheet: add people by email or username, see who has access, remove
+  them or withdraw invites (owner), or leave (everyone else). Deleting a shared note warns that it goes
+  for everyone; "deleting" someone else's note removes it from your account only.
+- Settings has "Your name". Renaming refreshes your shared notes for their other members.
+- Text kept from a note you lost access to becomes "(no longer shared)" instead of "(conflicted copy)".
+- `#/invite/<token>` accepts the invite once signed in (the token waits through sign-up).
+
+**Next slices:** an invite landing page for people without an account (it now just opens sign-up) ·
+the iOS and desktop builds checked against sync v2 · publish to web.
 
 ## 10. Decisions for you
 

@@ -390,8 +390,22 @@ export class NotesDB {
   }
 
   /** null (or blank) goes back to showing the username. */
+  /** Notes shared with others carry this name in their member lists, so their members re-download them. */
   setDisplayName(userId: string, displayName: string | null) {
-    this.db.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(displayName?.trim() || null, userId);
+    this.tx(() => {
+      this.db.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(displayName?.trim() || null, userId);
+      const shared = this.db
+        .prepare(
+          `SELECT m.note_id FROM note_members m JOIN notes n ON n.id = m.note_id
+           WHERE m.user_id = ? AND m.removed = 0 AND n.deleted = 0
+             AND EXISTS (SELECT 1 FROM note_members o WHERE o.note_id = m.note_id AND o.user_id != ? AND o.removed = 0)`,
+        )
+        .all(userId, userId) as { note_id: string }[];
+      for (const { note_id } of shared) {
+        this.touchNote(note_id);
+        this.notify(this.activeMembers(note_id).filter((m) => m !== userId), null, []);
+      }
+    });
   }
 
   setPassword(userId: string, passwordHash: string) {

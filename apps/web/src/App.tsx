@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { FOLDER_INKS, folderInk, htmlToText, noteTitle } from "@quill/shared";
-import { db, type LocalFolder, type LocalNote } from "./db";
+import { db, sharedWithMe, type LocalFolder, type LocalNote } from "./db";
+import { acceptInvite } from "./sharing";
+import { describeError } from "./account";
 import {
   bodyFromSearch,
   createNote,
@@ -27,8 +29,8 @@ import { CommandBar, type Command } from "./CommandBar";
 import { Menu, Overlays, confirmDialog, keyLabel, toast, useKeyboardInset } from "./ui";
 import * as I from "./icons";
 
-/** "all" (Everything) | "notes" (Unfiled) | "flagged" | "assistants" | "trash" | a folder id */
-const SMART = new Set(["all", "notes", "flagged", "assistants", "trash"]);
+/** "all" (Everything) | "notes" (Unfiled) | "flagged" | "assistants" | "shared" | "trash" | a folder id */
+const SMART = new Set(["all", "notes", "flagged", "assistants", "shared", "trash"]);
 const isFolder = (s: Scope) => !SMART.has(s);
 type View = "folders" | "list" | "note";
 
@@ -77,6 +79,27 @@ export function App() {
     return () => window.removeEventListener("hashchange", open);
   }, []);
 
+  // Invite emails link to  https://server/#/invite/<token>. Signed out, the token waits for sign-in.
+  useEffect(() => {
+    const m = location.hash.match(/^#\/invite\/([\w-]+)/);
+    if (m) {
+      localStorage.setItem("pendingInvite", m[1]);
+      history.replaceState(null, "", location.pathname);
+    }
+    const token = localStorage.getItem("pendingInvite");
+    if (!token || !account.token) return;
+    localStorage.removeItem("pendingInvite");
+    acceptInvite(token).then(
+      (noteId) => {
+        setScope("all");
+        setSelectedId(noteId);
+        setView("note");
+        toast("The shared note is in your notes now");
+      },
+      (e) => toast(describeError(e)),
+    );
+  }, [account.token]);
+
   const inScope = (n: LocalNote) => {
     if (scope === "trash") return n.trashedAt !== null;
     if (n.trashedAt !== null) return false;
@@ -84,6 +107,7 @@ export function App() {
     if (scope === "notes") return n.folderId === null;
     if (scope === "flagged") return openFlags(statsOf(n)) > 0;
     if (scope === "assistants") return !!n.editedBy;
+    if (scope === "shared") return sharedWithMe(n);
     return n.folderId === scope;
   };
 
@@ -134,7 +158,7 @@ export function App() {
   };
 
   const counts = useMemo(() => {
-    const c: Counts = { all: 0, notes: 0, trash: 0, flagged: 0, assistants: 0, unread: 0, folders: {} };
+    const c: Counts = { all: 0, notes: 0, trash: 0, flagged: 0, assistants: 0, unread: 0, shared: 0, folders: {} };
     for (const n of allNotes) {
       if (n.trashedAt !== null) {
         c.trash++;
@@ -144,6 +168,7 @@ export function App() {
       if (n.folderId) c.folders[n.folderId] = (c.folders[n.folderId] ?? 0) + 1;
       else c.notes++;
       c.flagged += openFlags(statsOf(n));
+      if (sharedWithMe(n)) c.shared++;
       if (n.editedBy) {
         c.assistants++;
         if (isUnread(n, seen)) c.unread++;
@@ -194,7 +219,9 @@ export function App() {
             ? "Flagged"
             : scope === "assistants"
               ? "From assistants"
-              : (folder?.name ?? "Unfiled");
+              : scope === "shared"
+                ? "Shared with me"
+                : (folder?.name ?? "Unfiled");
   const countLabel =
     scope === "flagged"
       ? `${counts.flagged} flagged ${counts.flagged === 1 ? "item" : "items"}`
@@ -250,6 +277,7 @@ export function App() {
       ["all", "Everything", <I.Pages width={16} height={16} />],
       ["flagged", "Flagged", <I.Flag width={16} height={16} />],
       ["assistants", "From assistants", <I.Spark width={16} height={16} />],
+      ...(counts.shared ? [["shared", "Shared with me", <I.People width={16} height={16} />] as [Scope, string, React.ReactNode]] : []),
       ["notes", "Unfiled", <i className="dot hollow" />],
       ...folders.map((f): [Scope, string, React.ReactNode] => [f.id, f.name, <i className="dot" data-ink={folderInk(f)} />]),
       ["trash", "Trash", <I.Trash width={16} height={16} />],
@@ -460,6 +488,7 @@ function emptyText(scope: Scope, searching: boolean): string {
   if (scope === "notes") return "Notes that aren't in a folder show up here.";
   if (scope === "trash") return "The Trash is empty.";
   if (scope === "assistants") return "Notes that Claude or ChatGPT write or change show up here. Connect them in Settings.";
+  if (scope === "shared") return "Notes other people share with you show up here.";
   return "This folder is empty. Type a title in the field above and press Return to start a note in it.";
 }
 

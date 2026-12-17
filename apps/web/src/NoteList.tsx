@@ -1,5 +1,5 @@
 import { PRIORITIES, folderInk, noteSnippet, noteStats, noteTitle, type Assistant, type NoteStats } from "@quill/shared";
-import type { LocalFolder, LocalNote } from "./db";
+import { ownerName, sharedByMe, sharedWithMe, type LocalFolder, type LocalNote } from "./db";
 import { isUnread } from "./seen";
 import { settings } from "./settings";
 import * as I from "./icons";
@@ -164,6 +164,19 @@ function Facts({ n, showFolder, folders, compact }: { n: LocalNote; showFolder: 
         {tabs.map((p, i) => (
           <i key={i} data-flag={p} />
         ))}
+      </span>,
+    );
+  }
+  if (sharedWithMe(n) || sharedByMe(n)) {
+    const label = sharedWithMe(n) ? ownerName(n) : "Shared";
+    parts.push(
+      <span
+        key="shared"
+        className="shared-badge"
+        title={sharedWithMe(n) ? `Shared with you by ${ownerName(n)}` : `Shared with ${(n.members?.length ?? 1) - 1} more`}
+      >
+        <I.People width={12} height={12} />
+        {label}
       </span>,
     );
   }

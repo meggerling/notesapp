@@ -1,13 +1,31 @@
 import Dexie, { type EntityTable } from "dexie";
-import type { Folder, Note } from "@quill/shared";
+import type { Folder, Note, SharedNote } from "@quill/shared";
 
 /**
  * `dirty` = 1 means changed locally and not yet accepted by the server.
  * `baseUpdatedAt` is the server version the local copy started from (null: created on this device,
  * undefined: unknown, from before this was tracked). Sent with pushes so the server can tell when
  * someone else edited the note in the meantime.
+ * `bodyDirty` = 0 means the text hasn't changed here since the last sync (only the folder, pin, trash
+ * or reminder did), so the upload leaves the text out and someone else's edit isn't a conflict.
+ * Unknown (records from before it was tracked) counts as changed.
+ * `role`, `ownerId`, `lastEditorId` and `members` come from the server (sync v2); a note without a
+ * role is this account's own.
  */
-export type LocalNote = Note & { dirty: 0 | 1; baseUpdatedAt?: number | null };
+export type LocalNote = Note &
+  Partial<Pick<SharedNote, "role" | "ownerId" | "lastEditorId" | "members">> & {
+    dirty: 0 | 1;
+    baseUpdatedAt?: number | null;
+    bodyDirty?: 0 | 1;
+  };
+
+/** Someone else's note, shared with this account. */
+export const sharedWithMe = (n: Pick<LocalNote, "role">) => !!n.role && n.role !== "owner";
+/** This account's note, shared with others. */
+export const sharedByMe = (n: Pick<LocalNote, "role" | "members">) => !sharedWithMe(n) && (n.members?.length ?? 0) > 1;
+export const viewOnly = (n: Pick<LocalNote, "role">) => n.role === "viewer";
+/** The name of whoever shared a note with this account. */
+export const ownerName = (n: Pick<LocalNote, "ownerId" | "members">) => n.members?.find((m) => m.userId === n.ownerId)?.name ?? "someone";
 export type LocalFolder = Folder & { dirty: 0 | 1 };
 
 export const db = new Dexie("quill-notes") as Dexie & {
