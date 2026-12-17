@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useLiveQuery } from "dexie-react-hooks";
 import { FOLDER_INKS, folderInk, htmlToText, noteTitle } from "@quill/shared";
 import { db, sharedWithMe, type LocalFolder, type LocalNote } from "./db";
-import { acceptInvite } from "./sharing";
+import { type InvitePreview, acceptInvite, pendingInvite, previewInvite } from "./sharing";
+import { NetworkError } from "./api";
 import { describeError } from "./account";
 import {
   bodyFromSearch,
@@ -79,26 +80,54 @@ export function App() {
     return () => window.removeEventListener("hashchange", open);
   }, []);
 
-  // Invite emails link to  https://server/#/invite/<token>. Signed out, the token waits for sign-in.
+  // Invite emails link to  https://server/#/invite/<token>. Signed in, the note opens; otherwise the
+  // sign-in screen says who shared it, and the token waits through sign-up or sign-in.
+  const [invite, setInvite] = useState<InvitePreview | null>(null);
+  const [inviteLinks, setInviteLinks] = useState(0);
   useEffect(() => {
-    const m = location.hash.match(/^#\/invite\/([\w-]+)/);
-    if (m) {
-      localStorage.setItem("pendingInvite", m[1]);
+    const take = () => {
+      const m = location.hash.match(/^#\/invite\/([\w-]+)/);
+      if (!m) return;
+      pendingInvite.set(m[1]);
       history.replaceState(null, "", location.pathname);
-    }
-    const token = localStorage.getItem("pendingInvite");
-    if (!token || !account.token) return;
-    localStorage.removeItem("pendingInvite");
-    acceptInvite(token).then(
-      (noteId) => {
+      setInviteLinks((n) => n + 1);
+    };
+    take();
+    window.addEventListener("hashchange", take);
+    return () => window.removeEventListener("hashchange", take);
+  }, []);
+  useEffect(() => {
+    const token = pendingInvite.get();
+    if (!token) return;
+    let alive = true;
+    const failed = (e: unknown) => {
+      if (!alive || e instanceof NetworkError) return; // offline: try again next time
+      pendingInvite.clear();
+      setInvite(null);
+      void confirmDialog({ title: "Couldn't open the shared note", message: describeError(e), confirmLabel: "OK", notice: true });
+    };
+    if (account.token) {
+      setInvite(null);
+      acceptInvite(token).then((noteId) => {
+        pendingInvite.clear();
+        if (!alive) return;
         setScope("all");
+        setQuery("");
         setSelectedId(noteId);
         setView("note");
         toast("The shared note is in your notes now");
-      },
-      (e) => toast(describeError(e)),
-    );
-  }, [account.token]);
+      }, failed);
+    } else {
+      previewInvite(token, settings.get().serverUrl).then((p) => {
+        if (!alive) return;
+        setInvite(p);
+        setShowAuth(true);
+      }, failed);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [account.token, inviteLinks]);
 
   const inScope = (n: LocalNote) => {
     if (scope === "trash") return n.trashedAt !== null;
@@ -475,7 +504,12 @@ export function App() {
         />
       )}
       {(mustChoose || (showAuth && !account.token)) && (
-        <AuthScreen signedOut={syncState.kind === "signedOut" && !!account.userId} onClose={mustChoose ? undefined : () => setShowAuth(false)} />
+        <AuthScreen
+          signedOut={syncState.kind === "signedOut" && !!account.userId}
+          invite={invite}
+          key={invite?.token ?? "auth"}
+          onClose={mustChoose ? undefined : () => setShowAuth(false)}
+        />
       )}
       <Overlays />
     </div>

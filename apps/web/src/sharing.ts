@@ -43,6 +43,32 @@ export async function leaveNote(noteId: string, myId: string) {
   void syncNow();
 }
 
+/**
+ * An invite link (#/invite/<token>) waiting to be accepted: kept through sign-in or sign-up, and
+ * on a reload, until it's accepted or turns out not to work.
+ */
+const PENDING = "pendingInvite";
+export const pendingInvite = {
+  get: () => localStorage.getItem(PENDING),
+  set: (token: string) => localStorage.setItem(PENDING, token),
+  clear: () => localStorage.removeItem(PENDING),
+};
+
+export interface InvitePreview {
+  token: string;
+  /** Who shared the note. */
+  from: string;
+  /** The address the invite was sent to. */
+  email: string;
+}
+
+/** Who an invite is from and where it was sent; works signed out. */
+export async function previewInvite(token: string, serverUrl: string): Promise<InvitePreview> {
+  const base = serverUrl.trim().replace(/\/$/, "");
+  const r = await api<{ from: string; email: string }>(`/api/invites/${encodeURIComponent(token)}`, { base, token: "" });
+  return { token, ...r };
+}
+
 /** Accepts an emailed invite (#/invite/<token>). Returns the note to open. */
 export async function acceptInvite(token: string): Promise<string> {
   const { noteId } = await api<{ noteId: string }>(`/api/invites/${encodeURIComponent(token)}/accept`, { body: {} });

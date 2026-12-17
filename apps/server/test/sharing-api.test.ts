@@ -157,7 +157,36 @@ describe("sharing a note", () => {
     await s.call("POST", "/api/me/email/verify", { code }, lou.token); // this alone claims it...
     assert.equal((await s.notesOf(lou)).length, 1);
     const again = await s.call("POST", `/api/invites/${token}/accept`, {}, lou.token);
-    assert.equal(again.status, 404, "...and the link is used up");
+    assert.deepEqual([again.status, again.body.noteId], [200, n.id], "...and opening the link again just opens the note");
+    const late = await s.call("POST", `/api/invites/${token}/accept`, {}, someoneElse.token);
+    assert.equal(late.status, 404, "for anyone else the link is used up");
+    assert.equal((await s.notesOf(someoneElse)).length, 0);
+  });
+
+  test("signing up from an invite link with the invited address verifies it and opens the note", async () => {
+    const pat = await s.person("pat.p");
+    const n = await s.newNote(pat, "Recipes");
+    await s.call("POST", `/api/notes/${n.id}/sharing`, { to: "rae@example.com" }, pat.token);
+    const token = (await s.mails("rae@example.com")).at(-1)!.text.match(/#\/invite\/(qi_[\w-]+)/)![1];
+    const before = (await s.mails("rae@example.com")).length;
+
+    const r = await s.call("POST", "/api/auth/signup", { username: "rae.inv", password: "correct horse battery", email: "Rae@Example.com", invite: token });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.user.emailVerified, true, "the link was emailed there, so it proves the address");
+    assert.equal((await s.mails("rae@example.com")).length, before, "no verification code to type");
+    assert.deepEqual((await s.notesOf(r.body)).map((x) => [x.id, x.role]), [[n.id, "viewer"]]);
+    const opened = await s.call("POST", `/api/invites/${token}/accept`, {}, r.body.token);
+    assert.deepEqual([opened.status, opened.body.noteId], [200, n.id]);
+
+    // A different address, or a made-up token, is an ordinary sign-up: unverified, nothing shared.
+    await s.call("POST", `/api/notes/${n.id}/sharing`, { to: "sam@example.com" }, pat.token);
+    const samToken = (await s.mails("sam@example.com")).at(-1)!.text.match(/#\/invite\/(qi_[\w-]+)/)![1];
+    for (const [username, email, invite] of [["sid.inv", "sid@example.com", samToken], ["sam.inv", "sam@example.com", "qi_made_up"]]) {
+      const o = await s.call("POST", "/api/auth/signup", { username, password: "correct horse battery", email, invite });
+      assert.equal(o.status, 201);
+      assert.equal(o.body.user.emailVerified, false, username);
+      assert.equal((await s.notesOf(o.body)).length, 0, username);
+    }
   });
 
   test("the owner can withdraw an invite and remove people; members can leave", async () => {

@@ -17,6 +17,8 @@ interface Dialog {
   message?: ReactNode;
   confirmLabel: string;
   destructive?: boolean;
+  /** Just a notice: one button, no Cancel. */
+  notice?: boolean;
   resolve: (ok: boolean) => void;
 }
 
@@ -112,9 +114,11 @@ function ConfirmDialog({ dialog }: { dialog: Dialog }) {
         <h2 id="dialog-title">{dialog.title}</h2>
         {dialog.message && <p>{dialog.message}</p>}
         <div className="row-buttons">
-          <button className="text-btn" autoFocus={dialog.destructive} onClick={() => dialog.resolve(false)}>
-            Cancel
-          </button>
+          {!dialog.notice && (
+            <button className="text-btn" autoFocus={dialog.destructive} onClick={() => dialog.resolve(false)}>
+              Cancel
+            </button>
+          )}
           <button
             className={"primary-btn small" + (dialog.destructive ? " destructive" : "")}
             autoFocus={!dialog.destructive}

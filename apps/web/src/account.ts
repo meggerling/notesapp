@@ -39,9 +39,11 @@ async function clearLocalData() {
 const cleanBase = (serverUrl: string) => serverUrl.trim().replace(/\/$/, "");
 
 /** `login` is an email or a username. `email` is only used when creating an account. */
-export async function signIn(mode: "login" | "signup", serverUrl: string, login: string, password: string, email = "") {
+/** `invite` is an invite link's token: signing up with the address it went to verifies that address. */
+export async function signIn(mode: "login" | "signup", serverUrl: string, login: string, password: string, email = "", invite?: string) {
   const base = cleanBase(serverUrl);
-  const body = mode === "signup" ? { username: login.trim(), password, email: email.trim() || undefined } : { username: login.trim(), password };
+  const body =
+    mode === "signup" ? { username: login.trim(), password, email: email.trim() || undefined, invite } : { username: login.trim(), password };
   await finishSignIn(base, await api<AuthResponse>(`/api/auth/${mode}`, { base, token: "", body }));
 }
 
@@ -138,8 +140,11 @@ export async function setEmail(email: string, password: string): Promise<Account
   return (await api<{ user: AccountUser }>("/api/me/email", { body: { email: email.trim(), password } })).user;
 }
 
+/** Verifying an address also accepts notes shared with it, so this syncs to bring them in. */
 export async function verifyEmail(code: string): Promise<AccountUser> {
-  return (await api<{ user: AccountUser }>("/api/me/email/verify", { body: { code } })).user;
+  const user = (await api<{ user: AccountUser }>("/api/me/email/verify", { body: { code } })).user;
+  void syncNow();
+  return user;
 }
 
 export async function resendEmailCode() {

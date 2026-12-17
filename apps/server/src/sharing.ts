@@ -154,9 +154,14 @@ export function sharingRoutes(app: Express, { db, publicUrl, requireSession, sen
   // Accepting needs an account that has verified the address the invite went to, so a forwarded
   // or leaked link doesn't hand the note to someone else.
   app.post("/api/invites/:token/accept", requireSession, (req, res) => {
-    const inv = db.inviteByToken(sha256(String(req.params.token)));
-    if (!inv) return fail(res, 404, "This invite has expired or was withdrawn. Ask for a new one.");
+    const inv = db.inviteByToken(sha256(String(req.params.token)), true);
     const user = db.getUser(res.locals.userId)!;
+    // Already accepted (opening the link again, or claimed when the address was verified at sign-up).
+    if (inv?.acceptedBy) {
+      if (inv.acceptedBy === user.id && db.roleOf(inv.noteId, user.id)) return res.json({ noteId: inv.noteId });
+      return fail(res, 404, "This invite has already been used.");
+    }
+    if (!inv) return fail(res, 404, "This invite has expired or was withdrawn. Ask for a new one.");
     if (!user.emailVerified || user.email !== inv.email) {
       return fail(res, 403, `This invite was sent to ${inv.email}. Add and verify that address in Settings to accept it.`);
     }

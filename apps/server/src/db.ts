@@ -905,14 +905,24 @@ export class NotesDB {
   }
 
   /** A pending, unexpired invite by its link token, with who sent it. */
-  inviteByToken(tokenHash: string): { id: string; noteId: string; email: string; role: NoteRole; invitedBy: string } | undefined {
+  /**
+   * A pending invite, by its link's token. With `includeAccepted`, also one already accepted (its
+   * `acceptedBy` set), so following the link again can still open the note.
+   */
+  inviteByToken(
+    tokenHash: string,
+    includeAccepted = false,
+  ): { id: string; noteId: string; email: string; role: NoteRole; invitedBy: string; acceptedBy: string | null } | undefined {
     const r = this.db
       .prepare(
         `SELECT i.* FROM note_invites i JOIN notes n ON n.id = i.note_id
-         WHERE i.token_hash = ? AND i.accepted_at IS NULL AND i.expires_at > ? AND n.deleted = 0`,
+         WHERE i.token_hash = ? AND n.deleted = 0
+           AND ${includeAccepted ? "(i.accepted_at IS NOT NULL OR i.expires_at > ?)" : "i.accepted_at IS NULL AND i.expires_at > ?"}`,
       )
       .get(tokenHash, Date.now()) as any;
-    return r ? { id: r.id, noteId: r.note_id, email: r.email, role: roleOrViewer(r.role), invitedBy: r.invited_by } : undefined;
+    return r
+      ? { id: r.id, noteId: r.note_id, email: r.email, role: roleOrViewer(r.role), invitedBy: r.invited_by, acceptedBy: r.accepted_by ?? null }
+      : undefined;
   }
 
   /** Turns an invite into membership (never lowering a role the user already has). */

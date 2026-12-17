@@ -203,7 +203,7 @@ export function createApp({
     const wait = ipLimit.hit(req.ip ?? "");
     if (wait) return limited(res, wait);
     if (!allowSignups && db.userCount() > 0) return fail(res, 403, "New accounts are turned off on this server.");
-    const { username, password, email: rawEmail } = req.body ?? {};
+    const { username, password, email: rawEmail, invite } = req.body ?? {};
     const problem = validateUsername(username) ?? validatePassword(password);
     if (problem) return fail(res, 400, problem);
     const email = rawEmail ? normalizeEmail(rawEmail) : null;
@@ -216,7 +216,14 @@ export function createApp({
     } catch {
       return fail(res, 409, "That username is taken."); // lost a race with an identical signup
     }
-    if (email && mailer) sendCode(user, "verify", email);
+    // Signing up from an invite link with the address it was sent to: the link was emailed there, so it
+    // proves the address as a code would. The shared notes are there straight away.
+    const inv = email && typeof invite === "string" ? db.inviteByToken(sha256(invite)) : undefined;
+    if (email && inv?.email === email) {
+      db.markEmailVerified(user.id, email);
+      db.claimInvites(user.id, email);
+      user = db.getUser(user.id)!;
+    } else if (email && mailer) sendCode(user, "verify", email);
     res.status(201).json({ token: startSession(user.id), user: publicUser(user) });
   });
 

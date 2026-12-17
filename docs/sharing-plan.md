@@ -317,8 +317,18 @@ sharing is offered (`editSharing` turns on edit access once note bodies merge). 
 - Text kept from a note you lost access to becomes "(no longer shared)" instead of "(conflicted copy)".
 - `#/invite/<token>` accepts the invite once signed in (the token waits through sign-up).
 
-**Next slices:** an invite landing page for people without an account (it now just opens sign-up) ·
-the iOS and desktop builds checked against sync v2 · publish to web.
+**Slice 3 (invite links), done:**
+
+- Opening an invite link signed out shows who shared the note, with the invited address filled in for
+  sign-up (or sign in instead). The link waits through sign-up, sign-in and reloads.
+- Signing up from the link with the address it was sent to marks that address verified (the link was
+  emailed there, so it proves it as a code would), and the note is there straight away. A different
+  address is an ordinary sign-up.
+- Signed in to an account without that address: a notice says which address the invite was for, and
+  that verifying it in Settings accepts it (verifying now syncs, so the note appears).
+- Opening a used link again opens the note for the person who accepted it; for anyone else it's used up.
+
+**Next slices:** the iOS and desktop builds checked against sync v2 · publish to web.
 
 ## 10. Decisions for you
 
