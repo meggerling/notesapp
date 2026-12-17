@@ -4,6 +4,13 @@ import { dirname } from "node:path";
 import {
   ASSISTANT_NAMES,
   FOLDER_INKS,
+  cleanFieldDef,
+  cleanNoteFields,
+  fieldKey,
+  findOption,
+  sortFields,
+  type FieldDef,
+  type NoteFields,
   isFolderIcon,
   sortFolders,
   type Assistant,
@@ -165,6 +172,8 @@ export class NotesDB {
     addColumn("folders", "sort_order", "REAL");
     addColumn("folders", "icon", "TEXT");
     addColumn("folders", "query", "TEXT");
+    // Field values on notes (JSON: field id → option ids), and the fields themselves (see fields.ts).
+    addColumn("notes", "fields", "TEXT");
     this.db.exec(`
       -- A verified address belongs to one account; unverified claims can overlap until one is verified.
       CREATE UNIQUE INDEX IF NOT EXISTS users_verified_email ON users(email) WHERE email_verified = 1;
@@ -181,6 +190,18 @@ export class NotesDB {
       );
       CREATE INDEX IF NOT EXISTS notes_user_seq ON notes(user_id, seq);
       CREATE INDEX IF NOT EXISTS folders_user_seq ON folders(user_id, seq);
+      CREATE TABLE IF NOT EXISTS fields (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        multi INTEGER NOT NULL DEFAULT 0,
+        options TEXT NOT NULL DEFAULT '[]',
+        sort_order REAL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        seq INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS fields_user_seq ON fields(user_id, seq);
     `);
   }
 
@@ -337,6 +358,7 @@ export class NotesDB {
       }
       this.db.prepare("DELETE FROM notes WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM folders WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM fields WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM devices WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
@@ -475,7 +497,58 @@ export class NotesDB {
       deleted: !!r.deleted,
       remindAt: r.remind_at ?? null,
       editedBy: assistantOrNull(r.edited_by),
+      fields: parseNoteFields(r.fields),
     };
+  }
+
+  private static field(r: any): FieldDef {
+    let options: unknown = [];
+    try {
+      options = JSON.parse(r.options);
+    } catch {
+      /* stored by this class, so always JSON */
+    }
+    return cleanFieldDef({
+      id: r.id,
+      name: r.name,
+      multi: !!r.multi,
+      options,
+      sortOrder: r.sort_order,
+      updatedAt: r.updated_at,
+      deleted: !!r.deleted,
+    })!;
+  }
+
+  /**
+   * A field definition, last-writer-wins on updatedAt like a folder. Returns the stored one if it was
+   * newer (the push is rejected). Writes to an id owned by someone else are dropped.
+   */
+  putField(userId: string, pushed: FieldDef, origin: string | null = null): FieldDef | null {
+    const f = cleanFieldDef(pushed);
+    if (!f) return null;
+    const existing = this.db.prepare("SELECT * FROM fields WHERE id = ?").get(f.id) as any;
+    if (existing && existing.user_id !== userId) return null;
+    if (existing && existing.updated_at > f.updatedAt) return NotesDB.field(existing);
+    this.db
+      .prepare(
+        `INSERT INTO fields (id, user_id, name, multi, options, sort_order, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, multi=excluded.multi, options=excluded.options,
+           sort_order=excluded.sort_order, updated_at=excluded.updated_at, deleted=excluded.deleted, seq=excluded.seq`,
+      )
+      .run(f.id, userId, f.name, f.multi ? 1 : 0, JSON.stringify(f.options), f.sortOrder, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
+    this.onChange?.(userId, origin, []);
+    return null;
+  }
+
+  /** The user's fields, in the apps' order. */
+  listFields(userId: string): FieldDef[] {
+    return sortFields(this.db.prepare("SELECT * FROM fields WHERE user_id = ? AND deleted = 0").all(userId).map(NotesDB.field));
+  }
+
+  /** A field by id or name (case ignored). */
+  findField(userId: string, idOrName: string): FieldDef | undefined {
+    const key = fieldKey(idOrName);
+    return this.listFields(userId).find((f) => f.id === idOrName || f.name.toLowerCase() === idOrName.trim().toLowerCase() || fieldKey(f.name) === key);
   }
 
   // ---- writes (all go through LWW) -----------------------------------------
@@ -529,6 +602,8 @@ export class NotesDB {
     // Clients from before reminders existed don't send the field: keep the stored reminder.
     if (n.remindAt === undefined) n = { ...n, remindAt: existing?.remind_at ?? null };
     const remindAt = n.deleted || typeof n.remindAt !== "number" || !Number.isFinite(n.remindAt) ? null : n.remindAt;
+    // Clients from before fields leave them out: keep the stored values.
+    const fields = n.deleted ? null : n.fields === undefined ? parseNoteFields(existing?.fields) : cleanNoteFields(n.fields);
     // Clients from before `editedBy` leave it out: the assistant stays credited unless the text changed.
     const editedBy =
       n.editedBy !== undefined
@@ -538,12 +613,12 @@ export class NotesDB {
           : null;
     this.db
       .prepare(
-        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, edited_by, remind_at, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, edited_by, remind_at, fields, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id, body=excluded.body, title=excluded.title,
            plain=excluded.plain, pinned=excluded.pinned, updated_at=excluded.updated_at,
            trashed_at=excluded.trashed_at, deleted=excluded.deleted, edited_by=excluded.edited_by,
-           remind_at=excluded.remind_at, seq=excluded.seq`,
+           remind_at=excluded.remind_at, fields=excluded.fields, seq=excluded.seq`,
       )
       .run(
         n.id,
@@ -559,10 +634,11 @@ export class NotesDB {
         n.deleted ? 1 : 0,
         editedBy,
         remindAt,
+        fields ? JSON.stringify(fields) : null,
         this.nextSeq(),
       );
     this.onChange?.(userId, origin, [n.id]);
-    return adjusted ? { ...n, body, editedBy, remindAt } : null;
+    return adjusted ? { ...n, body, editedBy, remindAt, fields } : null;
   }
 
   // ---- sync -----------------------------------------------------------------
@@ -577,6 +653,10 @@ export class NotesDB {
         .prepare("SELECT * FROM notes WHERE user_id = ? AND seq > ? ORDER BY seq")
         .all(userId, since)
         .map(NotesDB.note),
+      fields: this.db
+        .prepare("SELECT * FROM fields WHERE user_id = ? AND seq > ? ORDER BY seq")
+        .all(userId, since)
+        .map(NotesDB.field),
       cursor: this.cursor(),
     };
   }
@@ -584,7 +664,12 @@ export class NotesDB {
   /** `origin`: the pushing device's session hash, so it isn't notified of its own edits. */
   push(userId: string, req: SyncPushRequest, origin: string | null = null): SyncPushResponse {
     return this.tx(() => {
-      const rejected: SyncPushResponse["rejected"] = { folders: [], notes: [] };
+      const rejected: SyncPushResponse["rejected"] = { folders: [], notes: [], fields: [] };
+      // Fields first, so notes pushed with them refer to fields that exist.
+      for (const f of Array.isArray(req.fields) ? req.fields : []) {
+        const r = this.putField(userId, f, origin);
+        if (r) rejected.fields!.push(r);
+      }
       for (const f of req.folders ?? []) {
         const r = this.putFolder(userId, f, origin);
         if (r) rejected.folders.push(r);
@@ -642,10 +727,20 @@ export class NotesDB {
    * #work/clients, not #workshop, and not "#work" in code), as the apps' search reads it.
    */
   searchNotes(userId: string, query: string, limit = 20): Note[] {
-    const terms = query.trim().split(/\s+/).filter(Boolean);
-    if (terms.length === 0) return this.listNotes(userId, { limit });
+    let terms = query.trim().split(/\s+/).filter(Boolean);
+    // "owner:alice": a field value. They're checked below, like tags; the text match skips them.
+    const defs = this.listFields(userId);
+    const picks: { field: FieldDef; option: string }[] = [];
+    terms = terms.filter((t) => {
+      const m = /^([^:]+):(.+)$/.exec(t);
+      const field = m && defs.find((d) => fieldKey(d.name) === fieldKey(m[1]));
+      if (!field) return true;
+      picks.push({ field, option: m![2].replace(/^"|"$/g, "") });
+      return false;
+    });
+    if (terms.length === 0 && !picks.length) return this.listNotes(userId, { limit });
     const tags = terms.filter((t) => /^#\p{L}/u.test(t)).map((t) => tagKey(t.slice(1)));
-    const where = terms.map(() => "plain LIKE ? ESCAPE '\\'").join(" AND ");
+    const where = terms.map(() => "plain LIKE ? ESCAPE '\\'").join(" AND ") || "1";
     const args = terms.map((t) => `%${t.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
     const found = this.db
       .prepare(
@@ -653,13 +748,13 @@ export class NotesDB {
          ORDER BY (title LIKE ? ESCAPE '\\') DESC, updated_at DESC LIMIT ?`,
       )
       // With tags, the text match only narrows it down: they're checked below, then it's cut to size.
-      .all(userId, ...args, args[0], tags.length ? -1 : limit)
+      .all(userId, ...args, args[0] ?? "", tags.length || picks.length ? -1 : limit)
       .map(NotesDB.note);
-    if (!tags.length) return found;
+    if (!tags.length && !picks.length) return found;
     return found
       .filter((n) => {
         const has = noteTags(n.body).map(tagKey);
-        return tags.every((key) => has.some((t) => tagWithin(t, key)));
+        return tags.every((key) => has.some((t) => tagWithin(t, key))) && picks.every((p) => noteHasValue(n.fields, p.field, p.option));
       })
       .slice(0, limit);
   }
@@ -676,4 +771,23 @@ function inkOrNull(v: unknown): FolderInk | null {
 
 function assistantOrNull(v: unknown): Assistant | null {
   return typeof v === "string" && v in ASSISTANT_NAMES ? (v as Assistant) : null;
+}
+
+function parseNoteFields(v: unknown): NoteFields | null {
+  if (typeof v !== "string") return null;
+  try {
+    return cleanNoteFields(JSON.parse(v));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a note has this value of a field: an option's name, or "any" / "none". */
+export function noteHasValue(fields: NoteFields | null | undefined, field: FieldDef, value: string): boolean {
+  const ids = (fields?.[field.id] ?? []).filter((id) => field.options.some((o) => o.id === id));
+  const v = value.trim().toLowerCase();
+  if (v === "any" && !findOption(field, v)) return ids.length > 0;
+  if (v === "none" && !findOption(field, v)) return ids.length === 0;
+  const option = findOption(field, value);
+  return !!option && ids.includes(option.id);
 }

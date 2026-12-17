@@ -9,10 +9,11 @@
  *   flag:red  flag:yellow  flag:green  flag:any  an open flagged item
  *   due:today  due:overdue  due:week  due:any      an unchecked item due then (today includes overdue)
  *   #work  tag:work                            the tag, or one under it (#work/clients)
+ *   owner:alice  status:"to do"                a field's value (by option name), or any / none
  *
  * Each note's text is kept lowercased, so a keystroke doesn't turn every note's HTML into text again.
  */
-import { daysUntil, htmlToText, tagKey, tagWithin, type Folder, type Priority } from "@quill/shared";
+import { daysUntil, fieldKey, findOption, htmlToText, tagKey, tagWithin, type FieldDef, type Folder, type Priority } from "@quill/shared";
 import type { LocalNote } from "./db";
 import { openFlags, statsOf } from "./stats";
 
@@ -31,7 +32,9 @@ const VALUES: Record<Exclude<Op, "in" | "tag">, string[]> = {
 export type Token =
   | { kind: "word"; text: string; start: number; end: number }
   /** `valid` is false for an unknown operator value (a folder that doesn't exist, flag:purple). */
-  | { kind: "op"; op: Op; value: string; text: string; start: number; end: number; valid: boolean };
+  | { kind: "op"; op: Op; value: string; text: string; start: number; end: number; valid: boolean }
+  /** A field's value, e.g. owner:alice. `option` is null for any / none (see `value`). */
+  | { kind: "field"; field: FieldDef; value: string; text: string; start: number; end: number; valid: boolean };
 
 export interface Search {
   tokens: Token[];
@@ -61,17 +64,23 @@ const HASH_TAG = /^#(\p{L}[\p{L}\p{N}_\-/]*)$/u;
  * Splits a search into its parts, keeping where each is (for highlighting the field). Quotes group
  * words. `folders` are the places notes can be (for in:), `tags` the tags in use, lowercased.
  */
-export function tokenize(q: string, folders: Pick<Folder, "id" | "name">[] = [], tags: string[] = []): Token[] {
+export function tokenize(q: string, folders: Pick<Folder, "id" | "name">[] = [], tags: string[] = [], fields: FieldDef[] = []): Token[] {
   const knownTag = (v: string) => tags.some((t) => tagWithin(t, tagKey(v)));
   const tokens: Token[] = [];
-  const re = /(\w+):("[^"]*"?|\S*)|"([^"]*)"?|\S+/g;
+  const re = /([\p{L}\p{N}_]+):("[^"]*"?|\S*)|"([^"]*)"?|\S+/gu;
   for (let m; (m = re.exec(q)); ) {
     const text = m[0];
     const start = m.index;
     const end = start + text.length;
     const op = m[1]?.toLowerCase();
     const hash = HASH_TAG.exec(text);
-    if (hash) {
+    // A field's name wins over a word, but not over a built-in operator (a field called "Tag").
+    const field = op && !(OPERATORS as readonly string[]).includes(op) ? fields.find((f) => !f.deleted && fieldKey(f.name) === op) : undefined;
+    if (field) {
+      const value = m[2].replace(/^"|"$/g, "");
+      const valid = !!findOption(field, value) || ["any", "none"].includes(value.toLowerCase());
+      tokens.push({ kind: "field", field, value, text, start, end, valid });
+    } else if (hash) {
       tokens.push({ kind: "op", op: "tag", value: hash[1], text, start, end, valid: knownTag(hash[1]) });
     } else if (op && (OPERATORS as readonly string[]).includes(op)) {
       const value = m[2].replace(/^"|"$/g, "").replace(/^#/, "");
@@ -91,11 +100,19 @@ export function tokenize(q: string, folders: Pick<Folder, "id" | "name">[] = [],
 }
 
 /** Compiles a search typed in the field (or a Smart Folder's). */
-export function compileSearch(q: string, folders: Pick<Folder, "id" | "name">[], tags: string[] = []): Search {
-  const tokens = tokenize(q, folders, tags);
+export function compileSearch(q: string, folders: Pick<Folder, "id" | "name">[], tags: string[] = [], fields: FieldDef[] = []): Search {
+  const tokens = tokenize(q, folders, tags, fields);
   const terms = tokens.flatMap((t) => (t.kind === "word" ? [t.text.toLowerCase()] : []));
   const checks: ((n: LocalNote) => boolean)[] = [];
   for (const t of tokens) {
+    if (t.kind === "field" && t.valid) {
+      const { field } = t;
+      const option = findOption(field, t.value);
+      const has = (n: LocalNote) => (n.fields?.[field.id] ?? []).filter((id) => field.options.some((o) => o.id === id));
+      if (option) checks.push((n) => has(n).includes(option.id));
+      else if (t.value.toLowerCase() === "any") checks.push((n) => has(n).length > 0);
+      else checks.push((n) => has(n).length === 0);
+    }
     if (t.kind !== "op" || !t.valid) continue;
     const v = t.value.toLowerCase();
     if (t.op === "in") {
@@ -125,7 +142,7 @@ export function compileSearch(q: string, folders: Pick<Folder, "id" | "name">[],
   return {
     tokens,
     terms,
-    hasOps: tokens.some((t) => t.kind === "op"),
+    hasOps: tokens.some((t) => t.kind !== "word"),
     test: (n) => checks.every((c) => c(n)) && (!terms.length || terms.every((t) => textOf(n).includes(t))),
   };
 }
@@ -164,10 +181,11 @@ export function suggest(
   caret: number,
   folders: Pick<Folder, "name">[],
   tags: { tag: string; count: number }[] = [],
+  fields: FieldDef[] = [],
 ): { from: number; to: number; items: Suggestion[] } | null {
   // The token the caret is at the end of.
   const before = q.slice(0, caret);
-  const m = /(\w+:"[^"]*|\S+)$/.exec(before);
+  const m = /([\p{L}\p{N}_]+:"[^"]*|\S+)$/u.exec(before);
   if (!m || (caret < q.length && /\S/.test(q[caret]))) return null;
   const typed = m[0].toLowerCase();
   if (typed.length < 2 && !typed.includes(":")) return null;
@@ -177,6 +195,16 @@ export function suggest(
     ...tags.map((t) => ({ text: `#${t.tag}`, label: `#${t.tag}`, hint: tagHint(t.count) })),
     ...tags.map((t) => ({ text: `tag:${t.tag}`, label: `tag:${t.tag}`, hint: tagHint(t.count) })),
     ...Object.entries(HINTS).map(([text, hint]) => ({ text, label: text, hint })),
+    ...fields
+      .filter((f) => !f.deleted)
+      .flatMap((f) => {
+        const key = fieldKey(f.name);
+        return [
+          ...f.options.map((o) => ({ text: `${key}:${quote(o.name)}`, label: `${key}:${o.name}`, hint: f.name })),
+          { text: `${key}:any`, label: `${key}:any`, hint: `Any ${f.name}` },
+          { text: `${key}:none`, label: `${key}:none`, hint: `No ${f.name}` },
+        ];
+      }),
   ];
   const items = all.filter((s) => {
     const label = s.label.toLowerCase();

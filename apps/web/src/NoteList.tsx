@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { PRIORITIES, dueLabel, dueLongLabel, folderInk, noteSnippet, noteTitle, type Assistant } from "@quill/shared";
-import type { LocalFolder, LocalNote } from "./db";
+import type { LocalField, LocalFolder, LocalNote } from "./db";
+import { Pill } from "./FieldsBar";
 import { isUnread } from "./seen";
 import { settings } from "./settings";
 import { focusPane, nextRow } from "./panes";
@@ -62,6 +63,8 @@ interface ListProps {
   view: ViewPrefs;
   showFolder: boolean;
   folders: LocalFolder[];
+  /** Fields, for the values a row shows. */
+  fields?: LocalField[];
   seen: Record<string, number>;
   /** A click (with ⌘ or ⇧) or an arrow key (with ⇧) on a note. */
   onPick: (id: string, mode: PickMode) => void;
@@ -302,7 +305,7 @@ function NoteRow({ n, time, ...props }: RowProps & { time: number }) {
           {props.terms.length ? <Highlighted text={snippetAround(snippet(n.body, 2000), props.terms)} terms={props.terms} /> : snippet(n.body) || "Just a title, so far"}
         </span>
       </span>
-      <Facts n={n} showFolder={props.showFolder} folders={props.folders} />
+      <Facts n={n} showFolder={props.showFolder} folders={props.folders} fields={props.fields} />
       {n.dirty === 1 && !!settings.get().token && <span className="unsynced" title="Not yet synced" />}
     </button>
   );
@@ -321,13 +324,14 @@ function NoteCard({ n, ...props }: RowProps) {
       <span className="card-snippet">
         {props.terms.length ? <Highlighted text={snippetAround(snippet(n.body, 2000), props.terms).slice(0, 160)} terms={props.terms} /> : snippet(n.body, 120) || "Just a title, so far"}
       </span>
-      <Facts n={n} showFolder={props.showFolder} folders={props.folders} compact />
+      <Facts n={n} showFolder={props.showFolder} folders={props.folders} fields={props.fields} compact />
     </button>
   );
 }
 
 /** The row's footer: folder, checklist progress, the next due date, open flags and who wrote it. */
-function Facts({ n, showFolder, folders, compact }: { n: LocalNote; showFolder: boolean; folders: LocalFolder[]; compact?: boolean }) {
+function Facts(props: { n: LocalNote; showFolder: boolean; folders: LocalFolder[]; fields?: LocalField[]; compact?: boolean }) {
+  const { n, showFolder, folders, compact } = props;
   const s = statsOf(n);
   const folder = n.folderId ? folders.find((f) => f.id === n.folderId) : undefined;
   const tabs = PRIORITIES.flatMap((p) => Array.from({ length: s.flags[p] }, () => p)).slice(0, 6);
@@ -370,6 +374,23 @@ function Facts({ n, showFolder, folders, compact }: { n: LocalNote; showFolder: 
         ))}
       </span>,
     );
+  }
+  // Field values, as small pills (the field's name is in the tooltip).
+  if (n.fields && props.fields?.length) {
+    for (const f of props.fields) {
+      const ids = n.fields[f.id];
+      if (!ids?.length) continue;
+      const values = f.options.filter((o) => ids.includes(o.id));
+      if (!values.length) continue;
+      parts.push(
+        <span key={`field-${f.id}`} className="fact-field" title={`${f.name}: ${values.map((v) => v.name).join(", ")}`}>
+          {values.slice(0, compact ? 1 : 3).map((v) => (
+            <Pill key={v.id} name={v.name} color={v.color} />
+          ))}
+          {values.length > (compact ? 1 : 3) && <span className="fact-more">+{values.length - (compact ? 1 : 3)}</span>}
+        </span>,
+      );
+    }
   }
   if (n.editedBy) {
     parts.push(

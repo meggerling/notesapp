@@ -318,6 +318,58 @@ describe("sync", () => {
     await client.close();
   });
 
+  test("fields sync, survive older apps, and assistants read, set and search them", async () => {
+    const t = await signup("fielder");
+    const owner = {
+      id: crypto.randomUUID(),
+      name: "Owner",
+      multi: false,
+      options: [
+        { id: "o-alice", name: "Alice", color: "teal" },
+        { id: "o-bob", name: "Bob", color: "bogus" },
+      ],
+      sortOrder: null,
+      updatedAt: 1000,
+      deleted: false,
+    };
+    const n = note({ body: "<h1>Launch</h1><p>plan</p>", fields: { [owner.id]: ["o-alice"] } });
+    await post("/api/sync", { folders: [], notes: [n], fields: [owner] }, t).then(json);
+    const pulled = await pull(t);
+    assert.equal(pulled.fields.length, 1);
+    assert.equal(pulled.fields[0].options[1].color, null, "an unknown colour is dropped");
+    assert.deepEqual(pulled.notes[0].fields, { [owner.id]: ["o-alice"] });
+    // An app from before fields edits the note: its values stay.
+    const { fields: _, ...old } = n;
+    await push(t, [{ ...old, body: "<h1>Launch</h1><p>plan v2</p>", updatedAt: 2000 }]);
+    assert.deepEqual((await pull(t)).notes[0].fields, { [owner.id]: ["o-alice"] });
+    // An older definition loses to the stored one.
+    const stale = await post("/api/sync", { folders: [], notes: [], fields: [{ ...owner, name: "Old", updatedAt: 500 }] }, t).then(json);
+    assert.equal(stale.rejected.fields[0].name, "Owner");
+
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const call = async (name: string, args: Record<string, unknown>) => parse(await client.callTool({ name, arguments: args }));
+    assert.deepEqual((await call("get_note", { id: n.id })).fields, { Owner: "Alice" });
+    // Setting values by name: a new option, and a new multi-value field.
+    const made = await call("create_note", { title: "Hire", content: "", fields: { owner: "Carol", Labels: ["Home", "Urgent"] } });
+    assert.deepEqual(made.created.fields, { Labels: ["Home", "Urgent"], Owner: "Carol" });
+    const fields = await call("list_fields", {});
+    assert.deepEqual(
+      fields.map((f: { name: string; multi: boolean; options: { name: string }[] }) => [f.name, f.multi, f.options.map((o) => o.name)]),
+      [["Labels", true, ["Home", "Urgent"]], ["Owner", false, ["Alice", "Bob", "Carol"]]],
+    );
+    const titles = async (query: string) => (await call("search_notes", { query })).map((x: { title: string }) => x.title).sort();
+    assert.deepEqual(await titles("owner:alice"), ["Launch"]);
+    assert.deepEqual(await titles("owner:any"), ["Hire", "Launch"]);
+    assert.deepEqual(await titles("labels:none"), ["Launch"]);
+    assert.deepEqual(await titles("labels:urgent owner:carol"), ["Hire"]);
+    assert.deepEqual(await titles("owner:alice v2"), ["Launch"]);
+    // null removes a field from the note; a single-value field keeps one value.
+    const upd = await call("update_note", { id: made.created.id, fields: { Labels: null, Owner: ["Alice", "Bob"] } });
+    assert.deepEqual(upd.updated.fields, { Owner: "Bob" });
+    await client.close();
+  });
+
   test("users only ever see their own notes", async () => {
     const a = await signup("grace");
     const b = await signup("heidi");
@@ -391,7 +443,7 @@ describe("MCP", () => {
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(tools, [
       "create_folder", "create_note", "delete_note", "fetch", "get_note",
-      "list_folders", "list_notes", "list_tags", "search", "search_notes", "update_note",
+      "list_fields", "list_folders", "list_notes", "list_tags", "search", "search_notes", "update_note",
     ]);
 
     await client.callTool({ name: "create_folder", arguments: { name: "Recipes" } });

@@ -79,6 +79,7 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
       {/* A phone has no room for a menu beside a menu: Move to… opens a sheet of folders. */}
       {isMobile() ? <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} /> : <MoveSubmenu />}
       {!isMobile() && <TagSubmenu />}
+      {inEditor && <CommandItem id="note.addField" />}
       <CommandItem id="note.duplicate" />
       {inEditor && (
         <>

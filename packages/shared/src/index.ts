@@ -82,6 +82,11 @@ export interface Note {
    * keeps the stored value instead of clearing it.
    */
   remindAt?: number | null;
+  /**
+   * Its field values (Owner: Alice), by field and option id; see fields.ts. null: none. Older clients
+   * leave it out; the server then keeps the stored values.
+   */
+  fields?: NoteFields | null;
 }
 
 /** Registers this device for push notifications (POST /api/devices). */
@@ -96,6 +101,8 @@ export interface DeviceRegistration {
 export interface SyncPullResponse {
   folders: Folder[];
   notes: Note[];
+  /** Field definitions. Older servers leave it out. */
+  fields?: FieldDef[];
   cursor: number;
 }
 
@@ -111,6 +118,7 @@ export type PushNote = Note & { baseUpdatedAt?: number | null };
 export interface SyncPushRequest {
   folders: Folder[];
   notes: PushNote[];
+  fields?: FieldDef[];
 }
 
 export interface SyncPushResponse {
@@ -118,7 +126,7 @@ export interface SyncPushResponse {
    * The server's copy, for records it didn't take as pushed: it was newer, it changed since the
    * pushed edit's base, or it was stored with a later `updatedAt`. Devices adopt these.
    */
-  rejected: { folders: Folder[]; notes: Note[] };
+  rejected: { folders: Folder[]; notes: Note[]; fields?: FieldDef[] };
   cursor: number;
 }
 
@@ -140,6 +148,19 @@ export { appendMarkdown, htmlToMarkdown, linkNoteTitles, markdownToHtml, safeHre
 export { DUE_EMOJI, dayOf, daysUntil, dueLabel, dueLongLabel, isIsoDay, isoDay, parseDue, type DueState } from "./dates";
 export { cleanTag, noteTags, replaceTag, tagKey, tagRanges, tagWithin, tagsInText } from "./tags";
 import { noteTags } from "./tags";
+export {
+  FIELD_LIMITS,
+  cleanFieldDef,
+  cleanNoteFields,
+  fieldKey,
+  findOption,
+  noteFieldValues,
+  sortFields,
+  type FieldDef,
+  type FieldOption,
+  type NoteFields,
+} from "./fields";
+import type { FieldDef, NoteFields } from "./fields";
 import { escapeHtml, PRIORITY_EMOJI, type Priority } from "./priority";
 import { htmlToMarkdown, markdownToHtml } from "./markdown";
 

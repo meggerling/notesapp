@@ -324,7 +324,10 @@ const SYNC_LABEL: Record<SyncState["kind"], string> = {
 function SyncDrop({ onSignIn }: { onSignIn: () => void }) {
   const s = useSyncExternalStore(syncStatus.subscribe, syncStatus.get);
   const pending = useLiveQuery(
-    async () => (await db.notes.where("dirty").equals(1).count()) + (await db.folders.where("dirty").equals(1).count()),
+    async () =>
+      (await db.notes.where("dirty").equals(1).count()) +
+      (await db.folders.where("dirty").equals(1).count()) +
+      (await db.fields.where("dirty").equals(1).count()),
     [],
     0,
   );

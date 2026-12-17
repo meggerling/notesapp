@@ -49,9 +49,11 @@ export interface EditorUi {
   noteLink: NoteLinkMenuState | null;
   due: DuePickerState | null;
   tagMenu: TagMenuState | null;
+  /** A note's field picker (FieldsBar.tsx): for a field, or with fieldId null, + Field. */
+  fieldPicker: { noteId: string; fieldId: string | null } | null;
 }
 
-let state: EditorUi = { panel: false, linkEditing: false, slash: null, noteLink: null, due: null, tagMenu: null };
+let state: EditorUi = { panel: false, linkEditing: false, slash: null, noteLink: null, due: null, tagMenu: null, fieldPicker: null };
 const listeners = new Set<() => void>();
 
 export const editorUi = {
@@ -80,6 +82,7 @@ export const popoverOpen = () => {
     !!s.noteLink ||
     !!s.due ||
     !!s.tagMenu?.items.length ||
+    !!s.fieldPicker ||
     !!document.querySelector(".item-menu, .find-bar:focus-within")
   );
 };

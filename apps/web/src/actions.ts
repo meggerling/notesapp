@@ -13,6 +13,9 @@ function now() {
   return last;
 }
 
+/** For records edited elsewhere (noteFields.ts): the same clock. */
+export const stamp = () => now();
+
 /** Reverses an action, for ⌘Z and the Undo button on a toast (see undo.ts). False: nothing left to undo. */
 export type Undo = () => Promise<boolean | void>;
 
@@ -22,7 +25,7 @@ async function patchNote(id: string, patch: Partial<LocalNote>) {
 }
 
 /** Applies `patch`, and returns how to put the changed fields back. */
-async function undoablePatch(id: string, patch: Partial<LocalNote>): Promise<Undo> {
+export async function undoablePatch(id: string, patch: Partial<LocalNote>): Promise<Undo> {
   const before = await db.notes.get(id);
   await patchNote(id, patch);
   if (!before) return async () => false;

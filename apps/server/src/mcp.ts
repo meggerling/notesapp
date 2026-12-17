@@ -2,7 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
   type Assistant,
+  type FieldDef,
   type Note,
+  type NoteFields,
+  findOption,
+  noteFieldValues,
   appendMarkdown,
   composeBody,
   htmlToMarkdown,
@@ -10,6 +14,7 @@ import {
   linkNoteTitles,
   newId,
   noteTags,
+  fieldKey,
   tagKey,
   noteSnippet,
   noteTitle,
@@ -74,7 +79,58 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     pinned: n.pinned,
     updatedAt: new Date(n.updatedAt).toISOString(),
     ...(n.remindAt ? { reminder: new Date(n.remindAt).toISOString() } : {}),
+    ...fieldsOf(n),
   });
+  /** A note's field values by name, e.g. { Owner: "Alice", Labels: ["Home", "Urgent"] }. */
+  const fieldsOf = (n: Note): { fields?: Record<string, string | string[] | null> } => {
+    const values = noteFieldValues(n.fields, db.listFields(userId));
+    if (!values.length) return {};
+    return {
+      fields: Object.fromEntries(
+        values.map(({ field, options }) => [field.name, field.multi ? options.map((o) => o.name) : (options[0]?.name ?? null)]),
+      ),
+    };
+  };
+  const fieldsArg = z
+    .record(z.string(), z.union([z.string(), z.array(z.string()), z.null()]))
+    .optional()
+    .describe(
+      "Field values to set, by field name, e.g. { \"Owner\": \"Alice\", \"Labels\": [\"Home\", \"Urgent\"] }. " +
+        "Values are matched to the field's options by name; a new name adds it as an option, and a new field name " +
+        "creates the field (several values make it a multi-value field). null or [] removes the field from the note. " +
+        "Fields not named are left as they are. See list_fields.",
+    );
+  /**
+   * Applies field values given by name: finds or creates the fields and options (storing changed
+   * definitions), and returns the note's new values.
+   */
+  const applyFields = (current: NoteFields | null | undefined, given: Record<string, string | string[] | null>): NoteFields | null => {
+    const next: NoteFields = { ...(current ?? {}) };
+    const now = Date.now();
+    for (const [name, raw] of Object.entries(given)) {
+      const values = (raw === null ? [] : Array.isArray(raw) ? raw : [raw]).map((v) => v.replace(/\s+/g, " ").trim()).filter(Boolean);
+      let def: FieldDef | undefined = db.findField(userId, name);
+      if (!def) {
+        if (!values.length) continue;
+        def = { id: newId(), name: name.trim(), multi: values.length > 1, options: [], sortOrder: null, updatedAt: now, deleted: false };
+      }
+      let changed = !db.findField(userId, def.id);
+      const ids: string[] = [];
+      for (const v of def.multi ? values : values.slice(-1)) {
+        let o = findOption(def, v);
+        if (!o) {
+          o = { id: newId(), name: v, color: null };
+          def = { ...def, options: [...def.options, o] };
+          changed = true;
+        }
+        ids.push(o.id);
+      }
+      if (changed) db.putField(userId, { ...def, updatedAt: Math.max(now, def.updatedAt + 1) });
+      if (values.length) next[def.id] = ids;
+      else delete next[def.id];
+    }
+    return Object.keys(next).length ? next : null;
+  };
   const reminderArg = z
     .string()
     .optional()
@@ -180,6 +236,31 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
   );
 
   server.registerTool(
+    "list_fields",
+    {
+      title: "List fields",
+      description:
+        "List the user's note fields: named properties with a pick-list of values, such as Owner (Alice, Bob) or " +
+        "Status (To do, Doing, Done). 'multi' fields take several values per note. Notes show their values in " +
+        "get_note and list results; set them with the fields argument of create_note / update_note; find notes " +
+        "with search_notes, e.g. 'owner:alice', 'status:\"to do\"', 'owner:none' or 'owner:any'.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const notes = db.listNotes(userId, { limit: 100_000 });
+      return json(
+        db.listFields(userId).map((f) => ({
+          name: f.name,
+          search: fieldKey(f.name),
+          multi: f.multi,
+          options: f.options.map((o) => ({ name: o.name, notes: notes.filter((n) => n.fields?.[f.id]?.includes(o.id)).length })),
+        })),
+      );
+    },
+  );
+
+  server.registerTool(
     "list_notes",
     {
       title: "List notes",
@@ -205,7 +286,9 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     "search_notes",
     {
       title: "Search notes",
-      description: "Full-text search across all notes. All words must match. '#tag' finds notes with that tag.",
+      description:
+        "Full-text search across all notes. All words must match. '#tag' finds notes with that tag; 'field:value' " +
+        "(e.g. owner:alice, status:\"to do\", owner:none, owner:any) finds notes by a field's value (see list_fields).",
       inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() },
       annotations: { readOnlyHint: true },
     },
@@ -247,9 +330,10 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         folder: z.string().optional().describe("Folder name or id; defaults to 'Unfiled' (no folder)"),
         pinned: z.boolean().optional(),
         reminder: reminderArg,
+        fields: fieldsArg,
       },
     },
-    async ({ title, content, folder, pinned, reminder }) => {
+    async ({ title, content, folder, pinned, reminder, fields }) => {
       const r = resolveFolder(folder);
       if ("error" in r) return fail(r.error);
       const remindAt = parseReminder(reminder);
@@ -266,6 +350,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         deleted: false,
         remindAt: remindAt ?? null,
         editedBy: assistant,
+        fields: fields ? applyFields(null, fields) : null,
       };
       db.putNote(userId, note);
       return json({ created: summary(note), url: noteUrl(note.id) });
@@ -279,7 +364,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       description:
         "Change a note. mode 'append' adds Markdown to the end (items continue a list the note ends with); " +
         "'replace' rewrites the whole note with the given title and content (Markdown as get_note returns it; " +
-        "a leading '# ' title line is fine). Can also move, pin or unpin it, or set or clear a reminder.",
+        "a leading '# ' title line is fine). Can also move, pin or unpin it, set or clear a reminder, and set field values.",
       inputSchema: {
         id: z.string(),
         mode: z.enum(["append", "replace"]).default("append"),
@@ -288,9 +373,10 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         folder: z.string().optional().describe("Move to this folder"),
         pinned: z.boolean().optional(),
         reminder: reminderArg,
+        fields: fieldsArg,
       },
     },
-    async ({ id, mode, content, title, folder, pinned, reminder }) => {
+    async ({ id, mode, content, title, folder, pinned, reminder, fields }) => {
       const n = db.getNote(userId, id);
       if (!n) return fail(`Note ${id} not found`);
       const remindAt = parseReminder(reminder);
@@ -309,6 +395,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       }
       if (pinned !== undefined) next.pinned = pinned;
       if (remindAt !== undefined) next.remindAt = remindAt;
+      if (fields) next.fields = applyFields(n.fields, fields);
       db.putNote(userId, next);
       return json({ updated: summary(next), content: htmlToMarkdown(next.body) });
     },
