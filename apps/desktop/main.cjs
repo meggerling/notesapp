@@ -16,10 +16,11 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 
-// Saved notes and settings live in a folder named after the app. It was called Quill Notes before the
-// ProperNotes rename, so keep that folder name: otherwise the renamed app would start with no offline notes.
+// Saved notes and settings live in ~/Library/Application Support/@quill/desktop: Electron's default,
+// named after this package's "name" (not the app's display name). Pin it, so renaming the app or the
+// package never starts it with no offline notes and signed out.
 // The dev build keeps its notes apart from the installed app's, like the iOS live mode does.
-app.setPath("userData", path.join(app.getPath("appData"), DEV_URL ? "Quill Notes (Dev)" : "Quill Notes"));
+app.setPath("userData", path.join(app.getPath("appData"), DEV_URL ? "Quill Notes (Dev)" : "@quill/desktop"));
 
 // ---- window size and position, remembered between launches ----
 const stateFile = () => path.join(app.getPath("userData"), "window-state.json");
