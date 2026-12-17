@@ -47,6 +47,15 @@ declare module "@tiptap/core" {
       outdentItem: () => ReturnType;
       /** Make the plain line holding the cursor, right below a list, a sub-item of that list's last item. */
       nestUnderList: () => ReturnType;
+      /**
+       * Nest the first item of a list under the last item of the list right above it (a bullet
+       * list typed under a checklist): it keeps its kind and takes its sub-items along.
+       */
+      nestUnderPreviousList: () => ReturnType;
+      /** Tab: nest the list item at `pos` (or holding the cursor) under the item above it. */
+      indentItem: (pos?: number) => ReturnType;
+      /** Shift-Tab: move the list item at `pos` (or holding the cursor) out one level. */
+      outdentListItem: (pos?: number) => ReturnType;
     };
   }
 }
@@ -189,6 +198,24 @@ function convertItem(tr: Transaction, item: ItemRef, to: "listItem" | "taskItem"
 function parentItem(doc: PMNode, item: ItemRef): PMNode | null {
   const $list = doc.resolve(item.listPos);
   return $list.depth > 0 && ITEM_TYPES.has($list.parent.type.name) ? $list.parent : null;
+}
+
+/** The list right before the one holding `item`, if there is one. */
+function listAbove(doc: PMNode, item: ItemRef): PMNode | null {
+  const $list = doc.resolve(item.listPos);
+  const index = $list.index();
+  const prev = index > 0 ? $list.parent.child(index - 1) : null;
+  return prev && LIST_TYPES.has(prev.type.name) ? prev : null;
+}
+
+/**
+ * Puts the cursor in the item's own text (from the menu, it may be anywhere), so the list
+ * commands, which act on the selection, act on this item. A cursor already there stays.
+ */
+function withCursorIn<C extends { setTextSelection: (p: number) => C }>(c: C, state: EditorState, item: ItemRef): C {
+  const ownEnd = item.pos + 1 + (item.node.firstChild?.nodeSize ?? 0);
+  const { from, to } = state.selection;
+  return from > item.pos && to < ownEnd ? c : c.setTextSelection(item.pos + 2);
 }
 
 /** Sorts every list in the document that is out of order. */
@@ -340,6 +367,61 @@ export const ListTools = Extension.create<ListToolsOptions>({
             .liftListItem(to)
             .run();
         },
+      nestUnderPreviousList:
+        () =>
+        ({ tr, dispatch }) => {
+          const item = findItem(tr.doc, tr.selection.from);
+          if (!item || item.index !== 0) return false;
+          const prev = listAbove(tr.doc, item);
+          if (!prev) return false;
+          if (dispatch) {
+            const sel = tr.selection;
+            const anchor = sel.anchor - item.pos;
+            const head = sel.head - item.pos;
+            // Take the item out (or its whole list, if it was the only item)...
+            if (item.list.childCount === 1) tr.delete(item.listPos, item.listPos + item.list.nodeSize);
+            else tr.delete(item.pos, item.pos + item.node.nodeSize);
+            // ...and put it at the end of the item above, in that item's sub-list of its kind if
+            // it ends with one. (Everything here is before what was deleted, so it hasn't moved.)
+            const lastContentEnd = item.listPos - 2;
+            const nested = prev.lastChild!.lastChild;
+            let newPos: number;
+            if (nested && nested.type === item.list.type) {
+              newPos = lastContentEnd - 1;
+              tr.insert(newPos, item.node);
+            } else {
+              tr.insert(lastContentEnd, item.list.type.create(null, item.node));
+              newPos = lastContentEnd + 1;
+            }
+            if (sel instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, newPos + anchor, newPos + head));
+          }
+          return true;
+        },
+      indentItem:
+        (pos) =>
+        ({ state, chain, dispatch }) => {
+          const item = findItem(state.doc, state.selection.from, pos);
+          // Possible under an earlier sibling, or (for a first item) under the list right above.
+          if (!item || (item.index === 0 && !listAbove(state.doc, item))) return false;
+          // The list commands act on the selection, which a dry run (the menu asking whether
+          // this is possible) can't move: answer from the check above instead.
+          if (!dispatch) return true;
+          const type = item.node.type.name;
+          return withCursorIn(chain(), state, item)
+            .first(({ commands }) => [() => commands.sinkListItem(type), () => commands.nestUnderPreviousList()])
+            .run();
+        },
+      outdentListItem:
+        (pos) =>
+        ({ state, chain, dispatch }) => {
+          const item = findItem(state.doc, state.selection.from, pos);
+          if (!item) return false;
+          if (!dispatch) return true; // any item can move left: out of its list, at worst
+          const type = item.node.type.name;
+          return withCursorIn(chain(), state, item)
+            .first(({ commands }) => [() => commands.outdentItem(), () => commands.liftListItem(type)])
+            .run();
+        },
       nestUnderList:
         () =>
         ({ tr, dispatch }) => {
@@ -400,7 +482,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
         const e = this.editor;
         if (!e.isEditable || e.isActive("codeBlock")) return false;
         const item = findItem(e.state.doc, e.state.selection.from);
-        if (item) e.commands.sinkListItem(item.node.type.name);
+        if (item) e.commands.indentItem();
         else e.commands.nestUnderList();
         return true;
       },
@@ -408,7 +490,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
         const e = this.editor;
         if (!e.isEditable || e.isActive("codeBlock")) return false;
         const item = findItem(e.state.doc, e.state.selection.from);
-        if (item && !e.commands.outdentItem()) e.commands.liftListItem(item.node.type.name);
+        if (item) e.commands.outdentListItem();
         return true;
       },
     };

@@ -457,7 +457,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
     fn();
   };
   const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 228));
-  const below = anchor.bottom + 380 < window.innerHeight;
+  const below = anchor.bottom + 450 < window.innerHeight;
   const style = below ? { left, top: anchor.bottom + 4 } : { left, bottom: window.innerHeight - anchor.top + 4 };
 
   return (
@@ -496,6 +496,16 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           {label} <kbd>{keys}</kbd>
         </button>
       ))}
+      <button role="menuitem" disabled={!editor.can().indentItem(pos)} onClick={run(() => editor.chain().focus().indentItem(pos).run())}>
+        Nest Under Item Above <kbd>⇥</kbd>
+      </button>
+      <button
+        role="menuitem"
+        disabled={!editor.can().outdentListItem(pos)}
+        onClick={run(() => editor.chain().focus().outdentListItem(pos).run())}
+      >
+        Move Out a Level <kbd>⇧⇥</kbd>
+      </button>
       {editor.state.doc.nodeAt(pos)?.type.name === "taskItem" ? (
         <button role="menuitem" onClick={run(() => editor.chain().focus().setItemKind("bullet", pos).run())}>
           Turn into Bullet
