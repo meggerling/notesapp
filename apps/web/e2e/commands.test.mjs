@@ -1,0 +1,1654 @@
+/**
+ * Every command can be reached both ways (docs/ux-plan.md, Phase 2 "done when"):
+ *  - by keyboard: a shortcut, a single key, or the ⌘K bar;
+ *  - by mouse (or touch): a button or menu item somewhere in the app.
+ *
+ * It runs the dev server, opens the app in Chrome (desktop, then a phone), goes through its screens
+ * and menus, and collects the `data-command` of every control it sees. A command no control runs
+ * must be listed below with the reason.
+ *
+ * Run with `npm run e2e` (in apps/web). It uses the Chrome installed on this computer; set
+ * QUILL_CHROME to the path of another Chrome or Chromium to use that.
+ */
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { chromium } from "playwright-core";
+
+/** Commands whose mouse path is the ⌘K bar (its button is in the search field), and why. */
+const VIA_COMMAND_BAR = {
+  "app.goToNote": "clicking a note in the list is the mouse version",
+  "nav.back": "the Mac app's Go menu; in a browser, the toolbar has no Back",
+  "nav.forward": "the Mac app's Go menu; in a browser, the toolbar has no Forward",
+};
+/** Commands whose controls only show when signed in (the test runs signed out), and where they are. */
+const SIGNED_IN = {
+  "note.copyLink": "the note's ••• and right-click menus",
+  "sync.now": "the sync status button at the bottom of the sidebar",
+  "sync.offline": "the Work Offline switch in Settings",
+};
+/** Commands with a mouse path that isn't a control, and what it is. */
+const BY_HAND = {
+  "edit.undo": "the Undo button on each toast",
+  "list.check": "clicking the item's checkbox",
+  "editor.leave": "clicking the note list",
+};
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+let server;
+let browser;
+let url;
+
+before(async () => {
+  server = await createServer({ root, configFile: `${root}/vite.config.ts`, logLevel: "error", server: { port: 5290, strictPort: false } });
+  await server.listen();
+  url = server.resolvedUrls.local[0];
+  browser = await chromium.launch(process.env.QUILL_CHROME ? { executablePath: process.env.QUILL_CHROME } : { channel: "chrome" });
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+/** Opens the app in a new browser profile with a folder and a few notes in it. */
+async function openApp(options = {}) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
+  // Signed out, using Quill on this device only (the sign-in screen's "Use Without an Account").
+  await context.addInitScript(() => {
+    if (!localStorage.getItem("quill.settings")) localStorage.setItem("quill.settings", JSON.stringify({ localOnly: true }));
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url);
+  await page.waitForFunction(() => window.__quill);
+  await page.evaluate(async () => {
+    const { createNote, createFolder } = await import("/src/actions.ts");
+    const recipes = await createFolder("Recipes");
+    await createNote(recipes, "<h1>Pancakes</h1><p>Flour, eggs, milk.</p>");
+    await createNote(recipes, "<h1>Bread</h1><p>Some text.</p>");
+    await createNote(null, "<h1>Ideas</h1><p>Write more.</p>");
+    await createNote(
+      null,
+      '<h1>Packing</h1><ul data-type="taskList"><li data-checked="false" data-type="taskItem"><p>Passport</p></li><li data-checked="false" data-type="taskItem"><p>Charger</p></li></ul>',
+    );
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.__quill && document.querySelectorAll('[role="option"]').length === 4);
+  return { context, page, errors };
+}
+
+/** Adds the commands of every control on screen now (hidden ones don't count). */
+async function collect(page, seen) {
+  const ids = await page.$$eval("[data-command]", (els) =>
+    els.filter((e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: false })).map((e) => e.dataset.command),
+  );
+  for (const id of ids) seen.add(id);
+}
+
+const row = (page, title) => page.locator(`[role="option"][data-title="${title}"]`);
+/** On a phone, waits for a screen to finish sliding in or out (stack.ts). */
+const settled = (page) => page.waitForFunction(() => !document.querySelector(".app > [data-stack]"));
+/** A finger on a phone (CDP touch events): `drag` moves it from one point to another in steps. */
+async function finger(context, page) {
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  return {
+    touch,
+    async drag([x0, y0], [x1, y1], steps = 8, pause = 16) {
+      await touch("touchStart", x0, y0);
+      for (let i = 1; i <= steps; i++) {
+        await touch("touchMove", x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps);
+        await page.waitForTimeout(pause);
+      }
+      await touch("touchEnd");
+    },
+  };
+}
+/** Clicks something that opens a menu, and waits for the menu. */
+const openMenu = async (page, target, options) => {
+  await target.click(options);
+  await page.waitForSelector('[role="menu"]');
+};
+/** Escape closes one level (a submenu, then its menu), as on a Mac. */
+const closeMenus = async (page) => {
+  for (let i = 0; i < 3 && (await page.locator('[role="menu"]').count()); i++) {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(250);
+  }
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
+};
+
+async function tourDesktop(page, seen) {
+  await row(page, "Pancakes").click();
+  await collect(page, seen); // sidebar, list header, search, note toolbar, format bar
+
+  // The list's ••• menu (a folder's, then Everything's), the note's ••• and right-click menus.
+  await page.locator('[data-folder]').first().click();
+  await openMenu(page, page.getByRole("button", { name: "Folder and view options" }));
+  await collect(page, seen);
+  await closeMenus(page);
+  await openMenu(page, page.locator("[data-folder]").first(), { button: "right" });
+  await collect(page, seen);
+  await closeMenus(page);
+  await page.locator('[data-scope="all"]').click();
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await collect(page, seen);
+  await closeMenus(page);
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Move to" }).hover();
+  await page.waitForSelector('[role="menu"] >> nth=1');
+  await collect(page, seen);
+  await closeMenus(page);
+  await openMenu(page, row(page, "Ideas"), { button: "right" });
+  await collect(page, seen);
+  await closeMenus(page);
+
+  // A checklist item: its handle's menu and the format bar's item buttons. With an item checked, the
+  // checklist shows its "1 completed" row.
+  await row(page, "Packing").click();
+  await page.locator('.ProseMirror ul[data-type="taskList"] > li', { hasText: "Charger" }).locator("label").click();
+  await page.waitForSelector(".li-fold-row");
+  await page.locator(".ProseMirror li p", { hasText: "Passport" }).click();
+  await collect(page, seen);
+  await page.getByRole("button", { name: "Drag to reorder, or click for options" }).first().click();
+  await page.waitForSelector(".item-menu");
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+
+  // A note with a link and sections: the Aa panel, the slash menu, the find bar, the link's card, the
+  // selection toolbar, a paragraph's and a heading's grip menus, the fold chevrons, and the note's •••.
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, '<h1>Guide</h1><p>Read <a href="https://example.com/">the docs</a> first.</p><h2>Setup</h2><p>Install it.</p><h2>Use</h2><p>Run it.</p>');
+  });
+  await row(page, "Guide").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  await editor.locator("p", { hasText: "Install it." }).click();
+  await page.locator('[data-command="format.panel"]').click();
+  await page.waitForSelector(".format-panel");
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".format-panel"));
+
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  await page.waitForSelector(".slash-menu");
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".slash-menu"));
+
+  await page.keyboard.press(`${mod}+f`);
+  await page.locator(".find-bar input").fill("it");
+  await page.getByRole("button", { name: "Show Replace" }).click();
+  await collect(page, seen);
+  await page.locator(".find-bar .text-btn", { hasText: "Done" }).click();
+  await page.waitForFunction(() => !document.querySelector(".find-bar"));
+
+  await editor.locator("a", { hasText: "the docs" }).click();
+  await page.waitForSelector(".link-popover");
+  await collect(page, seen);
+
+  await editor.locator("p", { hasText: "Run it." }).dblclick();
+  await page.waitForSelector(".sel-toolbar", { state: "visible" });
+  await collect(page, seen);
+
+  await editor.locator("p", { hasText: "Run it." }).hover();
+  await page.locator(".li-handle").click();
+  await page.waitForSelector('[aria-label="Block options"]');
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+
+  const use = editor.locator("h2", { hasText: "Use" });
+  await editor.locator("p", { hasText: "Install it." }).click();
+  await use.hover();
+  await use.locator(".fold-chev").click();
+  await page.waitForSelector(".fold-chev.folded");
+  await collect(page, seen);
+  await use.hover();
+  await page.locator(".li-handle").click();
+  await page.waitForSelector('[aria-label="Block options"]');
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await collect(page, seen);
+  await closeMenus(page);
+
+  // Several notes selected.
+  await row(page, "Ideas").click();
+  await row(page, "Pancakes").click({ modifiers: ["Shift"] });
+  await page.waitForSelector(".summary-card");
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+
+  // The Trash.
+  await row(page, "Ideas").click();
+  await page.locator('.editor-pane [data-command="note.trash"]').click();
+  await page.locator('[data-scope="trash"]').click();
+  await row(page, "Ideas").click();
+  await collect(page, seen);
+  await openMenu(page, row(page, "Ideas"), { button: "right" });
+  await collect(page, seen);
+  await closeMenus(page);
+
+  // Tags and Smart Folders: a note's Tag submenu, a tag's right-click menu, a Smart Folder's search
+  // (with Edit) and menu, and the field's Save as Smart Folder button while there's a search.
+  await page.evaluate(async () => {
+    const { createNote, createFolder } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Plans</h1><p>Call Ann #work</p>");
+    await createFolder("Open work", "#work");
+  });
+  await page.locator('[data-scope="all"]').click();
+  await row(page, "Plans").click();
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Tag", exact: true }).hover();
+  await page.waitForSelector('[role="menu"] >> nth=1');
+  await collect(page, seen);
+  await closeMenus(page);
+  await openMenu(page, page.locator('.folder-item[data-tag="work"]'), { button: "right" });
+  await collect(page, seen);
+  await closeMenus(page);
+  await page.locator(".folder-item[data-smart]").click();
+  await page.waitForSelector(".smart-query");
+  await collect(page, seen);
+  await openMenu(page, page.locator(".folder-item[data-smart]"), { button: "right" });
+  await collect(page, seen);
+  await closeMenus(page);
+  await page.getByLabel("Search or start a note").fill("call");
+  await collect(page, seen);
+  await page.getByLabel("Search or start a note").fill("");
+
+  // Templates: the empty view's starters; then a template's banner and menu, and the list's ••• submenu.
+  await page.locator('[data-scope="templates"]').click();
+  await page.waitForSelector(".list-empty-action");
+  await collect(page, seen);
+  await page.locator(".list-empty-action").click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 4);
+  await row(page, "To-do").click();
+  await page.waitForSelector(".template-banner");
+  await collect(page, seen);
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await collect(page, seen);
+  await closeMenus(page);
+  await page.locator('[data-scope="all"]').click();
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitem", { name: "New Note from Template" }).hover();
+  await page.waitForSelector('[role="menu"] >> nth=1');
+  await collect(page, seen);
+  await closeMenus(page);
+
+  // A table: the format bar's Table Options opens its menu.
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Budget</h1><table><tbody><tr><th><p>Item</p></th><th><p>Cost</p></th></tr><tr><td><p>Rent</p></td><td><p>1450</p></td></tr></tbody></table>");
+  });
+  await row(page, "Budget").click();
+  await editor.locator("td p", { hasText: "Rent" }).click();
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.waitForSelector(".table-menu");
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+
+  // Settings (a sheet, which opens a moment after it's asked for).
+  await page.locator('[data-command="app.settings"]').click();
+  await page.waitForSelector('.sheet [data-command="app.shortcuts"]');
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
+}
+
+async function tourPhone(page, seen) {
+  await collect(page, seen); // the compose button by the search field
+  await row(page, "Packing").click();
+  await settled(page);
+  await page.locator(".ProseMirror li p", { hasText: "Passport" }).click();
+  await collect(page, seen); // the format bar's Undo and Redo, for touch screens
+}
+
+test("every command has a keyboard path and a mouse path", async () => {
+  const seen = new Set();
+
+  const desktop = await openApp();
+  const commands = await desktop.page.evaluate(() =>
+    window.__quill.commands().map((c) => ({
+      id: c.id,
+      key: window.__quill.primaryKey(c) ?? null,
+      single: window.__quill.singleKeys(c).length,
+      palette: c.palette !== false,
+    })),
+  );
+  const conflicts = await desktop.page.evaluate(() => window.__quill.keyConflicts());
+  await tourDesktop(desktop.page, seen);
+  assert.deepEqual(desktop.errors, [], "errors on the page (desktop)");
+  await desktop.context.close();
+
+  const phone = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await tourPhone(phone.page, seen);
+  assert.deepEqual(phone.errors, [], "errors on the page (phone)");
+  await phone.context.close();
+
+  assert.deepEqual(conflicts, [], "keys bound to two commands");
+
+  const ids = new Set(commands.map((c) => c.id));
+  const unknown = [...seen].filter((id) => !ids.has(id));
+  assert.deepEqual(unknown, [], "controls tagged with a command that doesn't exist");
+
+  const noKeyboard = commands.filter((c) => !c.key && !c.single && !c.palette).map((c) => c.id);
+  assert.deepEqual(noKeyboard, [], "commands with no shortcut and not in the ⌘K bar");
+
+  const noMouse = commands
+    .filter((c) => !seen.has(c.id) && !BY_HAND[c.id] && !((VIA_COMMAND_BAR[c.id] || SIGNED_IN[c.id]) && c.palette))
+    .map((c) => c.id);
+  assert.deepEqual(noMouse, [], "commands no button or menu item runs");
+
+  // Keep the lists honest: drop a command from them once a control runs it.
+  const stale = Object.keys({ ...VIA_COMMAND_BAR, ...BY_HAND, ...SIGNED_IN }).filter((id) => seen.has(id) || !ids.has(id));
+  assert.deepEqual(stale, [], "commands listed above that no longer need to be");
+});
+
+test("the note list works from the keyboard", async () => {
+  const { context, page, errors } = await openApp();
+  const open = () => page.locator(".editor-pane .ProseMirror h1").textContent();
+  const picked = () => page.$$eval('[role="option"][aria-selected="true"]', (rows) => rows.map((r) => r.dataset.title));
+  const focused = () => page.evaluate(() => document.activeElement?.dataset.title ?? document.activeElement?.className);
+
+  // ↓ and J move through the notes, opening each; Return goes into it, Escape comes back.
+  await row(page, "Packing").click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("j");
+  const third = await focused();
+  assert.equal(await open(), third);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !!document.activeElement?.closest(".ProseMirror"), null, { timeout: 2000 }); // Return goes into the note
+  await page.keyboard.press("Escape");
+  assert.equal(await focused(), third, "Escape goes back to the list");
+
+  // ⇧↑ selects several; Escape leaves the focused one open.
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.keyboard.press("Shift+ArrowUp");
+  assert.equal((await picked()).length, 3);
+  await page.waitForSelector(".summary-card");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await picked(), ["Packing"]);
+  assert.equal(await open(), "Packing");
+
+  // G then F goes to Flagged; / goes to search; ? shows the shortcuts.
+  await page.keyboard.press("g");
+  await page.keyboard.press("f");
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "Flagged");
+  await page.keyboard.press("g");
+  await page.keyboard.press("e");
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "Everything");
+  await row(page, "Ideas").focus();
+  await page.keyboard.press("/");
+  await page.waitForFunction(() => document.activeElement?.matches('input[type="search"]'));
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("?");
+  await page.waitForSelector(".shortcuts");
+  await page.keyboard.press("Escape");
+
+  // ⌘P finds a note, or makes one with the name typed.
+  await page.keyboard.press("Meta+p");
+  await page.keyboard.type("Groceries");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".editor-pane .ProseMirror h1")?.textContent === "Groceries");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+/** The items of the note's first list, as they are in the document. */
+const listItems = (page) =>
+  page.$$eval(".ProseMirror :is(ul, ol)", (lists) =>
+    lists.length
+      ? Array.from(lists[0].children)
+          .filter((li) => li.tagName === "LI")
+          .map((li) => ({
+            text: (li.querySelector(":scope > div > p, :scope > p")?.textContent ?? "").trim(),
+            checked: li.dataset.checked === "true",
+            flag: li.dataset.priority ?? null,
+          }))
+      : [],
+  );
+const names = async (page) => (await listItems(page)).map((i) => i.text);
+/** Items are moving on screen (the sorting animation; not CSS ones, like a checkmark being drawn). */
+const moving = (page) =>
+  page.evaluate(() =>
+    document
+      .getAnimations()
+      .some((a) => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition) && a.playState === "running" && a.effect?.target?.closest?.(".ProseMirror")),
+  );
+const settle = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition) && a.playState === "running"), null, { timeout: 3000 });
+
+const mod = process.platform === "darwin" ? "Meta" : "Control";
+/** The cursor to the start of the note, then down to item `n` of its list (the title is the first line). */
+async function toItem(page, n) {
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+  for (let i = 0; i <= n; i++) await page.keyboard.press("ArrowDown");
+}
+/** Runs a command from the ⌘K bar by typing its name. */
+async function palette(page, text) {
+  await page.keyboard.press(`${mod}+k`);
+  await page.waitForSelector(".cmd");
+  await page.keyboard.type(text);
+  await page.waitForTimeout(100);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !document.querySelector(".cmd"));
+  // Editing commands put the cursor back in the note (TipTap does it on the next frame), or Move Item
+  // on its handle.
+  await page.waitForFunction(() => !!document.activeElement?.closest(".editor-pane"));
+}
+async function paste(page, text) {
+  await page.evaluate((t) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", t);
+    document.querySelector(".editor-pane .ProseMirror").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+}
+
+test("a 20-item shopping list, by keyboard", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Shopping</h1><p></p>");
+  });
+  await row(page, "Shopping").click();
+  await page.locator(".editor-pane .ProseMirror p").last().click();
+
+  // ⇧⌘L makes a checklist; 20 lines pasted into it become 20 items, whatever they started with.
+  await page.keyboard.press(`${mod}+Shift+l`);
+  const lines = ["- [ ] Milk", "- [x] Eggs", "• Bread", "1. Butter", "🔴 Coffee", "[ ] Apples"];
+  const plain = ["Bananas", "Rice", "Pasta", "Tomatoes", "Onions", "Garlic", "Cheese", "Yogurt", "Cereal", "Tea", "Juice", "Soap", "Shampoo", "Paper towels"];
+  await paste(page, [...lines, ...plain].join("\n"));
+  let items = await listItems(page);
+  assert.equal(items.length, 20);
+  assert.deepEqual(items[0], { text: "Coffee", checked: false, flag: "red" }, "flagged items go to the top");
+  assert.deepEqual(items[19], { text: "Eggs", checked: true, flag: null }, "checked items go to the bottom");
+  assert.deepEqual(items.slice(1, 5).map((i) => i.text), ["Milk", "Bread", "Butter", "Apples"]);
+  await settle(page);
+
+  // ⌥⌘2 flags the item holding the cursor (the last pasted): it rises to the top, and slides there.
+  await page.keyboard.press(`${mod}+Alt+2`);
+  items = await listItems(page);
+  assert.deepEqual(items[1], { text: "Paper towels", checked: false, flag: "yellow" });
+  assert.ok(await moving(page), "a flagged item slides to its place");
+  await settle(page);
+
+  // ⌥⌘↑ moves an item up one place, at once; ⌥⇧⌘↓ to the bottom of its group.
+  await toItem(page, 3); // Bread
+  await page.keyboard.press(`${mod}+Alt+ArrowUp`);
+  assert.deepEqual((await names(page)).slice(2, 4), ["Bread", "Milk"]);
+  assert.ok(!(await moving(page)), "moves from the keyboard are instant");
+  await page.keyboard.press(`${mod}+Alt+Shift+ArrowDown`);
+  assert.equal((await names(page))[18], "Bread");
+
+  // Several items selected: ⇧⌘U checks them all, and they sink together.
+  await toItem(page, 15); // Juice
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press(`${mod}+Shift+u`);
+  items = await listItems(page);
+  assert.deepEqual(items.slice(16).map((i) => [i.text, i.checked]), [["Juice", true], ["Soap", true], ["Shampoo", true], ["Eggs", true]]);
+  assert.ok(await moving(page));
+  await settle(page);
+
+  // ⌘Return checks the item holding the cursor.
+  await toItem(page, 2); // Milk
+  await page.keyboard.press(`${mod}+Enter`);
+  items = await listItems(page);
+  assert.equal(items.filter((i) => i.checked).length, 5);
+  assert.deepEqual(items[15], { text: "Milk", checked: true, flag: null });
+  await settle(page);
+
+  // Delete Checked Items, from the ⌘K bar; ⌘Z brings them back; then delete them again.
+  await palette(page, "Delete Checked");
+  assert.equal((await listItems(page)).length, 15);
+  await page.keyboard.press(`${mod}+z`);
+  assert.equal((await listItems(page)).length, 20);
+  await palette(page, "Delete Checked");
+  items = await listItems(page);
+  assert.equal(items.length, 15);
+  assert.ok(items.every((i) => !i.checked));
+
+  // Check All and Uncheck All; Turn Into keeps flags; ⇧⌘L turns it back.
+  await palette(page, "Check All");
+  assert.ok((await listItems(page)).every((i) => i.checked));
+  await palette(page, "Uncheck All");
+  assert.ok((await listItems(page)).every((i) => !i.checked));
+  await palette(page, "Turn into Bulleted");
+  assert.equal(await page.locator(".editor-pane .ProseMirror > ul:not([data-type])").count(), 1);
+  assert.deepEqual((await listItems(page))[0], { text: "Coffee", checked: false, flag: "red" });
+  await page.keyboard.press(`${mod}+Shift+l`);
+  assert.equal((await listItems(page)).length, 15);
+  assert.equal(await page.locator('.editor-pane .ProseMirror > ul[data-type="taskList"]').count(), 1);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("typing and pasting make lists", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Scratch</h1><p></p>");
+  });
+  await row(page, "Scratch").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  await editor.locator("p").last().click();
+
+  // "- [ ] " makes a checklist item; Return on an empty item leaves the list.
+  await page.keyboard.type("- [ ] Call the bank");
+  assert.deepEqual(await listItems(page), [{ text: "Call the bank", checked: false, flag: null }]);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  assert.equal(await editor.locator('ul[data-type="taskList"] > li').count(), 1);
+
+  // Markdown pasted outside a list becomes rich text.
+  await paste(page, "## Plan\n- [ ] One\n- [x] Two\nSome **bold** words");
+  assert.equal(await editor.locator("h2").textContent(), "Plan");
+  assert.equal(await editor.locator('ul[data-type="taskList"]').count(), 2);
+  assert.equal(await editor.locator('li[data-checked="true"]').count(), 1);
+  assert.equal(await editor.locator("p strong").textContent(), "bold");
+
+  // Backspace at the start of an item turns it back into a paragraph.
+  await editor.locator("li p", { hasText: "One" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+  await page.keyboard.press("Backspace");
+  assert.equal(await editor.locator("li p", { hasText: "One" }).count(), 0);
+  assert.equal(await editor.locator(":scope > p", { hasText: "One" }).count(), 1);
+
+  // Outdenting a flagged sub-item takes it to the top of its new list, with the other flagged ones.
+  await page.evaluate(() => {
+    const ed = window.__quill.currentContext().editor;
+    const item = (t, sub = "") => `<li data-type="taskItem" data-checked="false"><p>${t}</p>${sub}</li>`;
+    ed.chain().focus("end").insertContent(`<ul data-type="taskList">${item("Rent")}${item("Bills", `<ul data-type="taskList"><li data-type="taskItem" data-checked="false" data-priority="red"><p>Water</p></li></ul>`)}</ul>`).run();
+  });
+  await editor.locator("li p", { hasText: "Water" }).click();
+  await page.keyboard.press("Shift+Tab");
+  const last = await page.$$eval(".editor-pane .ProseMirror > ul", (uls) => Array.from(uls.at(-1).children).map((li) => li.querySelector("p").textContent));
+  assert.deepEqual(last, ["Water", "Rent", "Bills"]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a checked item waits with its check showing, then slides down", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t) => `<li data-type="taskItem" data-checked="false"><p>${t}</p></li>`;
+    await createNote(null, `<h1>Chores</h1><ul data-type="taskList">${["Dishes", "Laundry", "Bins", "Plants"].map(item).join("")}</ul>`);
+  });
+  await row(page, "Chores").click();
+  const li = (t) => page.locator(".editor-pane .ProseMirror ul > li", { hasText: t });
+  const top = async (t) => Math.round((await li(t).boundingBox()).y);
+  const dishes = await top("Dishes");
+
+  await li("Dishes").locator("label").click();
+  await page.waitForTimeout(250);
+  assert.equal(await top("Dishes"), dishes, "it stays put at first");
+  assert.equal(await li("Dishes").getAttribute("data-checked"), "true", "with its check showing");
+  assert.equal((await names(page))[3], "Dishes", "though the note has it at the bottom already");
+  await settle(page);
+  assert.ok((await top("Dishes")) > (await top("Plants")), "then it's at the bottom");
+  assert.equal(await page.locator(".li-fold-row").textContent(), "1 completed", "under a row that can fold it away");
+
+  // Checking two in a row: both wait for the second, then move together.
+  await li("Laundry").locator("label").click();
+  await page.waitForTimeout(400);
+  await li("Bins").locator("label").click();
+  await page.waitForTimeout(500); // 900 ms after the first: it would have moved by now on its own
+  assert.ok(await moving(page));
+  assert.equal(await top("Laundry"), dishes, "the first waits for the second");
+  await settle(page);
+  // The latest checked goes first among the checked ones, just under the unchecked.
+  assert.deepEqual(await names(page), ["Plants", "Bins", "Laundry", "Dishes"]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("pick up with the keyboard, fold completed items, ⌘-click a checkbox", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t, c = false) => `<li data-type="taskItem" data-checked="${c}"><p>${t}</p></li>`;
+    await createNote(null, `<h1>Trip</h1><ul data-type="taskList">${item("Tickets")}${item("Hotel")}${item("Car")}${item("Visa", true)}${item("Plug", true)}</ul>`);
+  });
+  await row(page, "Trip").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  await editor.locator("li p", { hasText: "Tickets" }).click();
+
+  // Move Item with Arrow Keys: Space picks up (the command does), ↓↓ moves the drop line, Space drops.
+  await palette(page, "Move Item with Arrow");
+  await page.waitForFunction(() => document.activeElement?.classList.contains("li-handle"));
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown"); // can't pass the checked items
+  assert.deepEqual(await names(page), ["Tickets", "Hotel", "Car", "Visa", "Plug"], "nothing moves until it's dropped");
+  await page.keyboard.press("Space");
+  assert.deepEqual(await names(page), ["Hotel", "Car", "Tickets", "Visa", "Plug"]);
+  await page.waitForFunction(() => /Dropped "Tickets", now item 3 of 5/.test(document.querySelector(".editor-pane [role=status]")?.textContent ?? ""));
+  // Escape puts a picked-up item back.
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await names(page), ["Hotel", "Car", "Tickets", "Visa", "Plug"]);
+
+  // The "2 completed" row folds the checked items away, and Hide Completed Items does too.
+  await page.locator(".li-fold-row button").click();
+  assert.equal(await editor.locator("li.li-folded").count(), 2);
+  assert.ok(!(await editor.locator("li", { hasText: "Visa" }).isVisible()), "folded items are hidden");
+  assert.equal(await page.locator(".li-fold-row").textContent(), "✓ 2 completed");
+  await page.locator(".li-fold-row button").click();
+  assert.equal(await editor.locator("li.li-folded").count(), 0);
+
+  // ⌘-click (Ctrl-click) on a checkbox checks the whole list; again unchecks it.
+  await editor.locator("ul > li", { hasText: "Hotel" }).locator("label").click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
+  assert.ok((await listItems(page)).every((i) => i.checked));
+  await editor.locator("ul > li", { hasText: "Hotel" }).locator("label").click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
+  assert.ok((await listItems(page)).every((i) => !i.checked));
+
+  // Turn Into with two items selected splits the list.
+  await editor.locator("li p", { hasText: "Car" }).click();
+  await page.keyboard.press("Shift+ArrowDown");
+  await palette(page, "Turn into Bulleted");
+  assert.equal(await editor.locator(":scope > ul").count(), 3);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("drag a grip: a lifted copy, a gap that opens, Escape, several lines at once, the selection menu", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t) => `<li data-type="taskItem" data-checked="false"><p>${t}</p></li>`;
+    await createNote(null, `<h1>Drag</h1><p>One</p><p>Two</p><p>Three</p><ul data-type="taskList">${["Apples", "Bread", "Cheese", "Dates"].map(item).join("")}</ul>`);
+    const long = Array.from({ length: 40 }, (_, i) => `<p>Line ${i + 1}</p>`).join("");
+    await createNote(null, `<h1>Long</h1>${long}`);
+  });
+  await row(page, "Drag").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const blocks = () => editor.evaluate((el) => [...el.children].map((c) => c.firstElementChild?.tagName === "LI" ? "list" : c.textContent));
+  const ghostGone = () => page.locator(".block-ghost-host").waitFor({ state: "detached" });
+  /** Hovers a line, takes its grip, and drags it to `y` (without letting go). */
+  const pickUp = async (line, y) => {
+    await line.hover();
+    await page.waitForFunction(() => document.querySelector(".editor-pane .li-handle")?.classList.contains("visible"));
+    const grip = await page.locator(".editor-pane .li-handle").boundingBox();
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + grip.width / 2, y, { steps: 10 });
+  };
+  const top = async (line) => (await line.boundingBox()).y;
+
+  // A block: it's hidden in place while a copy follows the pointer, and the lines it passes slide aside.
+  await editor.locator("p", { hasText: "One" }).click();
+  await pickUp(editor.locator("p", { hasText: "Three" }), (await top(editor.locator("p", { hasText: "One" }))) + 2);
+  assert.equal(await page.locator(".block-ghost p").textContent(), "Three");
+  assert.equal(await editor.locator(".li-lifted").textContent(), "Three");
+  assert.deepEqual(await editor.locator(".li-shifted").allTextContents(), ["One", "Two"]);
+  await page.mouse.up();
+  await ghostGone();
+  assert.deepEqual(await blocks(), ["Drag", "Three", "One", "Two", "list", ""]);
+  assert.equal(await editor.locator(".li-lifted, .li-shifted").count(), 0);
+
+  // Escape puts it back.
+  const dates = editor.locator("li", { hasText: "Dates" });
+  await pickUp(editor.locator("li p", { hasText: "Bread" }), (await dates.boundingBox()).y + 30);
+  assert.equal(await page.locator(".block-ghost li p").textContent(), "Bread");
+  await page.keyboard.press("Escape");
+  await ghostGone();
+  await page.mouse.up();
+  assert.deepEqual(await names(page), ["Apples", "Bread", "Cheese", "Dates"]);
+  assert.equal(await page.locator(".item-menu").count(), 0, "letting go after Escape doesn't open the menu");
+
+  // Two items selected: the grip of either moves both.
+  await editor.locator("li p", { hasText: "Apples" }).click();
+  await page.keyboard.press("Shift+ArrowDown");
+  const box = await dates.boundingBox();
+  await pickUp(editor.locator("li p", { hasText: "Bread" }), box.y + box.height - 2);
+  assert.deepEqual(await page.locator(".block-ghost li p").allTextContents(), ["Apples", "Bread"]);
+  await page.mouse.up();
+  await ghostGone();
+  assert.deepEqual(await names(page), ["Cheese", "Dates", "Apples", "Bread"]);
+
+  // Their grip's menu acts on both: a flag, and a highlight.
+  await editor.locator("li p", { hasText: "Apples" }).hover();
+  await page.locator(".editor-pane .li-handle").click();
+  await page.waitForSelector('[aria-label="Options for 2 items"]');
+  assert.equal(await page.locator(".item-menu .menu-caption").textContent(), "2 items selected");
+  await page.locator('[aria-label="Red flag on 2 items"]').click();
+  assert.deepEqual((await listItems(page)).filter((i) => i.flag === "red").map((i) => i.text).sort(), ["Apples", "Bread"]);
+  await editor.locator("li p", { hasText: "Bread" }).hover();
+  await page.locator(".editor-pane .li-handle").click();
+  await page.locator(".item-menu button", { hasText: "Highlight All" }).click();
+  assert.deepEqual(await editor.locator("li mark").allTextContents(), ["Apples", "Bread"]);
+
+  // Something taller than half the note zooms it out while it's dragged, and back in after.
+  await row(page, "Long").click();
+  await editor.locator("p", { hasText: "Line 1" }).first().click();
+  await page.keyboard.press(`${mod}+a`);
+  const first = editor.locator("p", { hasText: "Line 2" }).first();
+  await pickUp(first, (await top(first)) + 40);
+  await page.waitForFunction(() => /scale\(0\./.test(document.querySelector(".editor-pane .note-editor")?.style.transform ?? ""));
+  await page.keyboard.press("Escape");
+  await ghostGone();
+  await page.mouse.up();
+  await page.waitForFunction(() => !document.querySelector(".editor-pane .note-editor")?.style.transform);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("nesting: Tab and Shift-Tab, bullets under checkboxes, and the item menu", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, `<h1>Nest</h1><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Milk</p></li></ul><ul><li><p>skim</p></li></ul><p>eggs</p>`);
+  });
+  await row(page, "Nest").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  /** The note's lists as an outline: each item is "[ ] text" or "- text", followed by its sub-lists. */
+  const outline = () =>
+    editor.evaluate((root) => {
+      const list = (ul) =>
+        [...ul.children]
+          .filter((li) => li.tagName === "LI")
+          .map((li) => {
+            const task = ul.dataset.type === "taskList";
+            const body = task ? li.querySelector(":scope > div") : li;
+            const label = (task ? "[ ] " : "- ") + (body.querySelector(":scope > p")?.textContent ?? "");
+            const subs = [...body.children].filter((c) => c.tagName === "UL" || c.tagName === "OL").map(list);
+            return subs.length ? [label, ...subs] : label;
+          });
+      return [...root.children].filter((c) => c.tagName === "UL" || c.tagName === "OL").map(list);
+    });
+  const inNote = () => page.evaluate(() => !!document.activeElement?.closest(".editor-pane .ProseMirror"));
+  const itemMenu = async (text, choice) => {
+    await editor.locator("li p", { hasText: text }).hover();
+    await page.waitForFunction(() => document.querySelector(".editor-pane .li-handle")?.classList.contains("visible"));
+    await page.locator(".editor-pane .li-handle").click();
+    await page.locator(".item-menu button", { hasText: choice }).click();
+  };
+
+  // A bullet typed under a checkbox is a list of its own: Tab puts it under the checkbox, still a bullet,
+  // and Shift-Tab brings it back out beside it, as a checkbox.
+  await editor.locator("li p", { hasText: "skim" }).click();
+  await page.keyboard.press("Tab");
+  assert.deepEqual(await outline(), [[["[ ] Milk", ["- skim"]]]]);
+  assert.ok(await inNote(), "Tab stays in the note");
+  await page.keyboard.press("Shift+Tab");
+  assert.deepEqual(await outline(), [["[ ] Milk", "[ ] skim"]]);
+  // "- " at the start of a checkbox makes that one item a bullet.
+  await page.keyboard.press("Home");
+  await page.keyboard.type("- ");
+  assert.deepEqual(await outline(), [["[ ] Milk"], ["- skim"]]);
+  // Tab on a plain line right below a list makes it a sub-item of the list's last item.
+  await editor.locator("p", { hasText: "eggs" }).click();
+  await page.keyboard.press("Tab");
+  assert.deepEqual(await outline(), [["[ ] Milk"], [["- skim", ["- eggs"]]]]);
+  // With nothing to nest under, Tab does nothing, and still doesn't leave the note.
+  await editor.locator("h1").click();
+  await page.keyboard.press("Tab");
+  assert.ok(await inNote());
+
+  // The item menu: one item into a checkbox (its sub-items stay as they are), then under the item above.
+  await itemMenu("skim", "Turn into Checkbox");
+  assert.deepEqual(await outline(), [["[ ] Milk"], [["[ ] skim", ["- eggs"]]]]);
+  await itemMenu("skim", "Nest Under Item Above");
+  assert.deepEqual(await outline(), [[["[ ] Milk", [["[ ] skim", ["- eggs"]]]]]]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: swipe to indent and outdent, long-press a checkbox to drag", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t) => `<li data-type="taskItem" data-checked="false"><p>${t}</p></li>`;
+    await createNote(null, `<h1>Errands</h1><ul data-type="taskList">${["Post office", "Bank", "Pharmacy", "Hardware"].map(item).join("")}</ul>`);
+  });
+  await row(page, "Errands").click();
+  await settled(page);
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  const box = async (t) => page.locator(".editor-pane .ProseMirror li p").filter({ hasText: new RegExp(`^${t}$`) }).boundingBox();
+  const depth = (t) => page.locator(".editor-pane .ProseMirror li", { hasText: t }).last().evaluate((li) => { let d = 0; for (let n = li.parentElement; n && !n.classList.contains("ProseMirror"); n = n.parentElement) if (n.tagName === "LI") d++; return d; });
+  async function swipe(t, dx) {
+    const b = await box(t);
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+    await touch("touchStart", x, y);
+    for (let i = 1; i <= 6; i++) {
+      await touch("touchMove", x + (dx * i) / 6, y);
+      await page.waitForTimeout(16);
+    }
+    await touch("touchEnd");
+    await page.waitForTimeout(100);
+  }
+
+  // A swipe right puts Bank under Post office; a swipe left brings it back.
+  await swipe("Bank", 90);
+  assert.equal(await depth("Bank"), 1, "swiped right: indented");
+  await swipe("Bank", -90);
+  assert.equal(await depth("Bank"), 0, "swiped left: outdented");
+  // A short swipe, or a swipe left at the top level, springs back and changes nothing.
+  await swipe("Bank", 30);
+  await swipe("Bank", -90);
+  assert.equal(await depth("Bank"), 0);
+  assert.equal(await page.locator(".editor-pane .ProseMirror > ul > li").count(), 4);
+
+  // Press and hold Hardware's checkbox, then drag it to the top.
+  const label = await page.locator(".editor-pane .ProseMirror ul > li", { hasText: "Hardware" }).locator("label").boundingBox();
+  const top = await box("Post office");
+  const [x, y] = [label.x + label.width / 2, label.y + label.height / 2];
+  await touch("touchStart", x, y);
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator(".editor-pane li.li-lifted p").textContent(), "Hardware", "the hold picks the item up");
+  assert.equal(await page.locator(".block-ghost li p").textContent(), "Hardware", "and lifts a copy off the page");
+  for (let i = 1; i <= 8; i++) {
+    await touch("touchMove", x, y + ((top.y + 2 - y) * i) / 8);
+    await page.waitForTimeout(16);
+  }
+  await touch("touchEnd");
+  // The copy glides into place, then the move is made.
+  await page.locator(".block-ghost-host").waitFor({ state: "detached" });
+  assert.deepEqual(await names(page), ["Hardware", "Post office", "Bank", "Pharmacy"]);
+  assert.equal(await page.locator('.editor-pane li[data-checked="true"]').count(), 0, "holding a checkbox doesn't tick it");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("every format survives a round trip through Markdown, as the MCP tools send it", async () => {
+  const { context, page, errors } = await openApp();
+  await row(page, "Ideas").click();
+  const result = await page.evaluate(() => {
+    const q = window.__quill;
+    const e = q.currentContext().editor;
+    const flag = 'data-priority="red"';
+    e.commands.setContent(
+      [
+        "<h1>Trip</h1>",
+        '<p>Pack <strong>light</strong>, <em>really</em> <s>heavy</s> <code>x*y</code> <u>under</u> <mark>bright</mark> and <a href="https://example.com/a_b">a <strong>link</strong></a>.</p>',
+        "<p></p><p>Line one<br>line two</p>",
+        "<p>1. not a list, # not a heading, 5 * 3 = 15, snake_case, C:\\path, [x](y), ==no==</p>",
+        "<h2>Days</h2><h3>Day one</h3>",
+        "<blockquote><p>Said &amp; done</p><ul><li><p>in quote</p></li></ul></blockquote>",
+        '<pre><code class="language-js">const a = `b`;\nif (a) { x(); }</code></pre><hr>',
+        "<table><tbody><tr><th><p>Item</p></th><th><p>Cost | each</p></th></tr><tr><td><p><strong>Rent</strong></p></td><td><p>1,450</p><p>monthly</p></td></tr><tr><td><p></p></td><td><p>`x`</p></td></tr></tbody></table>",
+        `<ol start="3"><li><p>Three</p><p>second para</p></li><li><p>Four</p><ul><li ${flag}><p>sub</p></li></ul></li></ol>`,
+        `<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Passport</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true" ${flag}><p>Charger</p></li></ul></li></ul>`,
+        "<ul><li><p>[ ] not a box</p></li><li><p>🔴 not a flag</p></li></ul>",
+        '<p>See <a href="http://localhost/#/note/abc-123">Other note</a> — done…</p>',
+      ].join(""),
+      { emitUpdate: false },
+    );
+    const before = JSON.stringify(e.getJSON());
+    const md = q.htmlToMarkdown(e.getHTML());
+    e.commands.setContent(q.markdownToHtml(md), { emitUpdate: false });
+    return { before, after: JSON.stringify(e.getJSON()), md, again: q.htmlToMarkdown(e.getHTML()) };
+  });
+  assert.equal(result.after, result.before, "the note reads back the same");
+  assert.equal(result.again, result.md, "and its Markdown doesn't change");
+  for (const bit of ["**light**", "*really*", "~~heavy~~", "`x*y`", "<u>under</u>", "==bright==", "[a **link**](https://example.com/a_b)", "> Said & done", "```js", "---", "3. Three", "- [ ] Passport", "  - [x] 🔴 Charger", "snake_case", "| Item | Cost \\| each |", "| **Rent** | 1,450<br>monthly |"])
+    assert.ok(result.md.includes(bit), `Markdown has ${bit}`);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: a note slides in, and a swipe from the left edge takes it away", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const view = () => page.$eval(".app", (a) => a.dataset.view);
+  const { drag } = await finger(context, page);
+
+  // Opening a note slides it in over the list, which shifts left under a shade.
+  await row(page, "Ideas").click();
+  const during = await page.evaluate(() => ({
+    top: document.querySelector('.editor-pane[data-stack="top"]') !== null,
+    under: document.querySelector('.list-pane[data-stack="under"] .stack-shade') !== null,
+  }));
+  assert.deepEqual(during, { top: true, under: true }, "the note slides in over the list");
+  await settled(page);
+  assert.equal(await view(), "note");
+
+  // A short pull from the edge springs back.
+  await drag([4, 420], [70, 422]);
+  await settled(page);
+  assert.equal(await view(), "note", "a short swipe changes nothing");
+  // Far enough, and it goes back to the list.
+  await drag([4, 420], [300, 425]);
+  await settled(page);
+  assert.equal(await view(), "list", "swiped back to the list");
+  assert.equal(await page.locator(".editor-pane:not(.empty)").count(), 0, "the note closed");
+  // And again, to the folders.
+  await drag([4, 420], [300, 425]);
+  await settled(page);
+  assert.equal(await view(), "folders", "swiped back to the folders");
+  // A swipe that starts away from the edge isn't a back swipe.
+  await page.locator('[data-scope="notes"]').click();
+  await settled(page);
+  await drag([120, 420], [380, 425]);
+  await settled(page);
+  assert.equal(await view(), "list", "only from the edge");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: swipe a note to pin, move or delete it", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const { drag, touch } = await finger(context, page);
+  const middle = async (title) => {
+    const b = await row(page, title).boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const note = (title) =>
+    page.evaluate(async (title) => {
+      const { db } = await import("/src/db.ts");
+      const n = (await db.notes.toArray()).find((n) => n.body.includes(`<h1>${title}</h1>`));
+      return { pinned: n.pinned, folderId: n.folderId, trashed: n.trashedAt !== null };
+    }, title);
+
+  // All the way right pins it.
+  let [x, y] = await middle("Ideas");
+  await drag([x - 120, y], [x + 160, y]);
+  await page.waitForFunction(() => document.querySelector('.shelf [data-title="Ideas"]'));
+  assert.equal((await note("Ideas")).pinned, true, "pinned");
+  assert.equal(await page.$eval(".app", (a) => a.dataset.view), "list", "and the note didn't open");
+
+  // Part way left shows Move and Delete, and stays open; Move asks which folder, in a sheet.
+  [x, y] = await middle("Packing");
+  await drag([x + 100, y], [x - 30, y]);
+  await page.waitForSelector(".row-actions.trail .row-act.move");
+  await page.waitForTimeout(400);
+  await page.locator(".row-act.move").tap();
+  await page.waitForSelector('.sheet[aria-label="Move to Folder"]');
+  await page.locator(".sheet .choice-row", { hasText: "Recipes" }).tap();
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
+  const recipes = await page.evaluate(async () => (await (await import("/src/db.ts")).db.folders.toArray()).find((f) => f.name === "Recipes").id);
+  assert.equal((await note("Packing")).folderId, recipes, "moved to Recipes");
+
+  // A tap elsewhere closes an open row without opening anything.
+  [x, y] = await middle("Pancakes");
+  await drag([x + 100, y], [x - 30, y]);
+  await page.waitForSelector(".row-actions.trail");
+  await page.waitForTimeout(400);
+  const [bx, by] = await middle("Packing");
+  await touch("touchStart", bx, by);
+  await touch("touchEnd");
+  await page.waitForFunction(() => !document.querySelector(".row-actions"));
+  assert.equal(await page.$eval(".app", (a) => a.dataset.view), "list", "the tap only closed the row");
+
+  // A swipe isn't a press: no row is left marked for a menu.
+  assert.equal(await page.locator(".pressed").count(), 0, "no row marked by a swipe");
+
+  // A long press opens the note's menu without opening the note; its Move to… asks in a sheet.
+  [x, y] = await middle("Bread");
+  await touch("touchStart", x, y);
+  await page.waitForSelector('[role="menu"]');
+  await touch("touchEnd");
+  assert.equal(await page.locator('.pressed[data-title="Bread"]').count(), 1, "the pressed row lifts");
+  assert.equal(await page.$eval(".app", (a) => a.dataset.view), "list", "the note stays closed");
+  await page.locator('[role="menu"] [data-command="note.moveTo"]').tap();
+  await page.waitForSelector('.sheet[aria-label="Move to Folder"]');
+  assert.equal(await page.locator(".sheet .sheet-sub").textContent(), "“Bread”", "for the pressed note");
+  await page.locator(".sheet .choice-row", { hasText: "Unfiled" }).tap();
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
+  assert.equal((await note("Bread")).folderId, null, "moved out of Recipes");
+  assert.equal(await page.locator(".pressed").count(), 0, "and the row settles");
+
+  // All the way left deletes it.
+  [x, y] = await middle("Pancakes");
+  await drag([x + 120, y], [x - 200, y]);
+  await page.waitForFunction(() => !document.querySelector('[data-title="Pancakes"]'));
+  assert.equal((await note("Pancakes")).trashed, true, "in the Trash");
+  await page.waitForSelector(".toast");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: pull the list down to sync", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  // A stand-in server, so there's an account to sync with.
+  let pulls = 0;
+  await page.route("**/api/**", (route) => {
+    const req = route.request();
+    if (req.url().includes("/api/sync") && req.method() === "GET") {
+      pulls++;
+      return route.fulfill({ json: { folders: [], notes: [], cursor: 1 } });
+    }
+    if (req.url().includes("/api/sync")) return route.fulfill({ json: { rejected: { folders: [], notes: [] }, cursor: 1 } });
+    return route.fulfill({ json: {} });
+  });
+  await page.evaluate(async () => (await import("/src/settings.ts")).settings.set({ token: "test", localOnly: false }));
+  await page.waitForFunction(() => document.querySelector(".pull-sync")?.dataset.state === "idle");
+  await page.waitForTimeout(500);
+  const before = pulls;
+
+  const { drag } = await finger(context, page);
+  const b = await page.locator(".list-scroll").boundingBox();
+  // A short pull does nothing.
+  await drag([200, b.y + 40], [200, b.y + 90]);
+  await page.waitForTimeout(300);
+  assert.equal(pulls, before, "a short pull doesn't sync");
+  // A long one syncs, with the icon spinning while it does.
+  await drag([200, b.y + 40], [200, b.y + 260], 10);
+  await page.waitForFunction(() => document.querySelector(".pull-sync")?.dataset.state === "syncing");
+  await page.waitForFunction(() => document.querySelector(".pull-sync")?.dataset.state === "idle");
+  assert.ok(pulls > before, "pulled from the server");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a note's reminder: a preset, a time of your own, and removing it", async () => {
+  const { page, errors } = await openApp();
+  const remindAt = () =>
+    page.evaluate(async () => {
+      const { db } = await import("/src/db.ts");
+      return (await db.notes.toArray()).find((n) => n.body.includes("Ideas"))?.remindAt ?? null;
+    });
+  await row(page, "Ideas").click();
+  const bell = page.locator('.editor-pane .toolbar button[aria-label="Add reminder"]');
+
+  // A preset, picked from the keyboard: the menu's arrow keys work.
+  await bell.click();
+  await page.waitForFunction(() => document.activeElement?.matches('.menu[aria-label="Reminder"]'));
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".reminder-chip")?.textContent?.includes("Remind me"));
+  assert.ok((await remindAt()) > Date.now(), "set in the future");
+
+  // A time of your own: its field comes in focused, typing in it doesn't move around the menu, and Set
+  // closes the menu.
+  await page.locator(".reminder-chip").click();
+  await page.getByRole("menuitem", { name: "Pick a Date & Time…" }).click();
+  const field = page.locator('.menu input[type="datetime-local"]');
+  await field.waitFor();
+  assert.ok(await field.evaluate((el) => el === document.activeElement), "the field is focused");
+  const at = new Date(Date.now() + 3 * 86400_000);
+  at.setHours(14, 30, 0, 0);
+  await field.fill(new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
+  await page.locator('.menu .reminder-custom button[type="submit"]').click();
+  await page.waitForSelector('.menu[aria-label="Reminder"]', { state: "detached" });
+  await page.waitForFunction(async (t) => {
+    const { db } = await import("/src/db.ts");
+    return (await db.notes.toArray()).some((n) => n.remindAt === t);
+  }, at.getTime());
+
+  // Remove it: the chip goes, and the bell says "Add reminder" again.
+  await page.locator('.editor-pane .toolbar button[aria-haspopup="menu"].active').first().click();
+  await page.getByRole("menuitem", { name: "Remove Reminder" }).click();
+  await page.waitForSelector(".reminder-chip", { state: "detached" });
+  assert.equal(await remindAt(), null);
+  await bell.waitFor();
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test("folders: drag notes into them, put them in order, give them icons; views and panes", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createFolder } = await import("/src/actions.ts");
+    await createFolder("Travel");
+  });
+  const folderNames = () => page.$$eval("[data-folder] .folder-name", (els) => els.map((e) => e.textContent));
+  const folder = (name) => page.locator("[data-folder]").filter({ hasText: name });
+  await folder("Travel").waitFor();
+  assert.deepEqual(await folderNames(), ["Recipes", "Travel"], "never ordered: by name");
+
+  // Drag a note onto a folder: it moves there.
+  await row(page, "Ideas").dragTo(folder("Travel"));
+  await folder("Travel").click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
+  assert.equal(await row(page, "Ideas").count(), 1, "Ideas is in Travel");
+
+  // Drag a folder onto the top half of another: it goes before it.
+  await folder("Travel").dragTo(folder("Recipes"), { targetPosition: { x: 30, y: 4 } });
+  await page.waitForFunction(() => document.querySelector("[data-folder] .folder-name")?.textContent === "Travel");
+  // ⌥⌘↓ in the sidebar moves the folder you're on down again (in a note, it moves a list item).
+  await folder("Travel").click();
+  await page.keyboard.press(`${mod}+Alt+ArrowDown`);
+  await page.waitForFunction(() => document.querySelector("[data-folder] .folder-name")?.textContent === "Recipes");
+
+  // An icon for a folder, from its right-click menu.
+  await openMenu(page, folder("Recipes"), { button: "right" });
+  await page.getByRole("menuitemradio", { name: "Fork and Knife" }).click();
+  await closeMenus(page);
+  await folder("Recipes").locator(".folder-symbol").waitFor();
+
+  // Today (everything here was written today) and Open To-dos (Packing has two left).
+  await page.locator('[data-scope="today"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 4);
+  await page.locator('[data-scope="todo"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
+  assert.equal(await row(page, "Packing").count(), 1);
+
+  // Compact rows, and folding the pinned notes away.
+  await page.locator('[data-scope="all"]').click();
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitemcheckbox", { name: "Compact Rows" }).click();
+  await page.waitForSelector(".note-list.compact");
+  await row(page, "Pancakes").click({ button: "right" });
+  await page.waitForSelector('[role="menu"]');
+  await page.getByRole("menuitem", { name: "Pin", exact: false }).first().click();
+  const toggle = page.locator(".group-toggle");
+  await toggle.waitFor();
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  await page.waitForFunction(() => !document.querySelector('[role="option"][data-title="Pancakes"]'));
+
+  // Panes: drag or arrow keys widen the sidebar, and it stays that wide.
+  const width = () => page.$eval(".sidebar", (s) => Math.round(s.getBoundingClientRect().width));
+  const before = await width();
+  await page.getByRole("separator", { name: "Resize the sidebar" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await width(), before + 32);
+
+  await page.reload();
+  await page.waitForFunction(() => window.__quill && document.querySelector("[data-folder]"));
+  assert.equal(await width(), before + 32, "the width is kept");
+  assert.deepEqual(await folderNames(), ["Recipes", "Travel"], "the order is kept");
+  await folder("Recipes").locator(".folder-symbol").waitFor();
+  await page.waitForSelector(".note-list.compact");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("search: operators with suggestions, highlights, the match in the note, recent searches", async () => {
+  const { context, page, errors } = await openApp();
+  const field = page.getByRole("combobox", { name: "Search or start a note" });
+  const titles = () => page.$$eval('[role="option"][data-title]', (rows) => rows.map((r) => r.dataset.title));
+
+  // "in:r" offers the folder; Tab puts it in, as a token.
+  await field.click();
+  await page.keyboard.type("in:r");
+  await page.getByRole("listbox", { name: "Suggestions" }).waitFor();
+  await page.keyboard.press("Tab");
+  assert.equal(await field.inputValue(), "in:Recipes ");
+  assert.equal(await page.locator(".search-mirror .tok").textContent(), "in:Recipes");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 2);
+
+  // A word narrows it further, and shows where it matched.
+  await page.keyboard.type("milk");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  assert.deepEqual(await titles(), ["Pancakes"]);
+  assert.equal(await row(page, "Pancakes").locator("mark.hit").first().textContent(), "milk");
+
+  // A folder that doesn't exist is marked (once you've typed past it), and doesn't hide anything.
+  await field.fill("in:nowhere");
+  assert.equal(await page.locator(".search-mirror .tok.bad").count(), 0, "not while it's being typed");
+  await page.keyboard.type(" pancakes");
+  await page.locator(".search-mirror .tok.bad").waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+
+  // Opening a result shows the match in the note, without taking the focus from the list.
+  await field.fill("passport");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  await row(page, "Packing").click();
+  const findInput = page.getByRole("search", { name: "Find in note" }).locator("input").first();
+  await findInput.waitFor();
+  assert.equal(await findInput.inputValue(), "passport");
+  assert.match(await page.locator(".find-bar").textContent(), /1 of 1/);
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".find-bar")), false, "the focus stays out of the find bar");
+
+  // Clearing the search closes it again.
+  await field.click();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".find-bar"));
+
+  // An empty field offers the searches that led somewhere.
+  await field.blur();
+  await field.click();
+  const recents = page.getByRole("listbox", { name: "Recent searches" });
+  await recents.waitFor();
+  await recents.getByRole("option", { name: /passport/ }).click();
+  assert.equal(await field.inputValue(), "passport");
+  await field.fill("");
+  await page.getByRole("button", { name: "Clear Recent Searches" }).click();
+  await page.waitForFunction(() => !document.querySelector(".search-suggest"));
+
+  // Searching a folder can widen to all notes.
+  await page.locator("[data-folder]").first().click();
+  await field.click();
+  await page.keyboard.type("write");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 0);
+  await page.getByRole("radio", { name: "All Notes" }).click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  assert.deepEqual(await titles(), ["Ideas"]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("note links: [[ and >> list notes, make new ones, and the other note says where it's linked from", async () => {
+  const { page, errors } = await openApp();
+  const ids = await page.evaluate(async () =>
+    Object.fromEntries((await (await import("/src/db.ts")).db.notes.toArray()).map((n) => [/<h1>([^<]*)/.exec(n.body)?.[1], n.id])),
+  );
+  const menu = page.getByRole("listbox", { name: "Link to note" });
+  await row(page, "Ideas").click();
+  await page.locator(".tiptap p").first().click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+
+  // "[[" lists notes; typing narrows them; Return links the title.
+  await page.keyboard.type(" See [[pan");
+  await menu.waitFor();
+  assert.deepEqual(await menu.getByRole("option").allTextContents(), ["PancakesRecipes", "New Note “pan”"]);
+  await page.keyboard.press("Enter");
+  await menu.waitFor({ state: "detached" });
+  assert.match(await page.locator(`.tiptap a[href$="#/note/${ids.Pancakes}"]`).textContent(), /^Pancakes$/);
+
+  // A whole "[[Title]]" is linked as it's typed.
+  await page.keyboard.type("and [[Bread]]");
+  await page.locator(`.tiptap a[href$="#/note/${ids.Bread}"]`).waitFor();
+
+  // ">>" works the same; a title with no note makes one, here (Ideas is Unfiled), and links it.
+  await page.keyboard.type(" then >>Weekend plans");
+  await menu.getByRole("option", { name: "New Note “Weekend plans”" }).waitFor();
+  await page.keyboard.press("Enter");
+  await row(page, "Weekend plans").waitFor();
+  const made = await page.evaluate(async () => (await (await import("/src/db.ts")).db.notes.toArray()).find((n) => n.body.includes("Weekend plans</h1>")));
+  assert.equal(made.folderId, null);
+  await page.locator(`.tiptap a[href$="#/note/${made.id}"]`).waitFor();
+  assert.equal(await page.locator(".tiptap").evaluate((e) => e.textContent.includes(">>") || e.textContent.includes("[[")), false);
+
+  // The linked note shows where it's linked from, and that goes back.
+  await row(page, "Pancakes").click();
+  const from = page.getByRole("navigation", { name: "Linked from" });
+  await from.waitFor();
+  await from.getByRole("link", { name: "Ideas" }).click();
+  await page.waitForFunction(() => document.querySelector(".tiptap h1")?.textContent === "Ideas");
+  assert.equal(await page.getByRole("navigation", { name: "Linked from" }).count(), 0, "nothing links to Ideas");
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test("due dates: typed in words, a chip on the item, in Today and in search", async () => {
+  const { page, errors } = await openApp();
+  const day = (offset) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const passport = page.locator(".tiptap li", { hasText: "Passport" });
+  const chip = passport.locator(".due-chip");
+  const picker = page.getByRole("dialog", { name: "Due date" });
+  await row(page, "Packing").click();
+  await page.getByText("Passport", { exact: true }).click();
+
+  // ⇧⌘D opens the picker with its field focused; words are read as a date, previewed, set with Return.
+  await page.keyboard.press(`${mod}+Shift+d`);
+  await picker.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Due date, in words");
+  await page.keyboard.type("someday");
+  assert.equal(await page.locator(".due-preview").textContent(), "Not a date ProperNotes knows");
+  await page.keyboard.press("Enter");
+  assert.equal(await picker.count(), 1, "Return does nothing until it's a date");
+  await page.getByLabel("Due date, in words").fill("in 2 days");
+  await page.keyboard.press("Enter");
+  await picker.waitFor({ state: "detached" });
+  assert.equal(await passport.getAttribute("data-due"), day(2));
+  assert.equal(await chip.getAttribute("data-state"), "soon");
+  await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror")); // back to writing
+
+  // The chip opens it again; a preset changes it.
+  await chip.click();
+  await picker.getByRole("button", { name: /^Today/ }).click();
+  await page.waitForFunction(() => document.querySelector(".due-chip")?.textContent === "Today");
+  assert.equal(await passport.getAttribute("data-due"), day(0));
+  assert.equal(await row(page, "Packing").locator(".fact-due").textContent(), "Today");
+  // A new item from Return isn't due too.
+  await passport.locator("p").first().click({ position: { x: 4, y: 8 } });
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Socks");
+  assert.equal(await page.locator(".tiptap li", { hasText: "Socks" }).getAttribute("data-due"), null);
+
+  // Searching due: finds it.
+  const field = page.getByRole("combobox", { name: "Search or start a note" });
+  await field.fill("due:today");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  await field.fill("due:overdue");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 0);
+  await field.fill("");
+
+  // Today lists notes with items due, even ones not edited today.
+  await page.evaluate(async () => {
+    const { db } = await import("/src/db.ts");
+    await db.notes.toCollection().modify({ updatedAt: Date.now() - 3 * 86_400_000 });
+  });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("g");
+  await page.keyboard.press("d");
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "Today");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  assert.equal(await page.locator('[role="option"][data-title]').getAttribute("data-title"), "Packing");
+
+  // Remove Due Date takes it away.
+  await row(page, "Packing").click();
+  await chip.click();
+  await picker.getByRole("button", { name: "Remove Due Date" }).click();
+  await chip.waitFor({ state: "detached" });
+  assert.equal(await passport.getAttribute("data-due"), null);
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test("tags: typed and completed in a note, listed in the sidebar; ⌘-click, search, drop, rename and delete", async () => {
+  const { page, errors } = await openApp();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const tagRow = (tag) => page.locator(`.folder-item[data-tag="${tag}"]`);
+  const titles = () => page.$$eval('[role="option"][data-title]', (els) => els.map((e) => e.dataset.title).sort());
+  const bodyOf = (title) =>
+    page.evaluate(async (t) => {
+      const { db } = await import("/src/db.ts");
+      return (await db.notes.toArray()).find((n) => n.body.includes(`<h1>${t}</h1>`))?.body;
+    }, title);
+  const toast = (text) => page.locator(".toast", { hasText: text });
+
+  // Typed: drawn as a tag, and listed under Tags with its count.
+  await row(page, "Ideas").click();
+  await editor.locator("p", { hasText: "Write more." }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" #work");
+  await editor.locator('.tag[data-hashtag="work"]').waitFor();
+  await tagRow("work").waitFor();
+  assert.equal(await tagRow("work").locator(".count").textContent(), "1");
+
+  // Completed: "#wo" offers #work; Tab puts it in.
+  await row(page, "Pancakes").click();
+  await editor.locator("p", { hasText: "Flour" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" #wo");
+  await page.locator('#tag-menu [data-tag-item="work"]').waitFor();
+  await page.keyboard.press("Tab");
+  await page.locator("#tag-menu").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector('.folder-item[data-tag="work"] .count')?.textContent === "2");
+  assert.match(await editor.locator("p", { hasText: "Flour" }).textContent(), /milk\. #work\s*$/);
+  // "# " at the start of a line still makes a heading (nothing to complete, so no menu).
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("## Steps");
+  await editor.locator("h2", { hasText: "Steps" }).waitFor();
+
+  // ⌘-click a tag shows its notes.
+  await editor.locator('.tag[data-hashtag="work"]').click({ modifiers: [mod] });
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "#work");
+  assert.deepEqual(await titles(), ["Ideas", "Pancakes"]);
+
+  // Search: #tag and tag:, with words.
+  const field = page.getByRole("combobox", { name: "Search or start a note" });
+  await page.locator('[data-scope="all"]').click();
+  await field.fill("#work");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 2);
+  await field.fill("tag:work flour");
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 1);
+  assert.deepEqual(await titles(), ["Pancakes"]);
+  await field.fill("");
+
+  // A note dropped on a tag gets it.
+  await row(page, "Bread").dragTo(tagRow("work"));
+  await page.waitForFunction(() => document.querySelector('.folder-item[data-tag="work"] .count')?.textContent === "3");
+  assert.match(await bodyOf("Bread"), /<p>#work<\/p>$/);
+
+  // Rename it, in every note; Undo puts it back.
+  await openMenu(page, tagRow("work"), { button: "right" });
+  await page.getByRole("menuitem", { name: "Rename Tag" }).click();
+  await page.getByLabel("Tag name").fill("job/now");
+  await page.keyboard.press("Enter");
+  await tagRow("job/now").waitFor();
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "#job/now");
+  await toast("Renamed #work to #job/now in 3 notes").waitFor();
+  assert.equal(await tagRow("job").count(), 1, "its parent is listed too");
+  assert.match(await bodyOf("Pancakes"), /#job\/now/);
+  // Leaving the open note doesn't put its old text back (it had been typed in, then changed from outside).
+  await row(page, "Ideas").click();
+  await page.waitForTimeout(100);
+  assert.match(await bodyOf("Pancakes"), /#job\/now <\/p><h2>Steps<\/h2>/, "the rename, and what was typed just before it");
+  await toast("Renamed #work").locator(".toast-action").click();
+  await tagRow("work").waitFor();
+  await tagRow("job/now").waitFor({ state: "detached" });
+
+  // Delete it: out of the notes' text (the notes stay); Undo puts it back.
+  await openMenu(page, tagRow("work"), { button: "right" });
+  await page.getByRole("menuitem", { name: "Delete Tag" }).click();
+  await tagRow("work").waitFor({ state: "detached" });
+  await toast("Deleted #work from 3 notes").waitFor();
+  assert.doesNotMatch(await bodyOf("Ideas"), /#work/);
+  assert.match(await bodyOf("Ideas"), /Write more\./);
+  await toast("Deleted #work").locator(".toast-action").click();
+  await tagRow("work").waitFor();
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test("Smart Folders: save a search, rename it, change its search; it holds no notes itself", async () => {
+  const { page, errors } = await openApp();
+  const smartRow = page.locator(".folder-item[data-smart]");
+  const titles = () => page.$$eval('[role="option"][data-title]', (els) => els.map((e) => e.dataset.title).sort());
+  const field = page.getByRole("combobox", { name: "Search or start a note" });
+
+  // Save a search: it's in the sidebar with the folders, named in place.
+  await field.fill("flour");
+  await page.getByRole("button", { name: "Save as Smart Folder" }).click();
+  await smartRow.waitFor();
+  await page.getByLabel("Folder name").fill("Baking");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "Baking");
+  assert.deepEqual(await titles(), ["Pancakes"]);
+  assert.equal(await smartRow.locator(".count").textContent(), "1");
+  assert.equal(await page.locator(".smart-query code").textContent(), "flour");
+
+  // Change its search: Edit puts it in the field; Return saves it.
+  await page.locator(".smart-query").getByRole("button", { name: "Edit" }).click();
+  await page.locator(".smart-editing").waitFor();
+  assert.equal(await field.inputValue(), "flour");
+  await field.fill("in:Recipes");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "Baking");
+  assert.equal(await page.locator(".smart-query code").textContent(), "in:Recipes");
+  assert.deepEqual(await titles(), ["Bread", "Pancakes"]);
+  assert.equal(await smartRow.locator(".count").textContent(), "2");
+
+  // Notes can't be moved into it, and a new note in it goes to the folder its search names.
+  await row(page, "Bread").click();
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Move to" }).hover();
+  await page.waitForSelector('[role="menu"] >> nth=1');
+  const places = await page.locator('[role="menu"]').nth(1).getByRole("menuitem").allTextContents();
+  assert.ok(!places.some((p) => p.includes("Baking")), `Move to lists ${places}`);
+  await closeMenus(page);
+  await page.locator('.list-pane [data-command="note.new"]').first().click();
+  await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror"));
+  await page.keyboard.type("Scones");
+  await row(page, "Scones").waitFor(); // saved
+  await page.locator(".editor-pane .ProseMirror h1", { hasText: "Scones" }).waitFor(); // typed in its title
+  const scones = await page.evaluate(async () => {
+    const { db } = await import("/src/db.ts");
+    const all = await db.notes.toArray();
+    const folders = await db.folders.toArray();
+    const n = all.find((x) => x.body.includes("Scones"));
+    return folders.find((f) => f.id === n?.folderId)?.name;
+  });
+  assert.equal(scones, "Recipes");
+
+  // Deleting it leaves the notes where they are.
+  await openMenu(page, smartRow, { button: "right" });
+  await page.getByRole("menuitem", { name: "Delete Smart Folder" }).click();
+  await smartRow.waitFor({ state: "detached" });
+  await page.locator("[data-folder]").filter({ hasText: "Recipes" }).click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"][data-title]').length === 3);
+
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test("tables: insert one, Tab through its cells, change it from its menu, and save it as Markdown", async () => {
+  const { context, page, errors } = await openApp();
+  await row(page, "Ideas").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const cells = () => page.$$eval(".editor-pane table tr", (trs) => trs.map((tr) => [...tr.children].map((c) => c.tagName + ":" + c.textContent)));
+  const markdown = () => page.evaluate(() => window.__quill.htmlToMarkdown(window.__quill.currentContext().editor.getHTML()));
+
+  // ⌥⌘T on an empty line: a table with a header row, and the cursor in its first cell.
+  await editor.locator("p", { hasText: "Write more." }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press(`${mod}+Alt+t`);
+  await editor.locator("table").waitFor();
+  for (const [i, text] of ["Item", "Cost", "", "Rent", "1450"].entries()) {
+    if (i) await page.keyboard.press("Tab");
+    await page.keyboard.type(text);
+  }
+  // Tab in the last cell adds a row.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
+  await page.keyboard.type("Food");
+  assert.deepEqual(await cells(), [
+    ["TH:Item", "TH:Cost", "TH:"],
+    ["TD:Rent", "TD:1450", "TD:"],
+    ["TD:", "TD:", "TD:"],
+    ["TD:Food", "TD:", "TD:"],
+  ]);
+  // Shift-Tab goes back a cell, not out of the table.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.type("Fees");
+  assert.equal((await cells())[2][2], "TD:Fees");
+
+  // The format bar's Table Options: a column, no header row, and the Markdown it saves.
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.waitForSelector(".table-menu");
+  assert.equal(await page.getByRole("menuitemcheckbox", { name: "Header Row" }).getAttribute("aria-checked"), "true");
+  await page.getByRole("menuitem", { name: "Add Column Right" }).click();
+  assert.equal((await cells())[0].length, 4);
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Header Row" }).click();
+  assert.equal((await cells())[0][0], "TD:Item");
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Header Row" }).click();
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.getByRole("menuitem", { name: "Delete Row" }).click();
+  const md = await markdown();
+  assert.ok(md.includes("| Item | Cost |  |  |\n| --- | --- | --- | --- |\n| Rent | 1450 |  |  |"), md);
+
+  // Delete Table takes it all away; the text around it stays.
+  await page.getByRole("button", { name: "Table options" }).click();
+  await page.getByRole("menuitem", { name: "Delete Table" }).click();
+  assert.equal(await editor.locator("table").count(), 0);
+  assert.ok((await markdown()).startsWith("# Ideas\n\nWrite more."));
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("gallery: notes as cards with their first lines, arrow keys across the grid, open one and come back", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 900, height: 800 } });
+  const focused = () => page.evaluate(() => document.activeElement?.dataset.title ?? document.activeElement?.className);
+  const layout = () => page.evaluate(() => document.querySelector(".app").dataset.gallery);
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitemradio", { name: "Gallery" }).click();
+  await page.waitForSelector(".gallery-card");
+  assert.equal(await layout(), "grid");
+  // A card shows the note's first lines: Packing's checklist, as boxes.
+  assert.equal(await row(page, "Packing").locator(".pv-task").count(), 2);
+  assert.equal(await row(page, "Ideas").locator(".pv-text").last().textContent(), "Write more.");
+
+  // Three across: Packing, Ideas, Bread, then Pancakes below.
+  await row(page, "Packing").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(), "Ideas");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(), "Pancakes");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(), "Packing");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(), "Bread");
+  // Return opens it in the room of the cards; Escape goes back to them.
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".app").dataset.gallery === "note");
+  await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror"));
+  assert.equal(await page.locator(".editor-pane .ProseMirror h1").textContent(), "Bread");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelector(".app").dataset.gallery === "grid");
+  await page.waitForFunction(() => document.activeElement?.dataset.title === "Bread");
+  // So does the Back button, after a click on a card.
+  await row(page, "Ideas").click();
+  assert.equal(await layout(), "note");
+  await page.locator(".editor-pane .back").click();
+  assert.equal(await layout(), "grid");
+
+  // Each view keeps its own: Recipes is still a list. Back to a list here.
+  await page.locator("[data-folder]").first().click();
+  assert.equal(await page.locator(".gallery-card").count(), 0);
+  await page.locator('[data-scope="all"]').click();
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitemradio", { name: "List" }).click();
+  assert.equal(await page.locator(".gallery-card").count(), 0);
+  assert.equal(await layout(), undefined);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("templates: starters, a note from one with its date filled in and the cursor placed, kept apart from notes", async () => {
+  const { context, page, errors } = await openApp();
+  const titles = () => page.$$eval('[role="option"][data-title]', (els) => els.map((e) => e.dataset.title));
+  const templatesCount = () => page.locator('[data-scope="templates"] .count').textContent();
+  const h1 = () => page.locator(".editor-pane .ProseMirror h1").textContent();
+
+  // The empty view offers some to start with; they're listed by name.
+  await page.locator('[data-scope="templates"]').click();
+  await page.locator(".list-empty-action").click();
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 4);
+  assert.deepEqual(await titles(), ["Journal · {{date}}", "Meeting Notes · {{date}}", "Project Plan", "To-do"]);
+  assert.equal(await page.locator(".list-title .muted").textContent(), "4 templates");
+
+  // They're in no other view, and no search.
+  await page.locator('[data-scope="all"]').click();
+  assert.deepEqual((await titles()).sort(), ["Bread", "Ideas", "Packing", "Pancakes"]);
+  await page.getByLabel("Search or start a note").fill("meeting");
+  assert.deepEqual(await titles(), []);
+  await page.getByLabel("Search or start a note").fill("");
+
+  // A note from one (the list's ••• menu): today's date in its title, and typing starts at {{cursor}}.
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.getByRole("menuitem", { name: "New Note from Template" }).hover();
+  await page.getByRole("menuitem", { name: "Meeting Notes · {{date}}" }).click();
+  await page.waitForFunction(() => document.querySelector(".editor-pane .ProseMirror h1")?.textContent.startsWith("Meeting Notes"));
+  const today = await page.evaluate(() => new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(new Date()));
+  assert.equal(await h1(), `Meeting Notes · ${today}`);
+  await page.keyboard.type("Ana and Ben");
+  assert.equal(await page.locator(".editor-pane .ProseMirror p", { hasText: "Who:" }).textContent(), "Who: Ana and Ben");
+  assert.ok(!(await page.locator(".editor-pane .ProseMirror").textContent()).includes("{{"));
+  assert.ok((await titles()).includes(`Meeting Notes · ${today}`), "it's an ordinary note, in Everything");
+
+  // Save as Template makes a copy that's a template.
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Save as Template" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-scope="templates"] .count')?.textContent === "5");
+
+  // A template says so, and its Use Template button starts a note from it.
+  await page.locator('[data-scope="templates"]').click();
+  await row(page, "To-do").click();
+  assert.equal(await page.locator(".editor-pane .move-btn").count(), 0, "a template is in no folder");
+  await page.locator(".template-banner button").click();
+  await page.waitForFunction(
+    () => document.querySelector(".list-title h1")?.textContent === "Everything" && !document.querySelector(".template-banner") && document.activeElement?.classList.contains("ProseMirror"),
+  );
+  await page.keyboard.type("milk");
+  assert.deepEqual(await page.$$eval('.editor-pane ul[data-type="taskList"] > li > div', (items) => items.map((d) => d.textContent)), ["milk", "", ""]);
+  assert.equal(await templatesCount(), "5");
+  assert.deepEqual(errors, []);
+  await context.close();
+});

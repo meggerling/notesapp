@@ -16,6 +16,8 @@ export interface Settings {
   localOnly: boolean;
   /** Checked checklist items move to the bottom of their list. */
   sinkChecked: boolean;
+  /** Letter keys (N, /, ?, G then E…) work as shortcuts when you aren't typing. */
+  singleKeys: boolean;
   /** iPhone: show a notification when a note changes on another device (it syncs either way). */
   changeAlerts: boolean;
 }
@@ -46,6 +48,7 @@ function read(): Settings {
     offline: !!s.offline,
     localOnly: !!s.localOnly,
     sinkChecked: s.sinkChecked ?? true,
+    singleKeys: s.singleKeys ?? true,
     changeAlerts: !!s.changeAlerts,
   };
 }

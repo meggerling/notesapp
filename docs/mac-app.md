@@ -5,6 +5,10 @@ in `apps/desktop`. It has its own Dock icon and menu bar, remembers its window s
 on the Mac so it works offline, then syncs with the server in `apps/web/.env.desktop` (change it on
 the sign-in screen if needed).
 
+**Quick Note:** press ⌃⌥⌘N in any app (or File ▸ Quick Note, or the Dock icon's menu) for a small window
+to jot a note without leaving what you're doing; ⌘↩ adds it, Esc hides it. Change or turn off the
+shortcut in Settings ▸ Quick Note.
+
 ## Run it
 
 ```bash

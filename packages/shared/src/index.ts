@@ -8,9 +8,39 @@ export interface Folder {
    * Older clients leave it out; the server then keeps the stored value.
    */
   color?: FolderInk | null;
+  /**
+   * Where it goes in the sidebar, lowest first (see sortFolders). null or missing: after the placed
+   * folders, by name. Older clients leave it out; the server then keeps the stored value.
+   */
+  sortOrder?: number | null;
+  /** Its symbol in the sidebar (one of FOLDER_ICONS), or null for a plain ink dot. Kept like `color`. */
+  icon?: FolderIcon | null;
+  /**
+   * A Smart Folder: the search it shows (the search field's words and operators, e.g. "#work due:week").
+   * It holds no notes of its own. null or missing: an ordinary folder. Kept like `color`.
+   */
+  query?: string | null;
   /** Client-side wall clock (ms) of the last edit. Used for last-writer-wins. */
   updatedAt: number;
   deleted: boolean;
+}
+
+/** Folder symbols, drawn by the apps in the folder's ink. */
+export const FOLDER_ICONS = ["book", "utensils", "briefcase", "home", "cart", "plane", "heart", "star", "bulb", "code", "music", "leaf"] as const;
+export type FolderIcon = (typeof FOLDER_ICONS)[number];
+
+export const isFolderIcon = (v: unknown): v is FolderIcon => typeof v === "string" && (FOLDER_ICONS as readonly string[]).includes(v);
+
+/** Sidebar order: folders that were put in place (sortOrder) first, in that order, then the rest by name. */
+export function sortFolders<T extends Pick<Folder, "name" | "sortOrder">>(folders: T[]): T[] {
+  const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  return [...folders].sort((a, b) => {
+    const pa = a.sortOrder ?? null;
+    const pb = b.sortOrder ?? null;
+    if (pa !== null && pb !== null && pa !== pb) return pa - pb;
+    if ((pa === null) !== (pb === null)) return pa === null ? 1 : -1;
+    return byName.compare(a.name, b.name);
+  });
 }
 
 /** Folder colours. Each has a light and a dark variant in the apps' styles. */
@@ -52,6 +82,12 @@ export interface Note {
    * keeps the stored value instead of clearing it.
    */
   remindAt?: number | null;
+  /**
+   * A template: a note to start others from (New Note from Template). Templates are kept apart from the
+   * other notes: they're in no view, search or count but Templates. Older clients leave it out; the server
+   * then keeps the stored value.
+   */
+  template?: boolean;
 }
 
 /** Registers this device for push notifications (POST /api/devices). */
@@ -105,29 +141,13 @@ const ENTITIES: Record<string, string> = {
   "&nbsp;": " ",
 };
 
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-/** List items can be flagged red (most urgent), yellow or green. */
-export type Priority = "red" | "yellow" | "green";
-export const PRIORITIES: readonly Priority[] = ["red", "yellow", "green"];
-/** How a flag is written in Markdown/plain text: "- [ ] 🔴 Call the bank". */
-export const PRIORITY_EMOJI: Record<Priority, string> = { red: "🔴", yellow: "🟡", green: "🟢" };
-
-/** Splits a leading flag emoji off a list item's text. */
-function takePriority(text: string): { priority: Priority | null; text: string } {
-  for (const p of PRIORITIES) {
-    const e = PRIORITY_EMOJI[p];
-    if (text.startsWith(e)) return { priority: p, text: text.slice(e.length).trimStart() };
-  }
-  return { priority: null, text };
-}
-const priorityAttr = (p: Priority | null) => (p ? ` data-priority="${p}"` : "");
+export { escapeHtml, PRIORITIES, PRIORITY_EMOJI, type Priority } from "./priority";
+export { appendMarkdown, htmlToMarkdown, linkNoteTitles, markdownToHtml, safeHref } from "./markdown";
+export { DUE_EMOJI, dayOf, daysUntil, dueLabel, dueLongLabel, isIsoDay, isoDay, parseDue, type DueState } from "./dates";
+export { cleanTag, noteTags, replaceTag, tagKey, tagRanges, tagWithin, tagsInText } from "./tags";
+import { noteTags } from "./tags";
+import { escapeHtml, PRIORITY_EMOJI, type Priority } from "./priority";
+import { htmlToMarkdown, markdownToHtml } from "./markdown";
 
 /** Converts note HTML to readable plain text (checklists become [ ] / [x]). */
 export function htmlToText(html: string): string {
@@ -143,7 +163,10 @@ export function htmlToText(html: string): string {
     return out;
   });
   s = s.replace(/<br\s*\/?>/gi, "\n");
-  s = s.replace(/<\/(p|h[1-6]|div|blockquote|pre|ul|ol)>/gi, "\n");
+  s = s.replace(/<hr\s*\/?>/gi, "\n");
+  s = s.replace(/<\/(p|h[1-6]|div|blockquote|pre|ul|ol|tr)>/gi, "\n");
+  // A table's cells, side by side.
+  s = s.replace(/<\/t[dh]>/gi, " ");
   s = s.replace(/<[^>]+>/g, "");
   s = s.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
   return s
@@ -156,81 +179,32 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-function inlineMd(s: string): string {
-  return escapeHtml(s)
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[^*])\*(?!\s)(.+?)\*/g, "$1<em>$2</em>")
-    .replace(/~~(.+?)~~/g, "<s>$1</s>")
-    .replace(/==(.+?)==/g, "<mark>$1</mark>")
-    .replace(/`(.+?)`/g, "<code>$1</code>");
-}
-
 /**
- * Converts a small, practical subset of Markdown (what AI assistants usually
- * write) into the HTML the editor understands: headings, bullet/numbered
- * lists, checklists, bold/italic/strike/code, ==highlight== and paragraphs.
+ * Builds a note body from a title plus Markdown content. Content that already starts with the title
+ * as a "# " heading (as fetch returns it in `content`) doesn't get it twice.
  */
-export function markdownToHtml(md: string): string {
-  const lines = md.replace(/\r\n/g, "\n").split("\n");
-  const out: string[] = [];
-  let list: "ul" | "ol" | "task" | null = null;
-
-  const closeList = () => {
-    if (list) out.push(list === "ol" ? "</ol>" : "</ul>");
-    list = null;
-  };
-  const openList = (kind: "ul" | "ol" | "task") => {
-    if (list === kind) return;
-    closeList();
-    out.push(kind === "ol" ? "<ol>" : kind === "task" ? '<ul data-type="taskList">' : "<ul>");
-    list = kind;
-  };
-
-  for (const raw of lines) {
-    const line = raw.trimEnd();
-    let m: RegExpMatchArray | null;
-    if ((m = line.match(/^\s*[-*]\s+\[( |x|X)\]\s+(.*)$/))) {
-      openList("task");
-      const checked = m[1].toLowerCase() === "x";
-      const item = takePriority(m[2]);
-      out.push(
-        `<li data-type="taskItem" data-checked="${checked}"${priorityAttr(item.priority)}><label><input type="checkbox"${checked ? " checked" : ""}><span></span></label><div><p>${inlineMd(item.text)}</p></div></li>`,
-      );
-    } else if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) {
-      openList("ul");
-      const item = takePriority(m[1]);
-      out.push(`<li${priorityAttr(item.priority)}><p>${inlineMd(item.text)}</p></li>`);
-    } else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
-      openList("ol");
-      const item = takePriority(m[1]);
-      out.push(`<li${priorityAttr(item.priority)}><p>${inlineMd(item.text)}</p></li>`);
-    } else if ((m = line.match(/^(#{1,3})\s+(.*)$/))) {
-      closeList();
-      const level = m[1].length;
-      out.push(`<h${level}>${inlineMd(m[2])}</h${level}>`);
-    } else if (line.trim() === "") {
-      closeList();
-    } else {
-      closeList();
-      out.push(`<p>${inlineMd(line)}</p>`);
-    }
-  }
-  closeList();
-  return out.join("");
-}
-
-/** Builds a note body from a title plus Markdown content. */
 export function composeBody(title: string, markdown: string): string {
   const t = title.trim();
+  const first = /^\s*#[ \t]+(.*?)[ \t]*(?:\n|$)/.exec(markdown);
+  if (first && (!t || first[1].trim() === t || htmlToText(markdownToHtml("# " + first[1])) === t)) return markdownToHtml(markdown);
   const body = markdownToHtml(markdown);
   return t ? `<h1>${escapeHtml(t)}</h1>${body}` : body;
 }
 
-/** The title is the first non-empty line, like Apple Notes. */
+/** A note as Markdown, for assistants and Copy as Markdown. */
+export const noteMarkdown = (body: string) => htmlToMarkdown(body);
+
+/** A list item with nothing in it yet, as htmlToText writes it: "- [ ]", "-", "1.". */
+const EMPTY_ITEM = /^\s*(- ?(\[[ x]\])?|\d+\.)\s*$/;
+
+/** The title is the first line with something in it, like Apple Notes. */
 export function noteTitle(body: string): string {
-  const first = htmlToText(body).split("\n").find((l) => l.trim() !== "");
-  return (first ?? "").replace(/^- (\[[ x]\] )?/, "").trim().slice(0, 120) || "New Note";
+  const first = htmlToText(body).split("\n").find((l) => l.trim() !== "" && !EMPTY_ITEM.test(l));
+  return (first ?? "").replace(/^- (\[[ x]\](\s|$))?/, "").trim().slice(0, 120) || "New Note";
 }
+
+/** Nothing written yet: no text, at most empty list items (a new checklist left as it was). */
+export const isBlankBody = (body: string) => htmlToText(body).split("\n").every((l) => l.trim() === "" || EMPTY_ITEM.test(l));
 
 /** Text after the title, collapsed to one line, for list previews. */
 export function noteSnippet(body: string, max = 140): string {
@@ -250,6 +224,10 @@ export interface NoteStats {
   done: number;
   /** Flagged list items that aren't checked off, by colour. */
   flags: Record<Priority, number>;
+  /** The due dates (YYYY-MM-DD) of checklist items that aren't checked off, earliest first. */
+  due: string[];
+  /** Its #tags, as written (without the #), each once. */
+  tags: string[];
   words: number;
 }
 
@@ -258,12 +236,15 @@ export function noteStats(html: string): NoteStats {
   const flags: Record<Priority, number> = { red: 0, yellow: 0, green: 0 };
   let tasks = 0;
   let done = 0;
+  const due: string[] = [];
   for (const m of html.matchAll(/<li([^>]*)>/gi)) {
     const attrs = m[1];
     const checked = /data-checked="(true|false)"/i.exec(attrs);
     if (checked) {
       tasks++;
       if (checked[1] === "true") done++;
+      const d = /data-due="(\d{4}-\d{2}-\d{2})"/.exec(attrs);
+      if (d && checked[1] === "false") due.push(d[1]);
     }
     const p = /data-priority="(red|yellow|green)"/i.exec(attrs);
     if (p && checked?.[1] !== "true") flags[p[1] as Priority]++;
@@ -272,7 +253,7 @@ export function noteStats(html: string): NoteStats {
     .replace(/^- (\[[ x]\] )?/gm, "")
     .split(/\s+/)
     .filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
-  return { tasks, done, flags, words };
+  return { tasks, done, flags, due: due.sort(), tags: noteTags(html), words };
 }
 
 export function newId(): string {

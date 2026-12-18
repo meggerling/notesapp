@@ -1,6 +1,19 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { type Assistant, type Note, composeBody, htmlToText, markdownToHtml, newId, noteSnippet, noteTitle } from "@quill/shared";
+import {
+  type Assistant,
+  type Note,
+  appendMarkdown,
+  composeBody,
+  htmlToMarkdown,
+  htmlToText,
+  linkNoteTitles,
+  newId,
+  noteTags,
+  tagKey,
+  noteSnippet,
+  noteTitle,
+} from "@quill/shared";
 import type { NotesDB } from "./db.ts";
 
 /** Notes outside any folder. */
@@ -40,6 +53,17 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
   );
 
   const noteUrl = (id: string) => `${publicUrl}/#/note/${id}`;
+  // "[[Note title]]" in what an assistant writes links to the note with that title (the most recently
+  // edited one, if several share it), as the apps' own note links do.
+  const withNoteLinks = (md: string) => {
+    if (!md.includes("[[")) return md;
+    const notes = db.listNotes(userId, { limit: 5000 });
+    return linkNoteTitles(md, (title) => {
+      const t = title.toLowerCase();
+      const n = notes.find((x) => noteTitle(x.body).toLowerCase() === t);
+      return n ? noteUrl(n.id) : null;
+    });
+  };
   const folderName = (id: string | null) =>
     id ? (db.listFolders(userId).find((f) => f.id === id)?.name ?? UNFILED) : UNFILED;
   const summary = (n: Note) => ({
@@ -50,6 +74,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     pinned: n.pinned,
     updatedAt: new Date(n.updatedAt).toISOString(),
     ...(n.remindAt ? { reminder: new Date(n.remindAt).toISOString() } : {}),
+    ...(n.template ? { template: true } : {}),
   });
   const reminderArg = z
     .string()
@@ -72,6 +97,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     // Notes outside any folder: "Unfiled" in the apps ("Notes" before the redesign).
     if (!folder || ["unfiled", "notes"].includes(folder.trim().toLowerCase())) return { id: null };
     const f = db.findFolder(userId, folder);
+    if (f?.query) return { error: `"${f.name}" is a Smart Folder (a saved search: ${f.query}); it holds no notes. Use list_folders for folders.` };
     return f ? { id: f.id } : { error: `No folder named "${folder}". Use list_folders or create_folder first.` };
   };
 
@@ -86,8 +112,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     {
       title: "Search notes",
       description:
-        "Full-text search across the user's notes (all words must match). Returns each match's id, title, " +
-        "snippet and folder; use fetch with the id to read the whole note.",
+        "Full-text search across the user's notes (all words must match; '#tag' finds notes with that tag). " +
+        "Returns each match's id, title, snippet and folder; use fetch with the id to read the whole note.",
       inputSchema: {
         query: z.string().describe("Words to search for"),
         limit: z.number().int().min(1).max(100).optional().describe("Most results to return (default 20)"),
@@ -102,7 +128,12 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     "fetch",
     {
       title: "Read note",
-      description: "Read a note's full content by id, as plain text (checklists shown as '- [ ]' / '- [x]').",
+      description:
+        "Read a note by id. 'text' is plain text; 'content' is Markdown: the title as a '# ' heading, then **bold**, " +
+        "*italic*, <u>underline</u>, ~~strike~~, ==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- " +
+        "dividers, | pipe | tables |, lists, and '- [ ]' / '- [x]' checklists with 🔴 🟡 🟢 flags and '📅 YYYY-MM-DD' " +
+        "due dates; links to other notes point at …/#/note/<id>. To change the note, edit 'content' and send all of " +
+        "it back with update_note mode 'replace': everything written this way is kept.",
       inputSchema: { id: z.string() },
       annotations: { readOnlyHint: true },
     },
@@ -113,6 +144,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         id: n.id,
         title: noteTitle(n.body),
         text: htmlToText(n.body),
+        content: htmlToMarkdown(n.body),
         url: noteUrl(n.id),
         metadata: {
           folder: folderName(n.folderId),
@@ -130,11 +162,42 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     "list_folders",
     {
       title: "List folders",
-      description: "List the user's note folders. 'Unfiled' holds notes that aren't in a folder.",
+      description: "List the user's note folders, in the order the apps show them. 'Unfiled' holds notes that aren't in a folder.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async () => json([{ id: null, name: UNFILED }, ...db.listFolders(userId).map((f) => ({ id: f.id, name: f.name }))]),
+    async () =>
+      json([
+        { id: null, name: UNFILED },
+        // Smart Folders are saved searches: they hold no notes, so they aren't places to put one.
+        ...db
+          .listFolders(userId)
+          .filter((f) => !f.query)
+          .map((f) => ({ id: f.id, name: f.name })),
+      ]),
+  );
+
+  server.registerTool(
+    "list_tags",
+    {
+      title: "List tags",
+      description:
+        "List the #tags in the user's notes, most used first, with how many notes have each. A #word anywhere in a " +
+        "note's text tags it; #work/clients is under #work. Find a tag's notes with search, e.g. '#work'.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const tags = new Map<string, { tag: string; notes: number }>();
+      for (const n of db.listNotes(userId, { limit: 100_000 })) {
+        for (const t of noteTags(n.body)) {
+          const e = tags.get(tagKey(t)) ?? { tag: t, notes: 0 };
+          e.notes++;
+          tags.set(tagKey(t), e);
+        }
+      }
+      return json([...tags.values()].sort((a, b) => b.notes - a.notes || a.tag.localeCompare(b.tag)));
+    },
   );
 
   server.registerTool(
@@ -160,11 +223,34 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
   );
 
   server.registerTool(
+    "list_templates",
+    {
+      title: "List templates",
+      description:
+        "List the user's note templates (notes they start others from, such as meeting notes or a daily journal), " +
+        "with each one's Markdown. To start a note from one, fill in its {{date}} and {{time}} with the user's local " +
+        "date and time, drop {{cursor}}, and pass the result to create_note. Templates aren't in list_notes or search.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () =>
+      json(
+        db
+          .listNotes(userId, { templates: true, limit: 200 })
+          .map((n) => ({ id: n.id, title: noteTitle(n.body), content: htmlToMarkdown(n.body) })),
+      ),
+  );
+
+  server.registerTool(
     "create_note",
     {
       title: "Create note",
-      description: "Create a new note. Content is Markdown; supports headings, lists and '- [ ] ' checklists. " +
-        "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢.",
+      description: "Create a new note. Content is Markdown: headings, **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
+        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, | pipe | tables | (a header " +
+        "row, then | --- | --- |), lists and '- [ ] ' checklists. " +
+        "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢. End a checklist item with '📅 YYYY-MM-DD' to give it " +
+        "a due date. Link to another note with [[Its title]]. Tag the note by writing #tag anywhere in it. Indent by " +
+        "two spaces to nest.",
       inputSchema: {
         title: z.string().describe("Note title (shown as the first line)"),
         content: z.string().default("").describe("Note body in Markdown"),
@@ -182,7 +268,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       const note: Note = {
         id: newId(),
         folderId: r.id,
-        body: composeBody(title, content),
+        body: composeBody(title, withNoteLinks(content)),
         pinned: pinned ?? false,
         createdAt: now,
         updatedAt: now,
@@ -201,8 +287,9 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     {
       title: "Update note",
       description:
-        "Change a note. mode 'append' adds Markdown to the end (good for adding items to a list); " +
-        "'replace' rewrites the whole note with the given title and content. Can also move, pin or unpin it, or set or clear a reminder.",
+        "Change a note. mode 'append' adds Markdown to the end (items continue a list the note ends with); " +
+        "'replace' rewrites the whole note with the given title and content (Markdown as fetch returns it in 'content'; " +
+        "a leading '# ' title line is fine). Can also move, pin or unpin it, or set or clear a reminder.",
       inputSchema: {
         id: z.string(),
         mode: z.enum(["append", "replace"]).default("append"),
@@ -220,9 +307,9 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       if (remindAt && typeof remindAt === "object") return fail(remindAt.error);
       const next: Note = { ...n, updatedAt: Math.max(Date.now(), n.updatedAt + 1) };
       if (mode === "replace" && (content !== undefined || title !== undefined)) {
-        next.body = composeBody(title ?? noteTitle(n.body), content ?? "");
+        next.body = composeBody(title ?? noteTitle(n.body), withNoteLinks(content ?? ""));
       } else if (content) {
-        next.body = n.body + markdownToHtml(content);
+        next.body = appendMarkdown(n.body, withNoteLinks(content));
       }
       if (next.body !== n.body) next.editedBy = assistant;
       if (folder !== undefined) {
@@ -233,7 +320,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       if (pinned !== undefined) next.pinned = pinned;
       if (remindAt !== undefined) next.remindAt = remindAt;
       db.putNote(userId, next);
-      return json({ updated: summary(next), content: htmlToText(next.body) });
+      return json({ updated: summary(next), content: htmlToMarkdown(next.body) });
     },
   );
 
@@ -263,7 +350,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     },
     async ({ name }) => {
       const existing = db.findFolder(userId, name);
-      if (existing) return json({ id: existing.id, name: existing.name, alreadyExisted: true });
+      if (existing && !existing.query) return json({ id: existing.id, name: existing.name, alreadyExisted: true });
       const f = { id: newId(), name: name.trim(), updatedAt: Date.now(), deleted: false };
       db.putFolder(userId, f);
       return json({ id: f.id, name: f.name });

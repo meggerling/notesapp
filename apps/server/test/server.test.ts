@@ -221,6 +221,139 @@ describe("sync", () => {
     assert.equal((await stored()).color, null, "unknown inks aren't stored");
   });
 
+  test("folder order and icons sync, devices from before them keep both, and assistants see the order", async () => {
+    const t = await signup("rosa");
+    const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const folder = (id: string, over: object) => ({ id, name: "F", updatedAt: 1000, deleted: false, ...over });
+    const sendFolders = (fs: object[]) => post("/api/sync", { folders: fs, notes: [] }, t).then(json);
+    const stored = async (id: string) => (await pull(t)).folders.find((f: { id: string }) => f.id === id);
+    await sendFolders([
+      folder(ids[0], { name: "Zebra", sortOrder: 0, icon: "book" }),
+      folder(ids[1], { name: "Apple", sortOrder: 1 }),
+      folder(ids[2], { name: "Mango" }), // never placed: after the placed ones
+    ]);
+    assert.deepEqual([(await stored(ids[0])).sortOrder, (await stored(ids[0])).icon], [0, "book"]);
+    assert.deepEqual([(await stored(ids[2])).sortOrder, (await stored(ids[2])).icon], [null, null]);
+    // A device from before folder order renames it: the order and icon stay.
+    await sendFolders([{ id: ids[0], name: "Zebras", color: null, updatedAt: 2000, deleted: false }]);
+    assert.deepEqual([(await stored(ids[0])).name, (await stored(ids[0])).sortOrder, (await stored(ids[0])).icon], ["Zebras", 0, "book"]);
+    await sendFolders([folder(ids[1], { name: "Apple", sortOrder: 1, icon: "rocket", updatedAt: 3000 })]);
+    assert.equal((await stored(ids[1])).icon, null, "unknown icons aren't stored");
+
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const listed = parse(await client.callTool({ name: "list_folders", arguments: {} }));
+    assert.deepEqual(
+      listed.map((f: { name: string }) => f.name),
+      ["Unfiled", "Zebras", "Apple", "Mango"],
+    );
+    await client.close();
+  });
+
+  test("assistants link notes with [[Title]] and give checklist items due dates", async () => {
+    const t = await signup("linker");
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const call = async (name: string, args: Record<string, unknown>) => parse(await client.callTool({ name, arguments: args }));
+    const pancakes = (await call("create_note", { title: "Pancakes", content: "Flour, eggs, milk." })).created;
+    const plan = await call("create_note", {
+      title: "Weekend",
+      content: "Make [[pancakes]] and read [[Nothing by that name]].\n\n- [ ] Buy eggs 📅 2026-12-19",
+    });
+    const read = await call("fetch", { id: plan.created.id });
+    const md: string = read.content ?? read.markdown ?? JSON.stringify(read);
+    // The words stay as the assistant wrote them; the link goes to the note with that title.
+    assert.match(md, new RegExp(`\\[pancakes\\]\\([^)]*#/note/${pancakes.id}\\)`), "the title became a link to that note");
+    assert.match(md, /\[\[Nothing by that name\]\]/, "no note by that name: left as typed");
+    assert.match(md, /- \[ \] Buy eggs 📅 2026-12-19/, "the due date comes back as written");
+    const stored = (await pull(t)).notes.find((n: Note) => n.id === plan.created.id);
+    assert.match(stored.body, /data-due="2026-12-19"/);
+    await client.close();
+  });
+
+  test("Smart Folders sync, survive older apps, and aren't places for notes; tags are listed", async () => {
+    const t = await signup("smarty");
+    const id = crypto.randomUUID();
+    const smart = { id, name: "Work this week", query: "#work due:week", updatedAt: 1000, deleted: false };
+    await post("/api/sync", { folders: [smart], notes: [] }, t).then(json);
+    const stored = async () => (await pull(t)).folders.find((f: { id: string }) => f.id === id);
+    assert.equal((await stored()).query, "#work due:week");
+    // An app from before Smart Folders renames it: it stays a Smart Folder.
+    await post("/api/sync", { folders: [{ id, name: "This week", updatedAt: 2000, deleted: false }], notes: [] }, t).then(json);
+    assert.deepEqual([(await stored()).name, (await stored()).query], ["This week", "#work due:week"]);
+    // Turned back into an ordinary folder.
+    await post("/api/sync", { folders: [{ ...smart, name: "This week", query: null, updatedAt: 3000 }], notes: [] }, t).then(json);
+    assert.equal((await stored()).query, null);
+    await post("/api/sync", { folders: [{ ...smart, name: "This week", updatedAt: 4000 }], notes: [] }, t).then(json);
+
+    await push(t, [
+      note({ body: "<h1>Plan</h1><p>#work #Travel</p>", updatedAt: 1000 }),
+      note({ body: "<p>#work/clients call</p>", updatedAt: 1000 }),
+      note({ body: "<h1>Workshop</h1><p>#workshop, and <code>#work</code> in code</p>", updatedAt: 1000 }),
+    ]);
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const call = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const folders = parse(await call("list_folders", {}));
+    assert.deepEqual(folders.map((f: { name: string }) => f.name), ["Unfiled"], "a saved search isn't a folder to put notes in");
+    const refused = (await call("create_note", { title: "x", content: "y", folder: "This week" })) as { isError?: boolean; content: { text: string }[] };
+    assert.ok(refused.isError);
+    assert.match(refused.content[0].text, /Smart Folder/);
+    // A real folder of the same name can still be made, and is found by that name.
+    const made = parse(await call("create_folder", { name: "This week" }));
+    assert.notEqual(made.id, id);
+    assert.equal(made.alreadyExisted, undefined);
+    // Most used first, then by name.
+    assert.deepEqual(parse(await call("list_tags", {})), [
+      { tag: "Travel", notes: 1 },
+      { tag: "work", notes: 1 },
+      { tag: "work/clients", notes: 1 },
+      { tag: "workshop", notes: 1 },
+    ]);
+    // Searching a tag finds it and the tags under it: not #workshop, nor "#work" in code.
+    const titles = (r: unknown) => parse(r).results.map((n: { title: string }) => n.title).sort();
+    assert.deepEqual(titles(await call("search", { query: "#work" })), ["#work/clients call", "Plan"]);
+    assert.deepEqual(titles(await call("search", { query: "#WORK call" })), ["#work/clients call"]);
+    assert.deepEqual(titles(await call("search", { query: "#travel" })), ["Plan"]);
+    await client.close();
+  });
+
+  test("templates sync, survive older apps, and stay out of assistants' lists and searches", async () => {
+    const t = await signup("tempo");
+    const tpl = note({ body: "<h1>Standup {{date}}</h1><p>Yesterday, today, blockers #work</p>", template: true, updatedAt: 1000 });
+    const plain = note({ body: "<h1>Standup notes</h1><p>Shipped the gallery #work</p>", updatedAt: 1000 });
+    await push(t, [tpl, plain]);
+    const stored = async () => (await pull(t)).notes.find((n: Note) => n.id === tpl.id);
+    assert.equal((await stored()).template, true);
+    // An app from before templates edits it: it stays a template.
+    const { template: _, ...old } = tpl;
+    await push(t, [{ ...old, body: "<h1>Standup {{date}}</h1><p>Yesterday, today, blockers, kudos #work</p>", updatedAt: 2000 }]);
+    assert.equal((await stored()).template, true);
+    assert.match((await stored()).body, /kudos/);
+    // Its own notes are ordinary ones.
+    assert.equal((await pull(t)).notes.find((n: Note) => n.id === plain.id).template, false);
+
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const call = async (name: string, args: Record<string, unknown> = {}) => parse(await client.callTool({ name, arguments: args }));
+    assert.deepEqual(await call("list_templates"), [
+      { id: tpl.id, title: "Standup {{date}}", content: "# Standup {{date}}\n\nYesterday, today, blockers, kudos #work" },
+    ]);
+    const titles = (r: { title: string }[]) => r.map((n) => n.title);
+    assert.deepEqual(titles(await call("list_notes")), ["Standup notes"]);
+    assert.deepEqual(titles((await call("search", { query: "standup" })).results), ["Standup notes"]);
+    assert.deepEqual(await call("list_tags"), [{ tag: "work", notes: 1 }]);
+    // A note started from it, with a table.
+    const made = await call("create_note", {
+      title: "Standup December 16",
+      content: "Yesterday, today, blockers\n\n| Who | Done |\n| --- | --- |\n| Ana | Gallery |",
+    });
+    assert.equal(made.created.template, undefined);
+    const read = await call("fetch", { id: made.created.id });
+    assert.equal(read.content, "# Standup December 16\n\nYesterday, today, blockers\n\n| Who | Done |\n| --- | --- |\n| Ana | Gallery |");
+    await client.close();
+  });
+
   test("users only ever see their own notes", async () => {
     const a = await signup("grace");
     const b = await signup("heidi");
@@ -294,7 +427,7 @@ describe("MCP", () => {
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(tools, [
       "create_folder", "create_note", "delete_note", "fetch",
-      "list_folders", "list_notes", "search", "update_note",
+      "list_folders", "list_notes", "list_tags", "list_templates", "search", "update_note",
     ]);
 
     await client.callTool({ name: "create_folder", arguments: { name: "Recipes" } });
@@ -308,6 +441,7 @@ describe("MCP", () => {
     await client.callTool({ name: "update_note", arguments: { id: made.created.id, content: "- [ ] buttermilk" } });
     const read = parse(await client.callTool({ name: "fetch", arguments: { id: made.created.id } }));
     assert.equal(read.text, "Pancakes\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
+    assert.equal(read.content, "# Pancakes\n\n- [ ] flour\n- [ ] eggs\n- [ ] buttermilk");
     assert.equal(read.metadata.folder, "Recipes");
 
     const found = parse(await client.callTool({ name: "search", arguments: { query: "buttermilk eggs" } }));
