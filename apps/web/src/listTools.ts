@@ -18,6 +18,7 @@
 import { Extension, InputRule } from "@tiptap/react";
 import { Fragment, Slice, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { canJoin } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { PRIORITIES, PRIORITY_EMOJI, isIsoDay, markdownToHtml, type Priority } from "@quill/shared";
 import { ListMotion, HOLD, SLIDE } from "./listMotion";
@@ -114,6 +115,17 @@ declare module "@tiptap/core" {
       deleteItems: (positions: number[]) => ReturnType;
       /** Makes every list item at `positions` a bullet or a checkbox. */
       setItemsKind: (kind: "bullet" | "task", positions: number[]) => ReturnType;
+      /**
+       * Backspace at the start of a list item: take away its bullet (or checkbox). The line
+       * stays where it is, as a plain line, and the items around it stay as they were.
+       */
+      unbulletItem: () => ReturnType;
+      /**
+       * Backspace at the start of a plain line inside a list item (one `unbulletItem` made):
+       * join it to the line above, or if it's empty, delete it. The items below move up a line
+       * and keep their places in the outline.
+       */
+      joinLineBackward: () => ReturnType;
       /** Sort, once, the list holding the item at `pos` (its own level; sub-items go along). */
       sortList: (mode: SortMode, pos: number) => ReturnType;
       /** Reverse the order of the list holding the item at `pos` (flagged items stay on top). */
@@ -835,6 +847,21 @@ function removeItems(tr: Transaction, top: number[]) {
   if (tr.doc.childCount === 0) tr.insert(0, tr.doc.type.schema.nodes.paragraph.create());
 }
 
+/** A cursor (not a range) at the very start of a paragraph: that paragraph's depth, or -1. */
+function cursorAtLineStart(sel: Selection): number {
+  if (!(sel instanceof TextSelection) || !sel.empty) return -1;
+  const { $from } = sel;
+  return $from.parentOffset === 0 && $from.parent.type.name === "paragraph" ? $from.depth : -1;
+}
+
+/** If the lists either side of `pos` are of one kind, makes them one list. */
+function joinListsAt(tr: Transaction, pos: number) {
+  const $pos = tr.doc.resolve(pos);
+  const a = $pos.nodeBefore;
+  const b = $pos.nodeAfter;
+  if (a && b && a.type === b.type && LIST_TYPES.has(a.type.name) && canJoin(tr.doc, pos)) tr.join(pos);
+}
+
 /**
  * Moves the items at `positions` (with their sub-items) so they sit one after another
  * before child `index` of the list at `listPos`, becoming that list's kind of item.
@@ -1213,6 +1240,72 @@ export const ListTools = Extension.create<ListToolsOptions>({
           }
           return true;
         },
+      unbulletItem:
+        () =>
+        ({ tr, dispatch }) => {
+          // The cursor at the start of an item's own line (its first paragraph).
+          const depth = cursorAtLineStart(tr.selection);
+          if (depth < 2) return false;
+          const { $from } = tr.selection;
+          if (!ITEM_TYPES.has($from.node(depth - 1).type.name) || $from.index(depth - 1) !== 0) return false;
+          const item = findItem(tr.doc, 0, $from.before(depth - 1));
+          if (!item) return false;
+          if (!dispatch) return true;
+          // The item's line, and any sub-items under it, keep their place on the page; only the
+          // bullet goes. (Lifting the item out a level instead, as the lists would, makes every
+          // item below it a sub-item of it.)
+          const content = item.node.content;
+          const end = item.pos + item.node.nodeSize;
+          const step = tr.steps.length;
+          let at: number;
+          if (item.index > 0) {
+            // A plain line at the end of the item above.
+            tr.delete(item.pos, end);
+            at = item.pos - 1;
+            tr.insert(at, content);
+          } else {
+            // The first item: a plain line just above its list. Its sub-items have no item to sit
+            // under there, so they join the top of the list, one level out.
+            const rest = item.list.childCount > 1;
+            if (rest) tr.delete(item.pos, end);
+            else tr.delete(item.listPos, item.listPos + item.list.nodeSize);
+            at = item.listPos;
+            tr.insert(at, content);
+            if (rest) joinListsAt(tr, at + content.size);
+          }
+          const moves = tr.mapping.slice(step);
+          recordRemap(tr, step, (p) => {
+            if (p === item.pos) return -1; // no longer an item
+            return p > item.pos && p < end ? at + (p - item.pos - 1) : moves.map(p, 1);
+          });
+          tr.setSelection(TextSelection.create(tr.doc, at + 1));
+          tr.scrollIntoView();
+          return true;
+        },
+      joinLineBackward:
+        () =>
+        ({ tr, dispatch }) => {
+          // The cursor at the start of a plain line inside an item (not the item's own line).
+          const depth = cursorAtLineStart(tr.selection);
+          if (depth < 2) return false;
+          const { $from } = tr.selection;
+          if (!ITEM_TYPES.has($from.node(depth - 1).type.name) || $from.index(depth - 1) === 0) return false;
+          const line = $from.parent;
+          const linePos = $from.before(depth);
+          // The line above on the page: the end of the last text before this one.
+          const above = Selection.findFrom(tr.doc.resolve(linePos), -1, true);
+          if (!above || (line.content.size > 0 && above.$from.parent.type.spec.code)) return false;
+          if (!dispatch) return true;
+          const step = tr.steps.length;
+          tr.delete(linePos, linePos + line.nodeSize);
+          // Sub-items that were under the line now follow the ones above it: one list again.
+          joinListsAt(tr, linePos);
+          const at = tr.mapping.slice(step).map(above.from, -1);
+          if (line.content.size) tr.insert(at, line.content);
+          tr.setSelection(TextSelection.create(tr.doc, at));
+          tr.scrollIntoView();
+          return true;
+        },
       sortList:
         (mode, pos) =>
         ({ tr, dispatch }) => {
@@ -1294,7 +1387,17 @@ export const ListTools = Extension.create<ListToolsOptions>({
   },
 
   addKeyboardShortcuts() {
+    // At the start of a list item, Backspace takes away the bullet and leaves the line where it
+    // is; again, it joins the line to the one above (deletes it, if empty). Typing "- " that
+    // just made a list can still be undone with it, as before.
+    const backspace = () => {
+      const e = this.editor;
+      if (!e.isEditable || (!e.can().unbulletItem() && !e.can().joinLineBackward())) return false;
+      return e.commands.undoInputRule() || e.commands.unbulletItem() || e.commands.joinLineBackward();
+    };
     return {
+      Backspace: backspace,
+      "Mod-Backspace": backspace,
       // Tab and Shift-Tab never leave the note (the browser would move the focus out of it): they nest or
       // unnest the line when they can, and otherwise do nothing. (The slash, link and tag menus take Tab
       // first; in a table, the table does.)
