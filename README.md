@@ -116,6 +116,14 @@ your connector link.
 with your connector link as the URL and authentication *No authentication*
 (the key in the link is the secret).
 
+**Signing in with OAuth instead of a link:** give the assistant `https://YOUR-SERVER/mcp` with
+authentication *OAuth*. It registers itself, opens a ProperNotes page where you sign in and choose
+**Allow**, and then keeps itself signed in (access tokens last an hour and refresh for 90 days).
+Connected apps are listed at `GET /api/connected-apps` and disconnected with
+`DELETE /api/connected-apps/:id`; resetting a forgotten password or deleting the account disconnects them all.
+OAuth turns on by itself when the server's public URL is HTTPS (or localhost). The code is in
+`apps/server/src/mcpAuth.ts`.
+
 **Claude Code:**
 ```bash
 claude mcp add --transport http propernotes https://YOUR-SERVER/mcp --header "Authorization: Bearer YOUR-CONNECTOR-KEY"
