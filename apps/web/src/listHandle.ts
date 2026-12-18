@@ -136,12 +136,17 @@ const CHECK =
 /** The lists nested in an item (a checklist item keeps them in its content div). */
 const NESTED_LISTS = ":scope > ul, :scope > ol, :scope > div > ul, :scope > div > ol";
 
-/** The item of `list` nearest height `y` (the one it's on, or the closest across a gap between items). */
-function nearestItem(list: Element, y: number): HTMLElement | null {
+/** How far into the margin left of the note the pointer still counts as beside a line (the grips and
+ *  picking circles of top-level lines are there; the circle is 38px out). */
+const MARGIN_REACH = 56;
+
+/** The child of `parent` nearest height `y` (the one it's on, or the closest across a gap), of those
+ *  that pass `test`. */
+function nearestChild(parent: Element, y: number, test: (el: HTMLElement) => boolean): HTMLElement | null {
   let best: HTMLElement | null = null;
   let bestGap = Infinity;
-  for (const child of list.children) {
-    if (!isItem(child as HTMLElement)) continue;
+  for (const child of parent.children) {
+    if (!test(child as HTMLElement)) continue;
     const r = child.getBoundingClientRect();
     if (!r.height) continue; // folded away
     const gap = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
@@ -150,6 +155,9 @@ function nearestItem(list: Element, y: number): HTMLElement | null {
   }
   return best;
 }
+
+/** The item of `list` nearest height `y`. */
+const nearestItem = (list: Element, y: number) => nearestChild(list, y, isItem);
 
 /**
  * The innermost item on the row at height `y`, from `el` (an item, or a list the pointer is over) down
@@ -250,8 +258,8 @@ export class HandleView {
     this.container.append(this.handle, this.line, this.status, this.pick);
     this.resize.observe(view.dom);
 
-    view.dom.addEventListener("mousemove", this.onHover);
-    this.container.addEventListener("mouseleave", this.onLeave);
+    this.area.addEventListener("mousemove", this.onHover);
+    this.area.addEventListener("mouseleave", this.onLeave);
     this.handle.addEventListener("mousedown", (e) => {
       if (document.activeElement !== this.handle) e.preventDefault(); // keep the editor's focus
     });
@@ -301,8 +309,8 @@ export class HandleView {
     this.cleanup(false);
     this.setZoom(1);
     this.clearPress();
-    this.view.dom.removeEventListener("mousemove", this.onHover);
-    this.container.removeEventListener("mouseleave", this.onLeave);
+    this.area.removeEventListener("mousemove", this.onHover);
+    this.area.removeEventListener("mouseleave", this.onLeave);
     this.view.dom.removeEventListener("pointerdown", this.onPress);
     this.view.dom.removeEventListener("pointermove", this.onPressMove);
     this.view.dom.removeEventListener("pointerup", this.clearPress);
@@ -367,23 +375,49 @@ export class HandleView {
 
   // ---- Placing the grip ----
 
+  /** The pointer moving anywhere in the note's pane (not just over its text, so it can get to the grip). */
   private onHover = (e: MouseEvent) => {
     const t = e.target as HTMLElement;
-    const at = t.closest?.("li, ul, ol") as HTMLElement | null;
-    let next = at && this.view.dom.contains(at) ? rowItem(at, e.clientY) : null;
-    // Outside a list: the paragraph, heading, quote, code block or divider (with a mouse only: a phone
-    // has no margin to put the grip in).
-    if (!next && !touchScreen.matches) next = this.blockEl(t);
-    if (next !== this.hoverLi) {
-      this.hoverLi = next;
-      if (!this.drag && !this.kb) this.place();
+    const dom = this.view.dom;
+    let next: HTMLElement | null;
+    if (t !== dom && dom.contains(t)) {
+      const at = t.closest?.("li, ul, ol") as HTMLElement | null;
+      next = at && dom.contains(at) ? rowItem(at, e.clientY) : null;
+      // Outside a list: the paragraph, heading, quote, code block or divider (with a mouse only: a phone
+      // has no margin to put the grip in).
+      if (!next && !touchScreen.matches) next = this.blockEl(t);
+    } else if (this.handle.contains(t)) {
+      return; // On the grip: it stays where it is.
+    } else {
+      // The note's own padding, a gap between its lines, a picking circle, or the margin left of the
+      // note, where the grips of top-level lines are (they're outside the note, so getting to one
+      // crosses a strip of the pane): the line on this row. Anywhere else in the pane: none.
+      const r = dom.getBoundingClientRect();
+      const beside =
+        !touchScreen.matches &&
+        e.clientY >= r.top &&
+        e.clientY <= r.bottom &&
+        e.clientX >= r.left - MARGIN_REACH &&
+        e.clientX <= r.right;
+      next = beside ? this.rowAt(e.clientY) : null;
     }
+    this.setHover(next);
   };
 
-  private onLeave = () => {
-    this.hoverLi = null;
+  private onLeave = () => this.setHover(null);
+
+  private setHover(next: HTMLElement | null) {
+    if (next === this.hoverLi) return;
+    this.hoverLi = next;
     if (!this.drag && !this.kb) this.place();
-  };
+  }
+
+  /** The line on the row at height `y`: the innermost list item there, or else the block. */
+  private rowAt(y: number): HTMLElement | null {
+    const block = nearestChild(this.view.dom, y, () => true);
+    if (!block) return null;
+    return block.tagName === "UL" || block.tagName === "OL" ? rowItem(block, y) : block;
+  }
 
   /** The top-level block (not a list) an element is in. */
   private blockEl(el: HTMLElement | null): HTMLElement | null {
