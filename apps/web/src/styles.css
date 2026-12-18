@@ -3374,6 +3374,80 @@ u.glyph {
   }
 }
 
+/* ---------- Collapsible list items (itemFolds.ts) ------------------------------- */
+/* The arrow left of a hovered item's grip and picking circle. */
+.li-fold-btn {
+  position: absolute;
+  z-index: 2;
+  width: 16px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.li-fold-btn svg {
+  transition: transform 0.18s;
+}
+.li-fold-btn.folded svg {
+  transform: rotate(-90deg);
+}
+.li-fold-btn.visible {
+  opacity: 0.75;
+  pointer-events: auto;
+}
+.li-fold-btn:hover {
+  opacity: 1;
+  background: var(--hover);
+  color: var(--text);
+}
+.list-dragging .li-fold-btn {
+  opacity: 0 !important;
+}
+/* With a mouse, room in the margin for a top-level item's arrow, picking circle and grip. */
+@media (hover: hover) and (pointer: fine) {
+  .editor-scroll {
+    padding-left: clamp(60px, 5vw, 64px);
+  }
+}
+.tiptap li.li-collapsed > ul,
+.tiptap li.li-collapsed > ol,
+.tiptap li.li-collapsed > div > ul,
+.tiptap li.li-collapsed > div > ol {
+  display: none;
+}
+/* "4 more" after a folded item's text. */
+.tiptap .li-more {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+  vertical-align: 1px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.tiptap .li-more:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .li-fold-btn svg {
+    transition: none;
+  }
+}
+
 /* ---------- Find in note ---------------------------------------------------- */
 .tiptap .find-match {
   background: var(--find);

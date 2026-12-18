@@ -11,6 +11,8 @@
  *    it with a drop line, Space or Return drops it, Escape puts it back.
  *  - On touch screens: long-press a checkbox to drag its item; swipe an item right to indent it and left
  *    to outdent it.
+ *  - With a mouse, an item with sub-items also gets an arrow, left of the grip and the picking circle,
+ *    that folds them away (itemFolds.ts).
  *  - Select Multiple (multiSelect.ts): a circle left of the grip starts picking items, and then every
  *    item has one. Dragging the grip of a picked item moves them all; they land together in any list at
  *    any level (a line shows where), taking that list's kind of item.
@@ -36,6 +38,7 @@ import {
 import { pickState, setPicks, togglePick, topItems } from "./multiSelect";
 import { haptic } from "./haptics";
 import { blockAtPos, cursorBlock } from "./blocks";
+import { foldableAt, foldablesUnder, foldItems, isItemFolded } from "./itemFolds";
 
 const touchScreen = window.matchMedia("(pointer: coarse)");
 /** Distance from an item's top to the middle of its first line of text. */
@@ -130,15 +133,19 @@ const isItem = (el: HTMLElement) => el.tagName === "LI";
 
 /** How far left of an item's list its picking circle sits (the grip is at 22; the note's margin is about 38). */
 const BOX_OFFSET = 38;
+/** And its fold arrow, left of the circle. */
+const FOLD_OFFSET = 56;
+const CHEVRON =
+  '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const CHECK =
   '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 /** The lists nested in an item (a checklist item keeps them in its content div). */
 const NESTED_LISTS = ":scope > ul, :scope > ol, :scope > div > ul, :scope > div > ol";
 
-/** How far into the margin left of the note the pointer still counts as beside a line (the grips and
- *  picking circles of top-level lines are there; the circle is 38px out). */
-const MARGIN_REACH = 56;
+/** How far into the margin left of the note the pointer still counts as beside a line (the grips,
+ *  picking circles and fold arrows of top-level lines are there; the arrow is 56px out). */
+const MARGIN_REACH = 60;
 
 /** The child of `parent` nearest height `y` (the one it's on, or the closest across a gap), of those
  *  that pass `test`. */
@@ -193,6 +200,8 @@ export class HandleView {
   private status = document.createElement("div");
   /** The circle left of the grip (on hover), which starts picking several items. */
   private pick = document.createElement("button");
+  /** Left of the circle (on hover), for an item with sub-items: folds them away or shows them. */
+  private fold = document.createElement("button");
   /** While picking: a circle beside every list item, and which item each is for. */
   private boxes: HTMLButtonElement[] = [];
   private boxPos: number[] = [];
@@ -255,7 +264,23 @@ export class HandleView {
       const t = this.current;
       if (t && isItem(t.li)) this.view.dispatch(togglePick(this.view.state, t.pos));
     });
-    this.container.append(this.handle, this.line, this.status, this.pick);
+    this.fold.type = "button";
+    this.fold.className = "li-fold-btn";
+    this.fold.tabIndex = -1;
+    this.fold.innerHTML = CHEVRON;
+    this.fold.addEventListener("mousedown", (e) => e.preventDefault()); // keep the editor's cursor
+    this.fold.addEventListener("click", (e) => {
+      const t = this.current;
+      if (!t || !isItem(t.li)) return;
+      // ⌥-click: this item and everything nested in it.
+      const state = this.view.state;
+      if (!foldableAt(state.doc, t.pos)) return;
+      const fold = !isItemFolded(state, t.pos);
+      const positions = e.altKey ? [t.pos, ...foldablesUnder(state.doc, t.pos)] : [t.pos];
+      this.view.dispatch(foldItems(state, positions, fold));
+      this.place();
+    });
+    this.container.append(this.handle, this.line, this.status, this.pick, this.fold);
     this.resize.observe(view.dom);
 
     this.area.addEventListener("mousemove", this.onHover);
@@ -324,6 +349,7 @@ export class HandleView {
     this.line.remove();
     this.status.remove();
     this.pick.remove();
+    this.fold.remove();
     for (const b of this.boxes) b.remove();
     this.resize.disconnect();
   }
@@ -463,6 +489,7 @@ export class HandleView {
     if (!target || !target.li.getClientRects().length) {
       this.handle.classList.remove("visible");
       this.pick.classList.remove("visible");
+      this.fold.classList.remove("visible");
       return;
     }
     const c = this.container.getBoundingClientRect();
@@ -481,8 +508,21 @@ export class HandleView {
         this.pick.style.left = `${list.left - c.left - BOX_OFFSET}px`;
         this.pick.style.top = `${li.top - c.top + FIRST_LINE_MIDDLE - 9}px`;
       }
+      // Further left, while it's hovered, an arrow to fold away its sub-items (or show them).
+      const foldable = !touchScreen.matches && this.hoverLi === target.li && !!foldableAt(state.doc, target.pos);
+      this.fold.classList.toggle("visible", foldable);
+      if (foldable) {
+        const folded = isItemFolded(state, target.pos);
+        this.fold.classList.toggle("folded", folded);
+        this.fold.setAttribute("aria-expanded", String(!folded));
+        this.fold.setAttribute("aria-label", folded ? "Expand item" : "Collapse item");
+        this.fold.title = folded ? "Expand (⌥⌘→) · ⌥-click for everything inside" : "Collapse (⌥⌘←) · ⌥-click for everything inside";
+        this.fold.style.left = `${list.left - c.left - FOLD_OFFSET}px`;
+        this.fold.style.top = `${li.top - c.top + FIRST_LINE_MIDDLE - 9}px`;
+      }
     } else {
       this.pick.classList.remove("visible");
+      this.fold.classList.remove("visible");
       // Left of the block, and left of a heading's fold chevron.
       const gutter = target.li.querySelector(":scope > .fold-chev") ? 42 : 22;
       this.handle.style.left = `${li.left - gutter - c.left}px`;

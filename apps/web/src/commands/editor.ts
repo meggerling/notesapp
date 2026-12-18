@@ -41,6 +41,7 @@ import {
   type BlockKind,
 } from "../blocks";
 import { foldedAt, headings, sectionAt } from "../sections";
+import { foldableAround, foldableItems, foldedItems, isItemFolded } from "../itemFolds";
 import { getFind } from "../findInNote";
 import { editorUi, popoverOpen } from "../editorUi";
 import { noteHref, openLink } from "../links";
@@ -365,32 +366,58 @@ export const editorCommands: Command[] = [
     },
   },
 
-  // Sections
+  // Sections, and list items with sub-items: in a list item that has some, ⌥⌘←/→ fold that item.
   {
     id: "section.collapse",
-    title: "Collapse Section",
+    title: (ctx) => (ctx.editor && foldableAround(ctx.editor.state) ? "Collapse Item" : "Collapse Section"),
+    name: "Collapse",
     group: "Format",
     keys: ["Mod-Alt-ArrowLeft"],
     editor: true,
-    keywords: "fold hide heading",
+    keywords: "fold hide heading section item sub-items bullets outline",
     when: (ctx) => {
-      const h = ctx.editor && sectionAt(ctx.editor.state);
-      return !!h && !foldedAt(ctx.editor!.state).includes(h.pos);
+      if (!ctx.editor) return false;
+      const f = foldableAround(ctx.editor.state);
+      if (f) return !isItemFolded(ctx.editor.state, f.pos);
+      const h = sectionAt(ctx.editor.state);
+      return !!h && !foldedAt(ctx.editor.state).includes(h.pos);
     },
-    run: (ctx) => void chain(ctx).toggleSection().run(),
+    run: (ctx) => void (foldableAround(ctx.editor!.state) ? chain(ctx).toggleItemFold().run() : chain(ctx).toggleSection().run()),
   },
   {
     id: "section.expand",
-    title: "Expand Section",
+    title: (ctx) => (ctx.editor && foldableAround(ctx.editor.state) ? "Expand Item" : "Expand Section"),
+    name: "Expand",
     group: "Format",
     keys: ["Mod-Alt-ArrowRight"],
     editor: true,
-    keywords: "unfold show heading",
+    keywords: "unfold show heading section item sub-items bullets outline",
     when: (ctx) => {
-      const h = ctx.editor && sectionAt(ctx.editor.state);
-      return !!h && foldedAt(ctx.editor!.state).includes(h.pos);
+      if (!ctx.editor) return false;
+      const f = foldableAround(ctx.editor.state);
+      if (f) return isItemFolded(ctx.editor.state, f.pos);
+      const h = sectionAt(ctx.editor.state);
+      return !!h && foldedAt(ctx.editor.state).includes(h.pos);
     },
-    run: (ctx) => void chain(ctx).toggleSection().run(),
+    run: (ctx) => void (foldableAround(ctx.editor!.state) ? chain(ctx).toggleItemFold().run() : chain(ctx).toggleSection().run()),
+  },
+  {
+    id: "list.collapseAll",
+    title: "Collapse All Items",
+    group: "List",
+    editor: true,
+    keywords: "fold hide sub-items bullets outline nested",
+    when: (ctx) => !!ctx.editor && foldableItems(ctx.editor.state.doc).some((f) => !isItemFolded(ctx.editor!.state, f.pos)),
+    run: (ctx) => void chain(ctx).foldAllItems(true).run(),
+  },
+  {
+    id: "list.expandAll",
+    title: "Expand All Items",
+    group: "List",
+    editor: true,
+    keywords: "unfold show sub-items bullets outline nested",
+    when: (ctx) => !!ctx.editor && foldedItems(ctx.editor.state).length > 0,
+    run: (ctx) => void chain(ctx).foldAllItems(false).run(),
   },
   {
     id: "section.collapseAll",

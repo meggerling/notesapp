@@ -100,7 +100,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
         ],
       },
       "-",
-      { submenu: "Sections", items: ["section.collapse", "section.expand", "-", "section.collapseAll", "section.expandAll"] },
+      { submenu: "Folding", items: ["section.collapse", "section.expand", "-", "section.collapseAll", "section.expandAll", "-", "list.collapseAll", "list.expandAll"] },
       "-",
       "list.bullets",
       "list.numbered",

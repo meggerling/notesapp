@@ -217,6 +217,28 @@ async function tourDesktop(page, seen) {
   await collect(page, seen);
   await closeMenus(page);
 
+  // An outline: a parent item's fold arrow (shown on hover), its "2 more", its grip menu, and the
+  // note's ••• with Collapse/Expand All Items.
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Outline</h1><ul><li><p>Trip</p><ul><li><p>Flights</p></li><li><p>Hotel</p></li></ul></li><li><p>Bank</p></li></ul>");
+  });
+  await row(page, "Outline").click();
+  const trip = editor.locator("li p", { hasText: "Trip" });
+  await editor.locator("li p", { hasText: "Bank" }).click();
+  await trip.hover();
+  await page.locator(".li-fold-btn.visible").click();
+  await page.waitForSelector(".li-more");
+  await collect(page, seen);
+  await trip.hover();
+  await page.locator(".li-handle").click();
+  await page.waitForSelector(".item-menu");
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await collect(page, seen);
+  await closeMenus(page);
+
   // Several notes selected.
   await row(page, "Ideas").click();
   await row(page, "Pancakes").click({ modifiers: ["Shift"] });
