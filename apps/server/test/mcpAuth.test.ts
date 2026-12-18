@@ -17,6 +17,26 @@ import {
 import type { AuthorizationServerMetadata, OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { NotesDB } from "../src/db.ts";
 import { createApp } from "../src/app.ts";
+import type { OAuthProvider, ProviderProfile } from "../src/oauth.ts";
+
+/** Stands in for Google: the "code" handed to the callback is the profile Google would return, as JSON. */
+const fakeGoogle: OAuthProvider = {
+  id: "google",
+  name: "Google",
+  autoLinkByEmail: true,
+  authorizationUrl(state, codeVerifier, nonce) {
+    const u = new URL("https://google.test/authorize");
+    u.searchParams.set("state", state);
+    u.searchParams.set("nonce", nonce);
+    u.searchParams.set("verifier", codeVerifier);
+    return u;
+  },
+  async profile(code, codeVerifier, nonce) {
+    const { profile, nonce: n, verifier } = JSON.parse(code);
+    if (n !== nonce || verifier !== codeVerifier) throw new Error("nonce or verifier mismatch");
+    return profile as ProviderProfile;
+  },
+};
 
 const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
 
@@ -36,6 +56,7 @@ before(async () => {
     publicUrl: base,
     rateLimits: { perIp: 10_000, perUsername: 10 },
     oauth: { rateLimits: false },
+    oauthProviders: [fakeGoogle],
   });
   server.on("request", app);
 });
@@ -278,5 +299,46 @@ describe("OAuth for AI connectors", () => {
     });
     assert.equal(res.status, 401);
     assert.match(res.headers.get("www-authenticate")!, /^Bearer error="invalid_token", resource_metadata=/);
+  });
+
+  test("Continue with Google: the provider brings the browser back to the consent page, signed in", async () => {
+    const client = await register();
+    const { request } = await begin(client, "g-state");
+    const consentUrl = `${base}/oauth/consent?request=${encodeURIComponent(request)}`;
+
+    // The page offers the providers the server has set up.
+    assert.deepEqual((await call("/api/auth/config")).data.providers, [{ id: "google", name: "Google" }]);
+
+    // It starts Google with itself as the way back (same site, so allowed)...
+    const started = await call("/api/auth/oauth/google/start", { body: { returnTo: consentUrl } });
+    assert.equal(started.status, 200);
+    const g = new URL(started.data.url).searchParams;
+    // ...and Google sends the browser back there with a one-time login code in the fragment.
+    const profile = { subject: "g-123", email: "wren@example.com", emailVerified: true, name: "Wren" };
+    const code = JSON.stringify({ profile, nonce: g.get("nonce"), verifier: g.get("verifier") });
+    const cb = await fetch(`${base}/api/auth/oauth/google/callback?state=${encodeURIComponent(g.get("state")!)}&code=${encodeURIComponent(code)}`, {
+      redirect: "manual",
+    });
+    assert.equal(cb.status, 303);
+    const back = new URL(cb.headers.get("location")!);
+    assert.equal(back.origin + back.pathname + back.search, consentUrl, "back to the same consent request");
+    const loginCode = new URLSearchParams(back.hash.slice(1)).get("login_code")!;
+    assert.ok(loginCode);
+
+    // The page swaps the code for a session, answers, then signs that session out.
+    const session = (await call("/api/auth/exchange", { body: { code: loginCode } })).data.token as string;
+    const answered = await answer(request, session, true);
+    assert.equal(answered.searchParams.get("state"), "g-state");
+    assert.ok(answered.searchParams.get("code"));
+    assert.equal((await call("/api/auth/logout", { body: {}, token: session })).status, 204);
+    assert.equal((await call("/api/me", { token: session })).status, 401);
+  });
+
+  test("the consent page knows how to sign in with a provider and clean up after itself", async () => {
+    const html = await (await fetch(`${base}/oauth/consent?request=x`)).text();
+    assert.match(html, /\/api\/auth\/config/);
+    assert.match(html, /login_code/);
+    assert.match(html, /history\.replaceState/, "the login code is taken out of the address bar");
+    assert.match(html, /\/api\/auth\/logout/);
   });
 });
