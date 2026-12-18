@@ -1,6 +1,19 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { settings, isNative } from "./settings";
-import { authConfig, describeError, requestPasswordReset, resetPassword, signIn, signInWithApple } from "./account";
+import {
+  type ProviderInfo,
+  authConfig,
+  consumeProviderResult,
+  describeError,
+  finishProviderSignIn,
+  providerSignInAvailable,
+  requestPasswordReset,
+  resetPassword,
+  signIn,
+  signInWithApple,
+  startProviderSignIn,
+} from "./account";
+import { GoogleLogo } from "./icons";
 import { AppleCanceled, appleSignInAvailable } from "./appleSignIn";
 
 type Mode = "login" | "signup" | "forgot" | "reset";
@@ -25,8 +38,9 @@ export function AuthScreen({ signedOut, onClose }: Props) {
   const [allowSignups, setAllowSignups] = useState(true);
   const [emailOn, setEmailOn] = useState(false);
   const [appleOnServer, setAppleOnServer] = useState(false);
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState<false | "form" | "apple">(false);
+  const [busy, setBusy] = useState<false | "form" | "apple" | "provider">(false);
   const [error, setError] = useState("");
 
   // Ask the server whether new accounts are allowed, to hide "Create account" if not.
@@ -39,6 +53,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
         setAllowSignups(c.allowSignups);
         setEmailOn(!!c.email);
         setAppleOnServer(!!c.apple);
+        setProviders(providerSignInAvailable ? (c.providers ?? []) : []);
         if (!c.allowSignups) setMode((m) => (m === "signup" ? "login" : m));
       })
       .catch(() => {});
@@ -46,6 +61,32 @@ export function AuthScreen({ signedOut, onClose }: Props) {
       alive = false;
     };
   }, [server]);
+
+  // Back from Google: swap the one-time code for a session, or show why it didn't work.
+  useEffect(() => {
+    const result = consumeProviderResult();
+    if (!result) return;
+    if ("error" in result) return setError(result.error);
+    if (!("loginCode" in result)) return;
+    setBusy("provider");
+    finishProviderSignIn(result.loginCode)
+      .then(() => onClose?.())
+      .catch((err) => setError(describeError(err)))
+      .finally(() => setBusy(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function continueWith(provider: ProviderInfo) {
+    setBusy("provider");
+    setError("");
+    try {
+      await startProviderSignIn(server, provider.id);
+      // The page is leaving for the provider; stay busy until it does.
+    } catch (err) {
+      setError(describeError(err));
+      setBusy(false);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -137,13 +178,21 @@ export function AuthScreen({ signedOut, onClose }: Props) {
                   : "Welcome back."}
         </p>
 
-        {showApple && (mode === "login" || signup) && (
-          <>
-            <AppleButton label={signup ? "Sign up with Apple" : "Sign in with Apple"} disabled={!!busy} onClick={apple} />
+        {(mode === "login" || signup) && (showApple || providers.length > 0) && (
+          <div className="provider-buttons">
+            {showApple && (
+              <AppleButton label={signup ? "Sign up with Apple" : "Sign in with Apple"} disabled={!!busy} onClick={apple} />
+            )}
+            {providers.map((p) => (
+              <button key={p.id} type="button" className="provider-btn" disabled={!!busy} onClick={() => continueWith(p)}>
+                {p.id === "google" && <GoogleLogo />}
+                Continue with {p.name}
+              </button>
+            ))}
             <div className="auth-or" aria-hidden="true">
               <span>{emailOn ? "or use your email" : "or use a username"}</span>
             </div>
-          </>
+          </div>
         )}
 
         {(mode === "login" || signup) && (

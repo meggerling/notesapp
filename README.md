@@ -237,7 +237,9 @@ Then open the site and create your account.
 | `ALLOW_SIGNUPS` | `true` | Set to `false` to stop new accounts (the first account always can be created) |
 | `QUILL_TOKEN` | unset | Legacy shared token, still accepted on `/mcp` as the first account |
 | `RESEND_API_KEY`, `MAIL_FROM` | unset | Turn on email: verification codes and "Forgot password?". Without them, a local server prints emails to its log and a hosted one (Render, or `NODE_ENV=production`) leaves email off |
-| `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset | Turn on "Continue with Google" in the web app. Create an OAuth client (type *Web application*) in Google Cloud and add `PUBLIC_URL/api/auth/oauth/google/callback` as an authorised redirect URI |
+| `APP_ORIGINS` | `http://localhost:5173` locally, none when hosted | Other web addresses a Google sign-in may return to, comma-separated (the server's own address always can) |
+| `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants, and for the Google sign-in callback |
 | `APNS_*` | unset | Push notifications; see [Reminders & push notifications](#reminders--push-notifications) |
 
 ## Tests

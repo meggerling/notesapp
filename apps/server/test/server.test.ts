@@ -140,10 +140,10 @@ describe("accounts", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: u, password: "longenough" }),
       });
-    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: true, email: false, apple: false });
+    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: true, email: false, apple: false, providers: [] });
     assert.equal((await signupAt("owner")).status, 201);
     assert.equal((await signupAt("stranger")).status, 403);
-    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: false, email: false, apple: false });
+    assert.deepEqual(await (await fetch(`${s.base}/api/auth/config`)).json(), { allowSignups: false, email: false, apple: false, providers: [] });
     s.server.close();
   });
 });
