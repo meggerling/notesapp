@@ -328,7 +328,19 @@ sharing is offered (`editSharing` turns on edit access once note bodies merge). 
   that verifying it in Settings accepts it (verifying now syncs, so the note appears).
 - Opening a used link again opens the note for the person who accepted it; for anyone else it's used up.
 
-**Next slices:** the iOS and desktop builds checked against sync v2 · publish to web.
+**Slice 4 (iOS and Mac apps checked), done, no code changes needed:** both apps were built against a
+local server and used as a viewer of a shared note. The server's CORS already covers
+`capacitor://localhost` and `app://quill` for every sharing route (GET, POST, DELETE).
+
+- Mac app: the note appears under "Shared with me", read-only with the banner. The owner's edit arrived on
+  the next 30-second poll, and unsharing removed it as soon as the window got focus.
+- iPhone (simulator): sign-in, the shared note, read-only (no keyboard), the share sheet as a bottom sheet,
+  and "Leave this note" (a DELETE from the app) all work.
+- Known gap: invite emails link to the web app, so a new person signs up there first. The apps then
+  sync the note in. Opening links in the apps is §6.4 (Universal Links and a Mac URL handler), not
+  done yet.
+
+**Next slices:** publish to web.
 
 ## 10. Decisions for you
 
