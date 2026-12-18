@@ -89,6 +89,6 @@ app.listen(PORT, () => {
     Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
     Email: ${MAIL_STATUS}
     Sign in with: ${oauthProviders.map((p) => p.name).join(", ") || "password only (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google)"}
-    AI connector links are created per account in the app: Settings → Claude & ChatGPT.
+    AI connector links are created per account in the app: Settings → Connected Apps (or Connector Link).
 `);
 });

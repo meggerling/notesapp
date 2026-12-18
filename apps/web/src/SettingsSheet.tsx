@@ -7,6 +7,7 @@ import { GoogleLogo } from "./icons";
 import {
   type AccountUser,
   type Confirmation,
+  type ConnectedApp,
   type ConnectorInfo,
   type LinkedIdentity,
   type ProviderInfo,
@@ -20,8 +21,10 @@ import {
   resendEmailCode,
   setEmail,
   verifyEmail,
+  connectedApps,
   connectorInfo,
   createConnectorLink,
+  disconnectApp,
   deleteAccount,
   describeError,
   revokeConnectorLink,
@@ -155,6 +158,7 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
         </section>
       )}
 
+      {signedIn && <ConnectedAppsSection serverUrl={s.serverUrl} />}
       {signedIn && <ConnectorSection />}
     </Sheet>
   );
@@ -657,6 +661,82 @@ function PasswordForm({ user, onSet }: { user: AccountUser | null; onSet: () => 
   );
 }
 
+/** Assistants that signed in with OAuth and were allowed in, with a way to cut each one off. */
+function ConnectedAppsSection({ serverUrl }: { serverUrl: string }) {
+  // undefined: loading; null: the server is too old for connected apps, so the section stays hidden.
+  const [apps, setApps] = useState<ConnectedApp[] | null | undefined>(undefined);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    connectedApps()
+      .then(setApps)
+      .catch((e) => {
+        setApps([]);
+        setError(describeError(e));
+      });
+  }, []);
+
+  if (apps === null) return null;
+
+  const disconnect = async (app: ConnectedApp) => {
+    const ok = await confirmDialog({
+      title: `Disconnect ${app.name}?`,
+      message: `${app.name} loses access to your notes right away. To use it again, you'll connect it and allow it again.`,
+      confirmLabel: "Disconnect",
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy(app.id);
+    setError("");
+    try {
+      await disconnectApp(app.id);
+      setApps((list) => list?.filter((a) => a.id !== app.id));
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const mcpUrl = `${serverUrl.replace(/\/$/, "")}/mcp`;
+
+  return (
+    <section className="sheet-section">
+      <h3>Connected Apps</h3>
+      <p className="muted">
+        Assistants you've allowed to search, read and write your notes. To connect one, add this address in ChatGPT or
+        Claude and sign in when it asks.
+      </p>
+      <CopyField value={mcpUrl} />
+
+      {apps === undefined ? (
+        <p className="muted">Loading…</p>
+      ) : apps.length === 0 ? (
+        !error && <p className="muted">No apps connected yet.</p>
+      ) : (
+        <div className="email-box">
+          {apps.map((app) => (
+            <div key={app.id} className="identity-row">
+              <span className="grow">
+                {app.name}
+                <span className="muted">
+                  {" "}
+                  · Connected {new Date(app.connectedAt).toLocaleDateString(undefined, { dateStyle: "medium" })}
+                </span>
+              </span>
+              <button className="text-btn danger" disabled={busy === app.id} onClick={() => void disconnect(app)}>
+                {busy === app.id ? "Disconnecting…" : "Disconnect"}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
 function ConnectorSection() {
   const [info, setInfo] = useState<ConnectorInfo | null | undefined>(undefined);
   const [fresh, setFresh] = useState<{ key: string; mcpUrl: string } | null>(null);
@@ -714,10 +794,10 @@ function ConnectorSection() {
 
   return (
     <section className="sheet-section">
-      <h3>Claude & ChatGPT</h3>
+      <h3>Connector Link</h3>
       <p className="muted">
-        Let AI assistants search, read and write your notes through a private link. Anyone with the link can reach your
-        notes, so keep it to yourself.
+        For tools that can't sign in (like Claude Code), use a private link instead. Anyone with the link can reach
+        your notes, so keep it to yourself.
       </p>
 
       {fresh ? (
