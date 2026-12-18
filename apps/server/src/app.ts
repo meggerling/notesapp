@@ -9,6 +9,8 @@ import type { OAuthProvider, ProviderProfile } from "./oauth.ts";
 import { assistantFromUserAgent, createMcpServer } from "./mcp.ts";
 import { type AppleAuth, type AppleIdentity, AppleAuthError } from "./apple.ts";
 import { Notifier, type PushSender } from "./push.ts";
+import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { NotesOAuthProvider, SCOPE, consentRoutes } from "./mcpAuth.ts";
 import {
   RateLimiter,
   dummyPasswordHash,
@@ -58,6 +60,11 @@ export interface AppOptions {
    * the Vite dev server. Anything else is refused, so the flow can't be turned into an open redirect.
    */
   appOrigins?: string[];
+  /**
+   * OAuth sign-in for AI connectors (ChatGPT apps, Claude connectors). On by default when publicUrl is
+   * https or localhost, which OAuth requires. `rateLimits: false` lifts the SDK's per-IP limits (tests).
+   */
+  oauth?: boolean | { rateLimits: false };
 }
 
 const SIX_MONTHS = 182 * 86_400_000;
@@ -94,6 +101,7 @@ export function createApp({
   mcpLog,
   oauthProviders = [],
   appOrigins = [],
+  oauth: oauthOption = true,
 }: AppOptions) {
   const app = express();
   // Every accepted write tells the user's other devices to sync.
@@ -131,6 +139,37 @@ export function createApp({
   };
 
   const fail = (res: Response, status: number, message: string) => void res.status(status).json({ error: message });
+
+  // ---- OAuth for AI connectors --------------------------------------------------------
+  // The MCP SDK serves discovery (/.well-known/...), /register, /authorize, /token and /revoke;
+  // mcpAuth.ts keeps the clients, codes and tokens and serves the sign-in and consent page.
+  const mcpUrl = `${publicUrl}/mcp`;
+  const oauthAllowed = (() => {
+    const u = new URL(publicUrl);
+    return u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1";
+  })();
+  const oauth = oauthOption && oauthAllowed ? new NotesOAuthProvider(db, mcpUrl) : undefined;
+  const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(new URL(mcpUrl));
+  if (oauth) {
+    const rateLimit = typeof oauthOption === "object" && oauthOption.rateLimits === false ? (false as const) : undefined;
+    app.use(
+      mcpAuthRouter({
+        provider: oauth,
+        issuerUrl: new URL(publicUrl),
+        resourceServerUrl: new URL(mcpUrl),
+        resourceName: "ProperNotes",
+        scopesSupported: [SCOPE],
+        // Registered apps keep working: a client secret that expired would silently disconnect them.
+        clientRegistrationOptions: { clientSecretExpirySeconds: 0, ...(rateLimit === false && { rateLimit }) },
+        ...(rateLimit === false && {
+          authorizationOptions: { rateLimit },
+          tokenOptions: { rateLimit },
+          revocationOptions: { rateLimit },
+        }),
+      }),
+    );
+    app.use(consentRoutes(oauth, requireSession));
+  }
 
   // Brute-force protection: per client IP across all auth calls, and per username for failed logins.
   const ipLimit = new RateLimiter(rateLimits.perIp, 15 * 60_000);
@@ -727,6 +766,24 @@ export function createApp({
     res.sendStatus(204);
   });
 
+  // Apps connected with OAuth (a ChatGPT app, a Claude connector): list them, and disconnect one.
+  app.get("/api/connected-apps", requireSession, (_req, res) => {
+    res.json(
+      db.oauthGrants(res.locals.userId).map((g) => ({
+        id: g.grantId,
+        name: oauth?.client(g.clientId)?.client_name?.trim() || "An app",
+        connectedAt: g.connectedAt,
+      })),
+    );
+  });
+
+  app.delete("/api/connected-apps/:id", requireSession, (req, res) => {
+    const id = req.params.id as string;
+    if (!db.oauthGrants(res.locals.userId).some((g) => g.grantId === id)) return fail(res, 404, "No such connected app.");
+    db.revokeOAuthGrant(id);
+    res.sendStatus(204);
+  });
+
   // ---- sync ---------------------------------------------------------------------------
 
   app.get("/api/sync", requireSession, (req, res) => {
@@ -765,20 +822,45 @@ export function createApp({
   // Two ways to authenticate, because AI connectors differ:
   //   POST /mcp          with  Authorization: Bearer <key>   (Claude Code, mcp-remote)
   //   POST /mcp/<key>                                         (Claude.ai / ChatGPT connector URL)
-  const requireConnectorKey = (req: Request, res: Response, next: NextFunction) => {
+  const requireConnectorKey = async (req: Request, res: Response, next: NextFunction) => {
     // Older tokens may contain "/", so the route captures every remaining path segment.
     const fromPath = req.params.token as string | string[] | undefined;
-    const key = bearer(req) || (Array.isArray(fromPath) ? fromPath.join("/") : (fromPath ?? ""));
+    const token = bearer(req);
     let userId: string | undefined;
-    if (key && legacyToken && safeEqual(key, legacyToken)) userId = db.legacyTokenOwner();
-    else if (key) userId = db.userForConnectorKey(sha256(key));
-    if (!userId) return void res.status(401).json({ error: "unauthorized" });
+    // An OAuth access token (ChatGPT app, Claude connector)...
+    if (token && oauth) {
+      try {
+        const info = await oauth.verifyAccessToken(token);
+        userId = info.extra?.userId as string;
+        res.locals.assistant = info.extra?.assistant;
+        res.locals.via = "oauth";
+      } catch {
+        // Not one of ours: try it as a connector key.
+      }
+    }
+    // ...or a personal connector key, in the Authorization header or the URL.
+    if (!userId) {
+      const key = token || (Array.isArray(fromPath) ? fromPath.join("/") : (fromPath ?? ""));
+      if (key && legacyToken && safeEqual(key, legacyToken)) userId = db.legacyTokenOwner();
+      else if (key) userId = db.userForConnectorKey(sha256(key));
+    }
+    if (!userId) {
+      // Tells an MCP client where to sign in (RFC 9728), which is how ChatGPT and Claude start OAuth.
+      // Not on /mcp/<key>: a wrong key there should read as a wrong link, not as a prompt to sign in.
+      if (oauth && !fromPath) {
+        res.setHeader(
+          "WWW-Authenticate",
+          `Bearer ${token ? 'error="invalid_token", ' : ""}resource_metadata="${resourceMetadataUrl}"`,
+        );
+      }
+      return void res.status(401).json({ error: "unauthorized" });
+    }
     res.locals.userId = userId;
     next();
   };
-
   const handleMcp = async (req: Request, res: Response) => {
-    const server = createMcpServer(db, res.locals.userId, publicUrl, assistantFromUserAgent(req.header("user-agent")));
+    const assistant = res.locals.assistant ?? assistantFromUserAgent(req.header("user-agent"));
+    const server = createMcpServer(db, res.locals.userId, publicUrl, assistant);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
       void transport.close();
@@ -809,13 +891,14 @@ export function createApp({
     const what = calls
       .map((c) => [c?.method, c?.method === "tools/call" ? c.params?.name : undefined].filter((x) => typeof x === "string").join(" "))
       .join(", ") || "(no method)";
-    const via = req.header("authorization") ? "header" : "url";
     let done = false;
     const line = (status: string) => {
       if (done) return;
       done = true;
       const ms = Date.now() - started;
-      const client = assistantFromUserAgent(req.header("user-agent"));
+      // oauth: an access token; header: a connector key in Authorization; url: a key in the path.
+      const via = res.locals.via ?? (req.header("authorization") ? "header" : "url");
+      const client = res.locals.assistant ?? assistantFromUserAgent(req.header("user-agent"));
       const ua = (req.header("user-agent") ?? "").slice(0, 80);
       const note = status === "401" ? " (no or unknown key)" : status === "aborted" ? " (the client hung up first)" : "";
       mcpLog(`mcp ${status} ${what} ${ms}ms ${client} via ${via}${note} ua="${ua}"`);
