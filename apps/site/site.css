@@ -162,3 +162,16 @@ p { margin: 0; }
 .foot a:hover { color: var(--ink); }
 .family { width: 100%; display: flex; align-items: center; gap: 8px; }
 .family img { width: 18px; height: 18px; }
+
+/* ---------- legal pages (privacy) ---------- */
+.legal { padding: 48px 0 88px; }
+.legal .wrap { max-width: 760px; }
+.legal h1 { font: 600 clamp(36px, 5vw, 52px)/1.08 var(--display); letter-spacing: -.01em; margin: 0; }
+.legal .updated { color: var(--muted); margin: 12px 0 32px; font-size: 15px; }
+.legal h2 { font: 600 26px/1.2 var(--display); margin: 48px 0 12px; scroll-margin-top: 84px; }
+.legal h3 { font-size: 17px; margin: 24px 0 6px; }
+.legal p, .legal li { color: var(--ink); }
+.legal p + p, .legal ul + p { margin-top: 12px; }
+.legal ul { padding-left: 22px; margin: 8px 0 0; display: grid; gap: 6px; }
+.legal-summary { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 26px; box-shadow: var(--shadow-sm); }
+.legal-summary h2 { margin: 0 0 6px; font-size: 21px; }
