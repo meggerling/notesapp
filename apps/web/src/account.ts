@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { api, NetworkError } from "./api";
+import { api, NetworkError, ServerError } from "./api";
 import { isNative, settings } from "./settings";
 import { resetForNewServer, syncNow } from "./sync";
 import { type AppleProof, authorizeWithApple } from "./appleSignIn";
@@ -246,6 +246,28 @@ export async function createConnectorLink(): Promise<{ key: string; mcpUrl: stri
 
 export async function revokeConnectorLink() {
   await api("/api/connector-key", { method: "DELETE" });
+}
+
+/** An app that signed in with OAuth (a ChatGPT app, a Claude connector) and was allowed in. */
+export interface ConnectedApp {
+  id: string;
+  name: string;
+  connectedAt: number;
+}
+
+/** The apps connected with OAuth, or null when the server is too old to support them. */
+export async function connectedApps(): Promise<ConnectedApp[] | null> {
+  try {
+    return await api<ConnectedApp[]>("/api/connected-apps");
+  } catch (e) {
+    if (e instanceof ServerError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+/** Disconnects an app: its access ends at once, and it has to ask again to reconnect. */
+export async function disconnectApp(id: string) {
+  await api(`/api/connected-apps/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export function describeError(e: unknown): string {

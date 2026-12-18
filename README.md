@@ -105,7 +105,7 @@ Content goes in and out as Markdown: headings, bullets, numbered lists, `- [ ]` 
 quotes, code blocks, `---` dividers, links, **bold**, *italic*, ~~strike~~, `==highlight==`, `<u>underline</u>`
 and `` `code` ``. A note read with `fetch` (its `content`) can be edited and sent back with `replace` without losing anything.
 
-Each account creates its own private connector link in the app under **Settings → Claude & ChatGPT**
+Each account creates its own private connector link in the app under **Settings → Connector Link**
 (assistants can't type a password, so they use this link instead). The link is shown once; you can
 replace it (the old one stops working) or turn it off at any time.
 AI connectors need to reach your server over **public HTTPS** (deploy it, or use a tunnel such as
@@ -121,8 +121,8 @@ with your connector link as the URL and authentication *No authentication*
 **Signing in with OAuth instead of a link:** give the assistant `https://YOUR-SERVER/mcp` with
 authentication *OAuth*. It registers itself, opens a ProperNotes page where you sign in and choose
 **Allow**, and then keeps itself signed in (access tokens last an hour and refresh for 90 days).
-Connected apps are listed at `GET /api/connected-apps` and disconnected with
-`DELETE /api/connected-apps/:id`; resetting a forgotten password or deleting the account disconnects them all.
+Connected apps are listed under **Settings → Connected Apps**, where each can be disconnected (API:
+`GET /api/connected-apps`, `DELETE /api/connected-apps/:id`); resetting a forgotten password or deleting the account disconnects them all.
 OAuth turns on by itself when the server's public URL is HTTPS (or localhost). The code is in
 `apps/server/src/mcpAuth.ts`.
 
