@@ -17,7 +17,8 @@ const GROUPS: [Command["group"], string][] = [
   ["Edit", "Edit"],
   ["Format", "Text"],
   ["List", "Lists"],
-  ["App", "Quill"],
+  ["Table", "Tables"],
+  ["App", "ProperNotes"],
 ];
 
 const mod = keyLabel("⌘", "Ctrl+");

@@ -16,6 +16,7 @@ import { canDrag, endDrag, startDrag } from "./dnd";
 import { run } from "./commands";
 import { matchRanges, snippetAround } from "./search";
 import { noteMenuEntries, popupMenu } from "./desktopMenu";
+import { NotePreview } from "./notePreview";
 
 import { openFlags, statsOf } from "./stats";
 
@@ -24,7 +25,36 @@ export { openFlags, statsOf };
 /** The preview line. Flags show as tabs in the row, so their emoji are left out here. */
 const snippet = (body: string, max?: number) => noteSnippet(body, max).replace(/[\u{1F534}\u{1F7E1}\u{1F7E2}]\s?/gu, "");
 
+interface RowText {
+  body: string;
+  title: string;
+  snippet: string;
+  card: string;
+  /** A longer preview, for showing a search's words in context (made when first needed). */
+  long?: string;
+}
+const textCache = new Map<string, RowText>();
+
+/** A row's title and preview lines, remembered per note until its body changes (each reads all of its HTML). */
+function textOf(n: { id: string; body: string }): RowText {
+  const hit = textCache.get(n.id);
+  if (hit && hit.body === n.body) return hit;
+  const t: RowText = { body: n.body, title: noteTitle(n.body), snippet: snippet(n.body), card: snippet(n.body, 120) };
+  textCache.set(n.id, t);
+  return t;
+}
+const longSnippet = (n: { id: string; body: string }) => {
+  const t = textOf(n);
+  return (t.long ??= snippet(n.body, 2000));
+};
+
 export const BADGE: Record<Assistant, string> = { claude: "Claude", chatgpt: "ChatGPT", assistant: "Assistant" };
+
+// toLocale*String builds a new formatter on every call, which adds up over hundreds of rows.
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+const shortFmt = new Intl.DateTimeFormat(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
+const monthFmt = new Intl.DateTimeFormat(undefined, { month: "long" });
 
 const DAY = 86_400_000;
 function groupOf(t: number, now: number): string {
@@ -34,17 +64,14 @@ function groupOf(t: number, now: number): string {
   if (t >= startOfToday - 7 * DAY) return "This week";
   if (t >= startOfToday - 30 * DAY) return "Earlier this month";
   const d = new Date(t);
-  return d.getFullYear() === new Date(now).getFullYear()
-    ? d.toLocaleDateString(undefined, { month: "long" })
-    : String(d.getFullYear());
+  return d.getFullYear() === new Date(now).getFullYear() ? monthFmt.format(d) : String(d.getFullYear());
 }
 
 function shortDate(t: number): string {
-  const d = new Date(t);
-  const today = new Date();
-  if (d.toDateString() === today.toDateString()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  if (today.getTime() - t < 7 * DAY) return d.toLocaleDateString(undefined, { weekday: "long" });
-  return d.toLocaleDateString(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
+  const now = Date.now();
+  if (new Date(t).toDateString() === new Date(now).toDateString()) return timeFmt.format(t);
+  if (now - t < 7 * DAY) return weekdayFmt.format(t);
+  return shortFmt.format(t);
 }
 
 /** How a click or key changes the selection: just this note, add or remove it, or everything from the last one to it. */
@@ -140,6 +167,17 @@ export function NoteList(props: ListProps) {
     const letters = settings.get().singleKeys;
     const key = !letters && (e.key === "j" || e.key === "k") ? "" : e.key;
 
+    // In the gallery the arrows move across the grid; ← from the first card in a row goes to the sidebar.
+    if (view.gallery && !mod && current && /^Arrow/.test(key)) {
+      const to = gridNeighbor(rows, current, key);
+      e.preventDefault();
+      if (to) {
+        to.focus();
+        to.scrollIntoView({ block: "nearest" });
+        props.onPick(to.dataset.noteId!, e.shiftKey ? "range" : "cursor");
+      } else if (key === "ArrowLeft") focusPane("sidebar");
+      return;
+    }
     const next = mod ? null : nextRow(rows, current, key);
     if (next) {
       e.preventDefault();
@@ -185,7 +223,7 @@ export function NoteList(props: ListProps) {
   const list = (
     <div
       ref={ref}
-      className={"note-list" + (view.compact ? " compact" : "")}
+      className={"note-list" + (view.gallery ? " gallery-list" : view.compact ? " compact" : "")}
       role="listbox"
       aria-label={props.label}
       aria-multiselectable="true"
@@ -212,7 +250,15 @@ export function NoteList(props: ListProps) {
             </button>
           </h2>
           {!view.pinnedCollapsed &&
-            (view.compact ? (
+            (view.gallery ? (
+              <ul className="gallery" role="none">
+                {pinned.map((n) => (
+                  <li key={n.id} role="none">
+                    <GalleryCard {...rowProps(n)} time={dateOf(n)} />
+                  </li>
+                ))}
+              </ul>
+            ) : view.compact ? (
               <ul role="none">
                 {pinned.map((n) => (
                   <RowShell key={n.id} n={n} swiped={swiped?.id === n.id ? swiped.side : null} onChoose={(a) => choose(n.id, a)}>
@@ -238,13 +284,23 @@ export function NoteList(props: ListProps) {
               {g.name}
             </h2>
           )}
-          <ul role="none">
-            {g.notes.map((n) => (
-              <RowShell key={n.id} n={n} swiped={swiped?.id === n.id ? swiped.side : null} onChoose={(a) => choose(n.id, a)}>
-                <NoteRow {...rowProps(n)} time={dateOf(n)} />
-              </RowShell>
-            ))}
-          </ul>
+          {view.gallery ? (
+            <ul className="gallery" role="none">
+              {g.notes.map((n) => (
+                <li key={n.id} role="none">
+                  <GalleryCard {...rowProps(n)} time={dateOf(n)} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul role="none">
+              {g.notes.map((n) => (
+                <RowShell key={n.id} n={n} swiped={swiped?.id === n.id ? swiped.side : null} onChoose={(a) => choose(n.id, a)}>
+                  <NoteRow {...rowProps(n)} time={dateOf(n)} />
+                </RowShell>
+              ))}
+            </ul>
+          )}
         </section>
       ))}
     </div>
@@ -276,7 +332,7 @@ function optionProps(props: RowProps) {
     "aria-selected": picked,
     tabIndex: props.tabStop ? 0 : -1,
     "data-note-id": n.id,
-    "data-title": noteTitle(n.body),
+    "data-title": textOf(n).title,
     // Keep ⇧-click from selecting text.
     onMouseDown: (e: React.MouseEvent) => e.shiftKey && e.preventDefault(),
     // Drag onto a folder in the sidebar to move it: the selection, if it's one of them.
@@ -297,12 +353,12 @@ function NoteRow({ n, time, ...props }: RowProps & { time: number }) {
     <button className={"note-item" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
       <span className="note-title">
-        <Highlighted text={noteTitle(n.body)} terms={props.terms} />
+        <Highlighted text={textOf(n).title} terms={props.terms} />
       </span>
       <span className="note-meta">
         <span className="note-time">{shortDate(time)}</span>
         <span className="note-snippet">
-          {props.terms.length ? <Highlighted text={snippetAround(snippet(n.body, 2000), props.terms)} terms={props.terms} /> : snippet(n.body) || "Just a title, so far"}
+          {props.terms.length ? <Highlighted text={snippetAround(longSnippet(n), props.terms)} terms={props.terms} /> : textOf(n).snippet || "Just a title, so far"}
         </span>
       </span>
       <Facts n={n} showFolder={props.showFolder} folders={props.folders} fields={props.fields} />
@@ -319,14 +375,66 @@ function NoteCard({ n, ...props }: RowProps) {
     <button className={"note-card" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
       {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
       <span className="note-title">
-        <Highlighted text={noteTitle(n.body)} terms={props.terms} />
+        <Highlighted text={textOf(n).title} terms={props.terms} />
       </span>
       <span className="card-snippet">
-        {props.terms.length ? <Highlighted text={snippetAround(snippet(n.body, 2000), props.terms).slice(0, 160)} terms={props.terms} /> : snippet(n.body, 120) || "Just a title, so far"}
+        {props.terms.length ? <Highlighted text={snippetAround(longSnippet(n), props.terms).slice(0, 160)} terms={props.terms} /> : textOf(n).card || "Just a title, so far"}
       </span>
       <Facts n={n} showFolder={props.showFolder} folders={props.folders} fields={props.fields} compact />
     </button>
   );
+}
+
+/** A note in the gallery: its first lines on a little page, then its title, when, and the row's facts. */
+function GalleryCard({ n, time, ...props }: RowProps & { time: number }) {
+  const unread = isUnread(n, props.seen);
+  const { picked, ...option } = optionProps({ n, ...props });
+  const open = n.id === props.openId && !props.picked.size;
+  return (
+    <button className={"gallery-card" + (open ? " selected" : picked ? " picked" : "") + (props.menuFor === n.id ? " pressed" : "")} {...option}>
+      <span className="gc-page" aria-hidden="true">
+        <span className="gc-lines">
+          <NotePreview body={n.body} mark={(text) => <Highlighted text={text} terms={props.terms} />} />
+        </span>
+      </span>
+      <span className="gc-caption">
+        <span className="note-title">
+          {unread && <i className="unread-dot" title="Changed by an assistant since you last opened it" />}
+          <Highlighted text={textOf(n).title} terms={props.terms} />
+        </span>
+        <span className="note-time">{shortDate(time)}</span>
+        <Facts n={n} showFolder={props.showFolder} folders={props.folders} compact />
+      </span>
+      {n.dirty === 1 && !!settings.get().token && <span className="unsynced" title="Not yet synced" />}
+    </button>
+  );
+}
+
+/**
+ * The card an arrow key moves to in the gallery: the one before or after in the same row (left, right), or
+ * the nearest across in the row above or below (cards are found by where they are, so Pinned and the date
+ * groups are rows like any other). Null where there's none.
+ */
+function gridNeighbor(cards: HTMLElement[], current: HTMLElement, key: string): HTMLElement | null {
+  const i = cards.indexOf(current);
+  const at = cards.map((c) => c.getBoundingClientRect());
+  const here = at[i];
+  const sameRow = (j: number) => !!at[j] && Math.abs(at[j].top - here.top) < 4;
+  if (key === "ArrowLeft") return sameRow(i - 1) ? cards[i - 1] : null;
+  if (key === "ArrowRight") return sameRow(i + 1) ? cards[i + 1] : null;
+  const down = key === "ArrowDown";
+  if (!down && key !== "ArrowUp") return null;
+  // The nearest row in that direction, then the card in it nearest across.
+  const rowTops = at.map((r) => r.top).filter((t) => (down ? t > here.top + 4 : t < here.top - 4));
+  if (!rowTops.length) return null;
+  const top = down ? Math.min(...rowTops) : Math.max(...rowTops);
+  const mid = here.left + here.width / 2;
+  let best: number | null = null;
+  at.forEach((r, j) => {
+    if (Math.abs(r.top - top) >= 4) return;
+    if (best === null || Math.abs(r.left + r.width / 2 - mid) < Math.abs(at[best].left + at[best].width / 2 - mid)) best = j;
+  });
+  return best === null ? null : cards[best];
 }
 
 /** The row's footer: folder, checklist progress, the next due date, open flags and who wrote it. */

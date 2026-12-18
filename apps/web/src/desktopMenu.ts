@@ -24,7 +24,7 @@ export type MenuEntry =
   | { separator: true }
   | { label: string; submenu: MenuEntry[]; enabled: boolean };
 export interface MenuModel {
-  /** Extra items for the app menu (Quill Notes ▸), after About. */
+  /** Extra items for the app menu (ProperNotes ▸), after About. */
   app: MenuEntry[];
   menus: { label: string; items: MenuEntry[] }[];
 }
@@ -36,6 +36,19 @@ interface DesktopBridge {
   onCommand(cb: (msg: { id: string; arg?: unknown; byKey: boolean }) => void): () => void;
   /** Shows a native context menu at the pointer; resolves with what was chosen, once it closes. (Mac apps from Phase 6 on.) */
   popup?(entries: MenuEntry[]): Promise<{ id: string; arg?: unknown } | null>;
+  /** The Quick Note shortcut, for Settings (Mac apps from Phase 7d on). */
+  quickNote?: {
+    get(): Promise<QuickNoteKeys>;
+    set(keys: string | null): Promise<QuickNoteKeys>;
+    /** Hides the Quick Note window, keeping it for next time. */
+    hide?(): void;
+  };
+}
+/** The Quick Note shortcut as an Electron accelerator (null: off), whether it works, and the ones offered. */
+export interface QuickNoteKeys {
+  keys: string | null;
+  active: boolean;
+  choices: string[];
 }
 declare global {
   interface Window {
@@ -45,7 +58,7 @@ declare global {
 
 /** Which commands go in which menu, in order. "-" is a separator; "List Item" groups the item commands. */
 const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: string[] })[] }[] = [
-  { label: "File", items: ["note.new", "folder.new", "-", "app.goToNote", "app.search", "app.commands"] },
+  { label: "File", items: ["note.new", "note.fromTemplate", "folder.new", "-", "app.goToNote", "app.search", "app.commands"] },
   {
     label: "Format",
     items: [
@@ -68,6 +81,24 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "insert.noteLink",
       "insert.divider",
       "insert.date",
+      {
+        submenu: "Table",
+        items: [
+          "table.insert",
+          "-",
+          "table.rowAbove",
+          "table.rowBelow",
+          "table.columnLeft",
+          "table.columnRight",
+          "-",
+          "table.headerRow",
+          "table.headerColumn",
+          "-",
+          "table.deleteRow",
+          "table.deleteColumn",
+          "table.delete",
+        ],
+      },
       "-",
       { submenu: "Sections", items: ["section.collapse", "section.expand", "-", "section.collapseAll", "section.expandAll"] },
       "-",
@@ -104,7 +135,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
     label: "Note",
     items: ["note.pin", "note.moveTo", "note.tag", "note.duplicate", "-", "note.copyLink", "note.copyMarkdown", "-", "note.trash", "note.restore", "note.deleteForever", "-", "trash.empty"],
   },
-  { label: "View", items: ["view.sidebar", "-", "view.sort", "view.groupByDate", "view.compact", "view.pinned"] },
+  { label: "View", items: ["view.list", "view.gallery", "-", "view.sidebar", "-", "view.sort", "view.groupByDate", "view.compact", "view.pinned"] },
   { label: "Go", items: ["nav.back", "nav.forward", "-", "go.scope"] },
   { label: "Help", items: ["app.shortcuts"] },
 ];
@@ -203,11 +234,15 @@ export function noteMenuEntries(ctx = currentContext()): MenuEntry[] {
   if (ctx.targets.length && ctx.targets.every((n) => n.trashedAt !== null)) {
     return [e("note.restore"), e("note.copyMarkdown"), sep, e("note.deleteForever")];
   }
+  if (ctx.targets.length === 1 && ctx.targets[0].template) {
+    return [e("template.use"), sep, e("note.pin"), e("note.duplicate"), sep, e("note.copyMarkdown"), sep, e("note.trash")];
+  }
   return [
     e("note.pin"),
     e("note.moveTo"),
     ...(ctx.tags.some((t) => !t.implied) ? [e("note.tag")] : []),
     e("note.duplicate"),
+    e("note.saveAsTemplate"),
     sep,
     ...(ctx.signedIn ? [e("note.copyLink")] : []),
     e("note.copyMarkdown"),

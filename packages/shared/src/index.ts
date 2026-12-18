@@ -87,6 +87,12 @@ export interface Note {
    * leave it out; the server then keeps the stored values.
    */
   fields?: NoteFields | null;
+  /**
+   * A template: a note to start others from (New Note from Template). Templates are kept apart from the
+   * other notes: they're in no view, search or count but Templates. Older clients leave it out; the server
+   * then keeps the stored value.
+   */
+  template?: boolean;
 }
 
 /** Registers this device for push notifications (POST /api/devices). */
@@ -179,7 +185,9 @@ export function htmlToText(html: string): string {
   });
   s = s.replace(/<br\s*\/?>/gi, "\n");
   s = s.replace(/<hr\s*\/?>/gi, "\n");
-  s = s.replace(/<\/(p|h[1-6]|div|blockquote|pre|ul|ol)>/gi, "\n");
+  s = s.replace(/<\/(p|h[1-6]|div|blockquote|pre|ul|ol|tr)>/gi, "\n");
+  // A table's cells, side by side.
+  s = s.replace(/<\/t[dh]>/gi, " ");
   s = s.replace(/<[^>]+>/g, "");
   s = s.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
   return s
@@ -194,7 +202,7 @@ export function htmlToText(html: string): string {
 
 /**
  * Builds a note body from a title plus Markdown content. Content that already starts with the title
- * as a "# " heading (as get_note returns it) doesn't get it twice.
+ * as a "# " heading (as fetch returns it in `content`) doesn't get it twice.
  */
 export function composeBody(title: string, markdown: string): string {
   const t = title.trim();
@@ -207,11 +215,17 @@ export function composeBody(title: string, markdown: string): string {
 /** A note as Markdown, for assistants and Copy as Markdown. */
 export const noteMarkdown = (body: string) => htmlToMarkdown(body);
 
-/** The title is the first non-empty line, like Apple Notes. */
+/** A list item with nothing in it yet, as htmlToText writes it: "- [ ]", "-", "1.". */
+const EMPTY_ITEM = /^\s*(- ?(\[[ x]\])?|\d+\.)\s*$/;
+
+/** The title is the first line with something in it, like Apple Notes. */
 export function noteTitle(body: string): string {
-  const first = htmlToText(body).split("\n").find((l) => l.trim() !== "");
-  return (first ?? "").replace(/^- (\[[ x]\] )?/, "").trim().slice(0, 120) || "New Note";
+  const first = htmlToText(body).split("\n").find((l) => l.trim() !== "" && !EMPTY_ITEM.test(l));
+  return (first ?? "").replace(/^- (\[[ x]\](\s|$))?/, "").trim().slice(0, 120) || "New Note";
 }
+
+/** Nothing written yet: no text, at most empty list items (a new checklist left as it was). */
+export const isBlankBody = (body: string) => htmlToText(body).split("\n").every((l) => l.trim() === "" || EMPTY_ITEM.test(l));
 
 /** Text after the title, collapsed to one line, for list previews. */
 export function noteSnippet(body: string, max = 140): string {

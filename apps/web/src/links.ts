@@ -29,7 +29,7 @@ export function normalizeHref(input: string): string | null {
   return null;
 }
 
-/** Opens a link: a note in Quill, anything else in the browser (the Mac and iPhone apps hand it on). */
+/** Opens a link: a note in ProperNotes, anything else in the browser (the Mac and iPhone apps hand it on). */
 export function openLink(href: string) {
   const id = noteIdOf(href);
   if (id) {

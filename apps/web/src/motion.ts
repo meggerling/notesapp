@@ -1,5 +1,5 @@
 /**
- * How Quill moves (docs/ux-plan.md §4.4), in one place:
+ * How ProperNotes moves (docs/ux-plan.md §4.4), in one place:
  *  - Reduce Motion: movement becomes a fade or happens at once (the system setting).
  *  - Slow motion for review: `localStorage["quill.slowMotion"] = "5"` plays every animation five
  *    times slower, CSS transitions included. Hidden on purpose; it's for checking animations.

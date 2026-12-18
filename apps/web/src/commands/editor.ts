@@ -1,6 +1,6 @@
 /**
  * Editing commands, with Apple Notes' shortcuts (docs/ux-plan.md §7). They're bound in the editor's
- * own keymap, ahead of TipTap's defaults, and take over the ones Quill uses differently:
+ * own keymap, ahead of TipTap's defaults, and take over the ones ProperNotes uses differently:
  *  - ⌥⌘1/2/3/0 flag list items; they no longer change heading level or make body text.
  *  - ⇧⌘B is Body text, so Block Quote moves to ⌘'.
  *  - ⇧⌘7 / ⇧⌘9 are bulleted / numbered lists (TipTap: numbered / checklist); ⇧⌘L is a checklist.
@@ -48,11 +48,27 @@ import { checklistItems, currentItemType, toggleChecked } from "../editorKeys";
 import { haptic } from "../haptics";
 import { isMac } from "../platform";
 import { focusPane, isMobile } from "../panes";
+import { hasHeaderColumn, hasHeaderRow, tableAt } from "../tables";
 import type { Command, CommandContext } from "./registry";
 
 const ed = (ctx: CommandContext) => ctx.editor as Editor;
 const chain = (ctx: CommandContext) => ed(ctx).chain().focus();
 const hasEditor = (ctx: CommandContext) => !!ctx.editor;
+const table = (ctx: CommandContext) => (ctx.editor ? tableAt(ctx.editor.state) : null);
+const inTable = (ctx: CommandContext) => !!table(ctx);
+/** A table command: acts on the cell holding the cursor; `can` says whether it would do anything there. */
+function tableCommand(id: string, title: string, keywords: string, act: (c: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>, extra: Partial<Command> = {}): Command {
+  return {
+    id,
+    title,
+    group: "Table",
+    editor: true,
+    keywords,
+    when: (ctx) => inTable(ctx) && act(ed(ctx).can().chain()).run(),
+    run: (ctx) => void act(chain(ctx)).run(),
+    ...extra,
+  };
+}
 const inItem = (ctx: CommandContext) => !!ctx.editor && !!findItem(ctx.editor.state.doc, ctx.editor.state.selection.from);
 const itemType = (ctx: CommandContext) => (ctx.editor ? currentItemType(ctx.editor.state) : undefined);
 /** The kind of the innermost list holding the cursor. */
@@ -290,6 +306,32 @@ export const editorCommands: Command[] = [
     run: (ctx) => void chain(ctx).insertContent(todayText()).run(),
   },
 
+  // Tables (tables.ts)
+  {
+    id: "table.insert",
+    title: "Insert Table",
+    group: "Table",
+    keys: ["Mod-Alt-t"],
+    editor: true,
+    icon: I.Table,
+    keywords: "grid rows columns cells spreadsheet",
+    // Three columns and a header row, where the line is (an empty line becomes the table).
+    when: (ctx) => !!ctx.editor && !inTable(ctx) && !inItem(ctx) && !ctx.editor.isActive("codeBlock"),
+    run: (ctx) => void chain(ctx).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+  },
+  tableCommand("table.rowAbove", "Add Row Above", "insert row before", (c) => c.addRowBefore()),
+  tableCommand("table.rowBelow", "Add Row Below", "insert row after", (c) => c.addRowAfter()),
+  tableCommand("table.columnLeft", "Add Column Left", "insert column before", (c) => c.addColumnBefore()),
+  tableCommand("table.columnRight", "Add Column Right", "insert column after", (c) => c.addColumnAfter()),
+  tableCommand("table.headerRow", "Header Row", "heading top row bold", (c) => c.toggleHeaderRow(), {
+    checked: (ctx) => !!table(ctx) && hasHeaderRow(table(ctx)!.node),
+  }),
+  tableCommand("table.headerColumn", "Header Column", "heading first column bold", (c) => c.toggleHeaderColumn(), {
+    checked: (ctx) => !!table(ctx) && hasHeaderColumn(table(ctx)!.node),
+  }),
+  tableCommand("table.deleteRow", "Delete Row", "remove row", (c) => c.deleteRow()),
+  tableCommand("table.deleteColumn", "Delete Column", "remove column", (c) => c.deleteColumn()),
+  tableCommand("table.delete", "Delete Table", "remove table", (c) => c.deleteTable()),
   // Blocks: the paragraph, heading, quote… or list item holding the cursor
   {
     id: "block.duplicate",
@@ -484,6 +526,8 @@ export const editorCommands: Command[] = [
     run: (ctx) => void chain(ctx).toggleCompletedFold().run(),
   },
   {
+    // Under the item above; a first item goes under the last item of the list right above it. Tab does
+    // the same (listTools.ts).
     id: "list.indent",
     title: "Indent",
     group: "List",
@@ -491,13 +535,12 @@ export const editorCommands: Command[] = [
     editor: true,
     keepKeys: true,
     icon: I.Indent,
-    when: (ctx) => {
-      const type = itemType(ctx);
-      return !!type && ed(ctx).can().sinkListItem(type);
-    },
-    run: (ctx) => void chain(ctx).sinkListItem(itemType(ctx)!).run(),
+    keywords: "nest sub-item tab",
+    when: (ctx) => !!itemType(ctx) && ed(ctx).can().indentItem(),
+    run: (ctx) => void chain(ctx).indentItem().run(),
   },
   {
+    // Out a level, taking the kind of the items it lands beside. Shift-Tab does the same.
     id: "list.outdent",
     title: "Outdent",
     group: "List",
@@ -505,8 +548,20 @@ export const editorCommands: Command[] = [
     editor: true,
     keepKeys: true,
     icon: I.Outdent,
+    keywords: "unnest out level shift tab",
     when: (ctx) => !!itemType(ctx),
-    run: (ctx) => void chain(ctx).liftListItem(itemType(ctx)!).run(),
+    run: (ctx) => void chain(ctx).outdentListItem().run(),
+  },
+  {
+    // One item, not the whole list: a bullet among checkboxes, or a checkbox among bullets. Typing "- " or
+    // "[ ] " at the start of an item does it too.
+    id: "list.itemKind",
+    title: (ctx) => (itemType(ctx) === "taskItem" ? "Turn Item into Bullet" : "Turn Item into Checkbox"),
+    group: "List",
+    editor: true,
+    keywords: "bullet checkbox convert sub-item",
+    when: (ctx) => !!itemType(ctx),
+    run: (ctx) => void chain(ctx).setItemKind(itemType(ctx) === "taskItem" ? "bullet" : "task").run(),
   },
   move("up", "Move Item Up", [...(isMac ? ["Ctrl-Meta-ArrowUp"] : []), "Mod-Alt-ArrowUp"]),
   move("down", "Move Item Down", [...(isMac ? ["Ctrl-Meta-ArrowDown"] : []), "Mod-Alt-ArrowDown"]),
@@ -591,7 +646,9 @@ export const editorCommands: Command[] = [
     // Wide screens only (on a phone the list isn't beside the note), and not while a list item's menu
     // is open: Escape closes that first.
     when: () => !isMobile() && !popoverOpen(),
-    run: () => {
+    run: (ctx) => {
+      // In the gallery, back to the cards.
+      if (ctx.app.leaveGalleryNote()) return;
       if (!focusPane("list")) return false;
     },
   },

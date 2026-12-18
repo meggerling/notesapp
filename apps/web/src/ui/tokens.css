@@ -1,22 +1,23 @@
 /*
- * Quill's design tokens: ultramarine ink on white paper (Paper), or on blue-black (Midnight), with a
- * deep-ink cover. Every colour pair used for text or controls is checked by tokens.test.ts.
+ * ProperNotes' design tokens: warm paper and ink with a deep-teal accent (Paper), or warm near-black
+ * (Midnight), with a navy-leather cover, the same family as ProperCal (apps/site/tokens.css holds the
+ * brand tokens). Every colour pair used for text or controls is checked by tokens.test.ts.
  * See docs/ux-plan.md §4.3–4.4.
  */
 
 /* ---------- Colour: Paper ---------------------------------------------------- */
 :root {
-  --paper: #ffffff; /* the editor, the open note's row, cards */
-  --desk: #f4f3ef; /* the note list */
-  --cover: #18214d; /* the sidebar: dark in both modes, like a notebook cover */
-  --surface: #ffffff; /* sheets, menus, dialogs */
-  --text: #171b2c;
-  --muted: #6a6e7c;
-  --line: #e5e4de;
-  --accent: #2d47d6; /* ultramarine: 7:1 on paper */
+  --paper: #fffdf8; /* the editor, the open note's row, cards */
+  --desk: #f4f0e6; /* the note list */
+  --cover: #1a2f38; /* the sidebar: navy leather in both modes, like the notebook in the logo */
+  --surface: #fffdf8; /* sheets, menus, dialogs */
+  --text: #1e1b16;
+  --muted: #6b655a;
+  --line: #e2dacb;
+  --accent: #2c6870; /* ProperNotes teal: 6:1 on paper */
   --on-accent: #ffffff;
-  --wash: #e9ecfb;
-  --hover: rgba(23, 27, 44, 0.05);
+  --wash: #dcebec;
+  --hover: rgba(30, 27, 22, 0.05);
   --danger: #c8361f;
   --ok: #23935f;
   --ok-text: #1c7a4e; /* 4.8:1 on desk (the sign-in screen) */
@@ -28,28 +29,28 @@
   --ink-oxblood: #9b2c3a;
   --ink-teal: #0c717a;
   --ink-plum: #7a3f98;
-  --ink-moss: #4d7a2e;
+  --ink-moss: #4a772c; /* 4.6:1 on the warm desk */
   --ink-sepia: #8a5a2b;
   --ink-slate: #4a5568;
   --ink-rose: #b4235a;
-  --toast-bg: #171b2c;
-  --toast-text: #ffffff;
-  --toast-action: #8c9eff;
+  --toast-bg: #1e1b16;
+  --toast-text: #fffdf8;
+  --toast-action: #6cc3c9;
   /* Keyboard focus: always visible, at least 3:1 against what it sits on. */
-  --focus-ring: #2d47d6;
+  --focus-ring: #2c6870;
   /* Secondary text on the selected note row. */
-  --selection-text-muted: #6a6e7c;
-  --backdrop: rgba(10, 13, 26, 0.32);
-  --shadow-1: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 1px 3px rgba(15, 20, 50, 0.1);
-  --shadow-2: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 8px 28px rgba(15, 20, 50, 0.15);
-  --shadow-3: 0 0 0 1px rgba(15, 20, 50, 0.06), 0 14px 40px rgba(15, 20, 50, 0.16);
+  --selection-text-muted: #6b655a;
+  --backdrop: rgba(22, 20, 15, 0.32);
+  --shadow-1: 0 0 0 1px rgba(30, 27, 22, 0.06), 0 1px 3px rgba(30, 27, 22, 0.1);
+  --shadow-2: 0 0 0 1px rgba(30, 27, 22, 0.06), 0 8px 28px rgba(30, 27, 22, 0.15);
+  --shadow-3: 0 0 0 1px rgba(30, 27, 22, 0.06), 0 14px 40px rgba(30, 27, 22, 0.16);
   /* Highlighted text, and the matches of Find in Note. */
   --highlight: #fff1a6;
   --find: #ffe066;
   --find-current: #ffb238;
   /* A note row's swipe actions: white on each, as iOS (the same in both modes). */
   --swipe-pin: #a35f00;
-  --swipe-move: #2d47d6;
+  --swipe-move: #2c6870;
   --swipe-delete: #c8361f;
   --on-swipe: #ffffff;
   color-scheme: light;
@@ -58,23 +59,23 @@
 /* ---------- Colour: Midnight ------------------------------------------------- */
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #161a27;
-    --desk: #10131f;
-    --cover: #0a0d1a;
-    --surface: #1c2131;
-    --text: #eceae3;
-    --muted: #8d92a5;
-    --line: #252b3d;
-    --accent: #8c9eff;
-    --on-accent: #10131f;
+    --paper: #1b1913;
+    --desk: #17150f;
+    --cover: #0f1c22;
+    --surface: #211e17;
+    --text: #f1ece1;
+    --muted: #a79f90;
+    --line: #37322a;
+    --accent: #6cc3c9;
+    --on-accent: #0c1a1b;
     --highlight: rgba(250, 204, 21, 0.26);
     --find: rgba(250, 204, 21, 0.34);
     --find-current: rgba(255, 159, 28, 0.7);
     --swipe-pin: #a35f00;
-    --swipe-move: #2d47d6;
+    --swipe-move: #2c6870;
     --swipe-delete: #c8361f;
     --on-swipe: #ffffff;
-    --wash: rgba(140, 158, 255, 0.15);
+    --wash: #1c3638;
     --hover: rgba(255, 255, 255, 0.06);
     --danger: #ff6b57;
     --ok: #4cc98a;
@@ -90,11 +91,11 @@
     --ink-sepia: #dda56e;
     --ink-slate: #a7b0c2;
     --ink-rose: #f27aa6;
-    --toast-bg: #eceae3;
-    --toast-text: #171b2c;
-    --toast-action: #2d47d6;
-    --focus-ring: #8c9eff;
-    --selection-text-muted: #8d92a5;
+    --toast-bg: #f1ece1;
+    --toast-text: #1e1b16;
+    --toast-action: #2c6870;
+    --focus-ring: #6cc3c9;
+    --selection-text-muted: #a79f90;
     --backdrop: rgba(0, 0, 0, 0.5);
     --shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.4);
     --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 28px rgba(0, 0, 0, 0.45);
@@ -105,11 +106,12 @@
 
 /* The sidebar is the cover: dark in both modes, so its tokens are re-pointed to read on it. */
 .sidebar {
-  --text: #e8ebf7;
-  --muted: #98a1c6;
+  --text: #f1ece1;
+  --muted: #9fb0b5;
   --hover: rgba(255, 255, 255, 0.06);
   --line: rgba(255, 255, 255, 0.09);
-  --accent: #8c9eff;
+  --accent: #6cc3c9;
+  --mark-edge: #f1ece1; /* the logo's outline, light on the cover */
   --ink-ultramarine: #8c9eff;
   --ink-oxblood: #f07a88;
   --ink-teal: #4fc3cc;
@@ -119,8 +121,8 @@
   --ink-slate: #a7b0c2;
   --ink-rose: #f27aa6;
   --select: rgba(255, 255, 255, 0.11);
-  --on-accent: #10131f;
-  --focus-ring: #8c9eff;
+  --on-accent: #0c1a1b;
+  --focus-ring: #6cc3c9;
 }
 
 /* The open folder's ink becomes the accent: checkboxes, the caret, buttons. */

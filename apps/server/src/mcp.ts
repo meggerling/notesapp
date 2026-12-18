@@ -38,19 +38,19 @@ export function assistantFromUserAgent(ua: string | undefined): Assistant {
 /**
  * MCP tools for Claude (custom connectors / Claude Code / Claude Desktop) and
  * ChatGPT (developer-mode connectors / Apps SDK). `search` and `fetch` follow
- * the shape ChatGPT uses for deep research and company knowledge; the rest are
- * full read/write tools.
+ * the shape ChatGPT uses for deep research and company knowledge; the rest
+ * list, write and organise notes.
  *
  * Builds the MCP server for one user; every tool only sees that user's notes. Notes it writes are
  * marked as edited by `assistant`, so the apps can show what the assistant changed.
  */
 export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, assistant: Assistant = "assistant"): McpServer {
   const server = new McpServer(
-    { name: "quill-notes", version: "0.1.0" },
+    { name: "propernotes", version: "0.1.0" },
     {
       instructions:
-        "Quill Notes is the user's personal notes app. " +
-        "Use search_notes or list_notes to find notes, get_note to read one, and create_note / update_note to write. " +
+        "ProperNotes is the user's personal notes app. " +
+        "Use search or list_notes to find notes, fetch to read one, and create_note / update_note to write. " +
         "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic). " +
         "List and checklist items can be flagged by starting their text with 🔴 (urgent), 🟡 or 🟢, " +
         "e.g. '- [ ] 🔴 Call the bank'; flagged items are kept at the top of their list.",
@@ -79,6 +79,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     pinned: n.pinned,
     updatedAt: new Date(n.updatedAt).toISOString(),
     ...(n.remindAt ? { reminder: new Date(n.remindAt).toISOString() } : {}),
+    ...(n.template ? { template: true } : {}),
     ...fieldsOf(n),
   });
   /** A note's field values by name, e.g. { Owner: "Alice", Labels: ["Home", "Urgent"] }. */
@@ -156,25 +157,41 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     return f ? { id: f.id } : { error: `No folder named "${folder}". Use list_folders or create_folder first.` };
   };
 
-  // ---- ChatGPT-compatible search/fetch --------------------------------------
+  // ---- Finding and reading notes ---------------------------------------------
+  // One search tool and one read tool. The names and result shapes are the ones ChatGPT expects for
+  // deep research and company knowledge ({ results: [{ id, title, url }] } and { id, title, text, url,
+  // metadata }); the extra fields are for every other client. Two near-identical pairs used to sit
+  // side by side here, and assistants hesitated or picked the thinner one.
 
   server.registerTool(
     "search",
     {
       title: "Search notes",
-      description: "Search the user's notes. Returns matching note ids and titles; use fetch to read one.",
-      inputSchema: { query: z.string().describe("Words to search for") },
+      description:
+        "Full-text search across the user's notes (all words must match; '#tag' finds notes with that tag; " +
+        "'field:value', e.g. owner:alice, status:\"to do\", owner:none or owner:any, finds notes by a field's value; " +
+        "see list_fields). Returns each match's id, title, snippet, folder and field values; use fetch with the id " +
+        "to read the whole note.",
+      inputSchema: {
+        query: z.string().describe("Words to search for"),
+        limit: z.number().int().min(1).max(100).optional().describe("Most results to return (default 20)"),
+      },
       annotations: { readOnlyHint: true },
     },
-    async ({ query }) =>
-      json({ results: db.searchNotes(userId, query, 20).map((n) => ({ id: n.id, title: noteTitle(n.body), url: noteUrl(n.id) })) }),
+    async ({ query, limit }) =>
+      json({ results: db.searchNotes(userId, query, limit ?? 20).map((n) => ({ ...summary(n), url: noteUrl(n.id) })) }),
   );
 
   server.registerTool(
     "fetch",
     {
-      title: "Fetch note",
-      description: "Read the full text of a note by id.",
+      title: "Read note",
+      description:
+        "Read a note by id. 'text' is plain text; 'content' is Markdown: the title as a '# ' heading, then **bold**, " +
+        "*italic*, <u>underline</u>, ~~strike~~, ==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- " +
+        "dividers, | pipe | tables |, lists, and '- [ ]' / '- [x]' checklists with 🔴 🟡 🟢 flags and '📅 YYYY-MM-DD' " +
+        "due dates; links to other notes point at …/#/note/<id>. To change the note, edit 'content' and send all of " +
+        "it back with update_note mode 'replace': everything written this way is kept.",
       inputSchema: { id: z.string() },
       annotations: { readOnlyHint: true },
     },
@@ -185,8 +202,15 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         id: n.id,
         title: noteTitle(n.body),
         text: htmlToText(n.body),
+        content: htmlToMarkdown(n.body),
         url: noteUrl(n.id),
-        metadata: { folder: folderName(n.folderId), updatedAt: new Date(n.updatedAt).toISOString() },
+        metadata: {
+          folder: folderName(n.folderId),
+          pinned: n.pinned,
+          trashed: n.trashedAt !== null,
+          updatedAt: new Date(n.updatedAt).toISOString(),
+          ...fieldsOf(n),
+        },
       });
     },
   );
@@ -218,7 +242,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       title: "List tags",
       description:
         "List the #tags in the user's notes, most used first, with how many notes have each. A #word anywhere in a " +
-        "note's text tags it; #work/clients is under #work. Find a tag's notes with search_notes, e.g. '#work'.",
+        "note's text tags it; #work/clients is under #work. Find a tag's notes with search, e.g. '#work'.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -242,8 +266,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       description:
         "List the user's note fields: named properties with a pick-list of values, such as Owner (Alice, Bob) or " +
         "Status (To do, Doing, Done). 'multi' fields take several values per note. Notes show their values in " +
-        "get_note and list results; set them with the fields argument of create_note / update_note; find notes " +
-        "with search_notes, e.g. 'owner:alice', 'status:\"to do\"', 'owner:none' or 'owner:any'.",
+        "fetch (under metadata) and in list and search results; set them with the fields argument of create_note / " +
+        "update_note; find notes with search, e.g. 'owner:alice', 'status:\"to do\"', 'owner:none' or 'owner:any'.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -283,36 +307,22 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
   );
 
   server.registerTool(
-    "search_notes",
+    "list_templates",
     {
-      title: "Search notes",
+      title: "List templates",
       description:
-        "Full-text search across all notes. All words must match. '#tag' finds notes with that tag; 'field:value' " +
-        "(e.g. owner:alice, status:\"to do\", owner:none, owner:any) finds notes by a field's value (see list_fields).",
-      inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() },
+        "List the user's note templates (notes they start others from, such as meeting notes or a daily journal), " +
+        "with each one's Markdown. To start a note from one, fill in its {{date}} and {{time}} with the user's local " +
+        "date and time, drop {{cursor}}, and pass the result to create_note. Templates aren't in list_notes or search.",
+      inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async ({ query, limit }) => json(db.searchNotes(userId, query, limit ?? 20).map(summary)),
-  );
-
-  server.registerTool(
-    "get_note",
-    {
-      title: "Read note",
-      description:
-        "Read a note as Markdown: the title as a '# ' heading, then **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
-        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, lists, and '- [ ]' / '- [x]' " +
-        "checklists with 🔴 🟡 🟢 flags and '📅 YYYY-MM-DD' due dates; links to other notes point at " +
-        "…/#/note/<id>. To change it, edit this Markdown and send all of it back with " +
-        "update_note mode 'replace': everything written this way is kept.",
-      inputSchema: { id: z.string() },
-      annotations: { readOnlyHint: true },
-    },
-    async ({ id }) => {
-      const n = db.getNote(userId, id);
-      if (!n) return fail(`Note ${id} not found`);
-      return json({ ...summary(n), trashed: n.trashedAt !== null, content: htmlToMarkdown(n.body), url: noteUrl(n.id) });
-    },
+    async () =>
+      json(
+        db
+          .listNotes(userId, { templates: true, limit: 200 })
+          .map((n) => ({ id: n.id, title: noteTitle(n.body), content: htmlToMarkdown(n.body) })),
+      ),
   );
 
   server.registerTool(
@@ -320,7 +330,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     {
       title: "Create note",
       description: "Create a new note. Content is Markdown: headings, **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
-        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, lists and '- [ ] ' checklists. " +
+        "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, | pipe | tables | (a header " +
+        "row, then | --- | --- |), lists and '- [ ] ' checklists. " +
         "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢. End a checklist item with '📅 YYYY-MM-DD' to give it " +
         "a due date. Link to another note with [[Its title]]. Tag the note by writing #tag anywhere in it. Indent by " +
         "two spaces to nest.",
@@ -363,7 +374,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       title: "Update note",
       description:
         "Change a note. mode 'append' adds Markdown to the end (items continue a list the note ends with); " +
-        "'replace' rewrites the whole note with the given title and content (Markdown as get_note returns it; " +
+        "'replace' rewrites the whole note with the given title and content (Markdown as fetch returns it in 'content'; " +
         "a leading '# ' title line is fine). Can also move, pin or unpin it, set or clear a reminder, and set field values.",
       inputSchema: {
         id: z.string(),

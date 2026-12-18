@@ -12,6 +12,7 @@ import { SORT_NAMES, type SortBy } from "./viewPrefs";
 import { headings } from "./sections";
 import { isMobile } from "./panes";
 import * as I from "./icons";
+import { templateName } from "./templates";
 
 const icon = (Icon: typeof I.Pin) => <Icon width={16} height={16} />;
 
@@ -37,6 +38,39 @@ function MoveSubmenu() {
         );
       })}
     </MenuSubmenu>
+  );
+}
+
+/**
+ * The list's ••• menu: New Note from Template ▸ with each template (a phone, or no templates yet: the
+ * command, which asks which or shows Templates). In Templates itself, the starter templates.
+ */
+export function TemplateMenuItems() {
+  const ctx = currentContext();
+  if (ctx.scope === "trash" || ctx.scope === "flagged") return null;
+  const items =
+    ctx.scope === "templates" ? (
+      <CommandItem id="templates.starters" />
+    ) : isMobile() || !ctx.templates.length ? (
+      <CommandItem id="note.fromTemplate" />
+    ) : (
+      <MenuSubmenu label="New Note from Template" icon={icon(I.Template)}>
+        {ctx.templates.map((t) => (
+          <MenuItem key={t.id} command="note.fromTemplate" onClick={() => run("note.fromTemplate", t.id)}>
+            {templateName(t)}
+          </MenuItem>
+        ))}
+        <MenuSeparator />
+        <MenuItem command="go.scope" onClick={() => run("go.scope", "templates")}>
+          Edit Templates
+        </MenuItem>
+      </MenuSubmenu>
+    );
+  return (
+    <>
+      {items}
+      <MenuSeparator />
+    </>
   );
 }
 
@@ -73,14 +107,23 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
       </>
     );
   }
+  // A template is in no folder and has no tags of its own: it's for starting notes.
+  const template = ctx.targets.length === 1 && !!ctx.targets[0].template;
   return (
     <>
+      {template && isEnabled(command("template.use"), ctx) && (
+        <>
+          <CommandItem id="template.use" />
+          <MenuSeparator />
+        </>
+      )}
       <CommandItem id="note.pin" />
       {/* A phone has no room for a menu beside a menu: Move to… opens a sheet of folders. */}
-      {isMobile() ? <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} /> : <MoveSubmenu />}
-      {!isMobile() && <TagSubmenu />}
-      {inEditor && <CommandItem id="note.addField" />}
-      <CommandItem id="note.duplicate" />
+      {template ? null : isMobile() ? <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} /> : <MoveSubmenu />}
+      {!isMobile() && !template && <TagSubmenu />}
+      {inEditor && !template && <CommandItem id="note.addField" />}
+      <CommandItem id="note.duplicate" label={template ? "Duplicate Template" : undefined} />
+      {!template && <CommandItem id="note.saveAsTemplate" />}
       {inEditor && (
         <>
           <MenuSeparator />
@@ -156,6 +199,17 @@ export function ViewMenuItems() {
   if (!isEnabled(command("view.sort"), ctx)) return null;
   return (
     <>
+      <MenuGroup label="View as">
+        <MenuRadioGroup value={ctx.view.gallery ? "gallery" : "list"} onChange={(v: string) => run(v === "gallery" ? "view.gallery" : "view.list")}>
+          <MenuChoice value="list" command="view.list">
+            List
+          </MenuChoice>
+          <MenuChoice value="gallery" command="view.gallery">
+            Gallery
+          </MenuChoice>
+        </MenuRadioGroup>
+      </MenuGroup>
+      <MenuSeparator />
       <MenuGroup label="Sort by">
         <MenuRadioGroup value={ctx.view.sort} onChange={(sort: SortBy) => run("view.sort", sort)}>
           {(Object.keys(SORT_NAMES) as SortBy[]).map((s) => (
@@ -174,9 +228,11 @@ export function ViewMenuItems() {
       >
         Group by Date
       </MenuCheckboxItem>
-      <MenuCheckboxItem command="view.compact" checked={ctx.view.compact} onChange={() => run("view.compact")}>
-        Compact Rows
-      </MenuCheckboxItem>
+      {!ctx.view.gallery && (
+        <MenuCheckboxItem command="view.compact" checked={ctx.view.compact} onChange={() => run("view.compact")}>
+          Compact Rows
+        </MenuCheckboxItem>
+      )}
       <MenuCheckboxItem command="view.pinned" checked={ctx.view.pinnedCollapsed} onChange={() => run("view.pinned")}>
         Collapse Pinned Notes
       </MenuCheckboxItem>

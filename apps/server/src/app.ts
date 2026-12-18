@@ -48,6 +48,8 @@ export interface AppOptions {
   pushSender?: PushSender;
   /** Batching of pushes after writes (see Notifier). */
   pushTiming?: { debounceMs?: number; maxWaitMs?: number };
+  /** Gets one line per MCP request (status, method, tool, time, client). Off when left out. */
+  mcpLog?: (line: string) => void;
 }
 
 const SIX_MONTHS = 182 * 86_400_000;
@@ -75,6 +77,7 @@ export function createApp({
   pushSender,
   pushTiming,
   apple,
+  mcpLog,
 }: AppOptions) {
   const app = express();
   // Every accepted write tells the user's other devices to sync.
@@ -142,14 +145,14 @@ export function createApp({
     if (purpose === "verify") {
       sendMail(
         email,
-        `${code} is your Quill verification code`,
-        `Enter this code in Quill to confirm your email address:\n\n${code}\n\nIt expires in 15 minutes. If you didn't add this address to a Quill account, you can ignore this email.`,
+        `${code} is your ProperNotes verification code`,
+        `Enter this code in ProperNotes to confirm your email address:\n\n${code}\n\nIt expires in 15 minutes. If you didn't add this address to a ProperNotes account, you can ignore this email.`,
       );
     } else {
       sendMail(
         email,
-        `${code} is your Quill password reset code`,
-        `Someone asked to reset the password for the Quill account "${user.username}". Enter this code to choose a new password:\n\n${code}\n\nIt expires in 15 minutes. If this wasn't you, ignore this email and your password stays the same.`,
+        `${code} is your ProperNotes password reset code`,
+        `Someone asked to reset the password for the ProperNotes account "${user.username}". Enter this code to choose a new password:\n\n${code}\n\nIt expires in 15 minutes. If this wasn't you, ignore this email and your password stays the same.`,
       );
     }
   };
@@ -327,8 +330,8 @@ export function createApp({
     if (user.email && user.emailVerified) {
       sendMail(
         user.email,
-        "Your Quill password was changed",
-        `The password for your Quill account "${user.username}" was just changed, and your other devices were signed out.\n\nIf this wasn't you, reset your password from the sign-in screen ("Forgot password?").`,
+        "Your ProperNotes password was changed",
+        `The password for your ProperNotes account "${user.username}" was just changed, and your other devices were signed out.\n\nIf this wasn't you, reset your password from the sign-in screen ("Forgot password?").`,
       );
     }
     res.json({ ok: true });
@@ -358,8 +361,8 @@ export function createApp({
     if (previous) {
       sendMail(
         previous,
-        "Your Quill email address is changing",
-        `Someone signed in to your Quill account "${user.username}" and changed its email address to ${email}.\n\nIf this wasn't you, sign in and change your password straight away.`,
+        "Your ProperNotes email address is changing",
+        `Someone signed in to your ProperNotes account "${user.username}" and changed its email address to ${email}.\n\nIf this wasn't you, sign in and change your password straight away.`,
       );
     }
     res.json({ user: publicUser(updated) });
@@ -390,7 +393,7 @@ export function createApp({
   });
 
   // ---- forgot password ----------------------------------------------------------------
-  // Same answer whether or not the address has an account, so this can't be used to find out who uses Quill.
+  // Same answer whether or not the address has an account, so this can't be used to find out who uses ProperNotes.
 
   const forgotLimit = new RateLimiter(5, 60 * 60_000); // codes per address per hour
 
@@ -422,8 +425,8 @@ export function createApp({
     userLimit.reset(user.username.toLowerCase());
     sendMail(
       email!,
-      "Your Quill password was reset",
-      `The password for your Quill account "${user.username}" was just reset with a code sent to this address, and every device was signed out.\n\nIf this wasn't you, reset it again from the sign-in screen and secure this email account.`,
+      "Your ProperNotes password was reset",
+      `The password for your ProperNotes account "${user.username}" was just reset with a code sent to this address, and every device was signed out.\n\nIf this wasn't you, reset it again from the sign-in screen and secure this email account.`,
     );
     res.json({ token: startSession(user.id), user: publicUser(user) });
   });
@@ -562,8 +565,36 @@ export function createApp({
   const mcpNotAllowed = (_req: Request, res: Response) =>
     void res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
 
-  app.post("/mcp", requireConnectorKey, handleMcp);
-  app.post("/mcp/*token", requireConnectorKey, handleMcp);
+  // One log line per MCP call, so a connector that "only works sometimes" leaves a trace:
+  //   mcp 200 tools/call search 42ms chatgpt
+  //   mcp 401 initialize 3ms chatgpt (no or unknown key)
+  //   mcp aborted tools/call update_note 30012ms claude (the client hung up first)
+  // Never logs the path: it can hold the connector key.
+  const logMcp = (req: Request, res: Response, next: NextFunction) => {
+    if (!mcpLog) return next();
+    const started = Date.now();
+    const calls = (Array.isArray(req.body) ? req.body : [req.body]) as { method?: unknown; params?: { name?: unknown } }[];
+    const what = calls
+      .map((c) => [c?.method, c?.method === "tools/call" ? c.params?.name : undefined].filter((x) => typeof x === "string").join(" "))
+      .join(", ") || "(no method)";
+    const via = req.header("authorization") ? "header" : "url";
+    let done = false;
+    const line = (status: string) => {
+      if (done) return;
+      done = true;
+      const ms = Date.now() - started;
+      const client = assistantFromUserAgent(req.header("user-agent"));
+      const ua = (req.header("user-agent") ?? "").slice(0, 80);
+      const note = status === "401" ? " (no or unknown key)" : status === "aborted" ? " (the client hung up first)" : "";
+      mcpLog(`mcp ${status} ${what} ${ms}ms ${client} via ${via}${note} ua="${ua}"`);
+    };
+    res.on("finish", () => line(String(res.statusCode)));
+    res.on("close", () => line("aborted"));
+    next();
+  };
+
+  app.post("/mcp", logMcp, requireConnectorKey, handleMcp);
+  app.post("/mcp/*token", logMcp, requireConnectorKey, handleMcp);
   app.get(["/mcp", "/mcp/*token"], mcpNotAllowed);
   app.delete(["/mcp", "/mcp/*token"], mcpNotAllowed);
 

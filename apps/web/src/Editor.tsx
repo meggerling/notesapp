@@ -12,22 +12,27 @@ import type { LocalFolder, LocalNote } from "./db";
 import { FieldsBar } from "./FieldsBar";
 import { useFields } from "./noteFields";
 import { justCreated, saveNoteBody, setOpenNoteSaver, setReminder } from "./actions";
+import { CURSOR } from "./templates";
 import * as I from "./icons";
 import {
   LIST_KINDS,
   LIST_KIND_NAMES,
   ListTools,
+  SORT_MODES,
+  listAutoSort,
   REMOTE,
   checklistAt,
   checklistCounts,
   completedFold,
   currentItemPriority,
   findItem,
+  ITEM_TYPES,
   listKindOf,
   type ListKind,
   type Priority,
 } from "./listTools";
 import { EditorKeys, currentItemType } from "./editorKeys";
+import { pickState, setPicks, togglePick, type PickState } from "./multiSelect";
 import { command, currentContext, isEnabled, keysOf, run, setActiveEditor } from "./commands";
 import { CommandButton, type ButtonState } from "./CommandButton";
 import { isNative, settings } from "./settings";
@@ -57,7 +62,8 @@ import {
   usePopup,
 } from "./EditorPopovers";
 import { Tags } from "./tagMarks";
-import { blockAtPos, duplicateAt } from "./blocks";
+import { blockAtPos, duplicateAt, linesHighlighted, selectedLines, toggleLinesHighlight } from "./blocks";
+import { TableNodes, tableAt } from "./tables";
 import { noteHref, openLink } from "./links";
 import { isMac } from "./platform";
 
@@ -147,6 +153,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       DueDates,
       TaskList,
       TaskItem.configure({ nested: true }),
+      ...TableNodes,
       ListTools.configure({
         sinkChecked: () => settings.get().sinkChecked,
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
@@ -188,6 +195,8 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
     // page part-way through its own transaction, whose focus event then makes the transaction fail.
     onCreate: ({ editor }) => {
       if (!focusAtEnd) return;
+      // Started from a template: the cursor goes where its {{cursor}} was.
+      if (placeCursorMark(editor)) return;
       editor.view.focus();
       // In its title while that's empty (the editor adds an empty line after it, which is the end); a
       // note started from a search has its title already, and goes on below it.
@@ -219,6 +228,14 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       if (!editor.state.selection.empty) setTyping(false);
     },
   });
+
+  // Select Multiple (multiSelect.ts): while picking, a bar takes the format capsule's place.
+  const picking = useEditorState({
+    editor,
+    selector: ({ editor: e }) => (e ? pickState(e.state) : null),
+    equalityFn: (a, b) => a === b,
+  });
+  const group = editor && menu ? groupAt(editor, menu.pos) : null;
 
   // Save immediately when leaving the note, or when something else is about to change notes' text.
   useEffect(() => {
@@ -337,6 +354,9 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
           </div>
         ) : (
           <div className="toolbar-group">
+            {/* A template is in no folder, and reminds of nothing: its notes are. */}
+            {!note.template && (
+            <>
             <Tip label="Move to Folder" side="bottom">
               <button
                 className="move-btn"
@@ -363,6 +383,8 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
                 <I.Bell />
               </button>
             </Tip>
+            </>
+            )}
             <Tip label={note.pinned ? "Unpin Note" : "Pin Note"} keys={keysOf("note.pin")} side="bottom">
               <button
                 className={"icon-btn" + (note.pinned ? " active" : "")}
@@ -386,6 +408,17 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       {editor && <FindBar editor={editor} />}
       <div className="editor-scroll" ref={scrollRef}>
         {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}
+        {note.template && !trashed && (
+          <div className="template-banner">
+            <I.Template width={15} height={15} aria-hidden="true" />
+            <span>
+              Template <span className="muted">· a note from it gets {"{{date}}"} and {"{{time}}"} filled in</span>
+            </span>
+            <button className="text-btn accent" onClick={() => run("template.use")} data-command="template.use">
+              Use Template
+            </button>
+          </div>
+        )}
         {remindAt !== null && !trashed && (
           <button
             className={"reminder-chip" + (reminderSet ? "" : " past")}
@@ -407,7 +440,13 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
           />
         )}
       </div>
-      {editor && !trashed && <FormatCapsule editor={editor} faded={typing && !ui.panel} onFlagMenu={setMenu} />}
+      {editor &&
+        !trashed &&
+        (picking?.active ? (
+          <PickBar editor={editor} state={picking} onMenu={setMenu} />
+        ) : (
+          <FormatCapsule editor={editor} faded={typing && !ui.panel} onFlagMenu={setMenu} />
+        ))}
       {editor && !trashed && ui.panel && <FormatPanel editor={editor} />}
       {editor && !trashed && <SelectionToolbar editor={editor} hidden={!!menu} />}
       {editor && <LinkPopover editor={editor} hidden={!!menu} />}
@@ -417,7 +456,9 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       {editor && !trashed && <DuePicker editor={editor} />}
       {editor &&
         menu &&
-        (findItem(editor.state.doc, 0, menu.pos) ? (
+        (group ? (
+          <GroupMenu editor={editor} {...menu} {...group} onClose={closeMenu} />
+        ) : findItem(editor.state.doc, 0, menu.pos) ? (
           <ItemMenu editor={editor} {...menu} onClose={closeMenu} />
         ) : (
           blockAtPos(editor.state.doc, menu.pos) && <BlockMenu editor={editor} {...menu} onClose={closeMenu} />
@@ -578,6 +619,7 @@ const CAPSULE = [
   "list.bullets",
   "list.numbered",
   "list.checklist",
+  "table.insert",
   "list.outdent",
   "list.indent",
   "list.move.up",
@@ -596,7 +638,7 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
         const c = command(id);
         buttons[id] = { on: c.checked?.(ctx), enabled: isEnabled(c, ctx) };
       }
-      return { buttons, priority: currentItemPriority(e.state), item: currentItemType(e.state) };
+      return { buttons, priority: currentItemPriority(e.state), item: currentItemType(e.state), table: tableAt(e.state)?.pos ?? null };
     },
   });
   // On a phone the buttons can be wider than the screen: fade the edge that has more to scroll to.
@@ -656,6 +698,22 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
           </button>
         </Tip>
       )}
+      {/* In a table, its options (rows, columns, header); elsewhere, Insert Table. */}
+      {s.table === null ? (
+        !s.item && btn("table.insert", <I.Table />, "hide-narrow")
+      ) : (
+        <Tip label="Table Options">
+          <button
+            className="cap-btn active"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => onFlagMenu({ pos: s.table!, anchor: e.currentTarget.getBoundingClientRect() })}
+            aria-label="Table options"
+            aria-haspopup="menu"
+          >
+            <I.Table />
+          </button>
+        </Tip>
+      )}
       {s.item && (
         <>
           <span className="cap-sep" aria-hidden="true" />
@@ -682,6 +740,194 @@ const FLAGS: { p: Priority; label: string }[] = [
 ];
 const withKeys = (label: string, keys?: string) => (keys ? `${label} (${keys})` : label);
 
+/** With several lines selected and a menu opened on one of them, all of them; otherwise none. */
+function menuLines(editor: TEditor, pos: number): number[] {
+  const { state } = editor;
+  const lines = selectedLines(state);
+  const node = state.doc.nodeAt(pos);
+  if (!node || !lines.length) return [];
+  const { from, to } = state.selection;
+  return pos < to && pos + node.nodeSize > from ? lines : [];
+}
+
+/** The items a menu opened at `pos` acts on together, if several: the picked ones, or a selection's lines. */
+function groupAt(editor: TEditor, pos: number): { lines: number[]; picking: boolean } | null {
+  const { active, picks } = pickState(editor.state);
+  if (active && picks.length > 1 && picks.includes(pos)) return { lines: picks, picking: true };
+  const lines = menuLines(editor, pos);
+  return lines.length ? { lines, picking: false } : null;
+}
+
+/**
+ * Options for several lines at once, from the grip (or right-click) of one of them: the picked items
+ * (Select Multiple), or the lines a selection spans. Flag, highlight, nest, move out, change kind or
+ * delete them all. Dragging the grip moves them together.
+ */
+function GroupMenu({
+  editor,
+  anchor,
+  lines,
+  picking,
+  onClose,
+}: MenuState & { editor: TEditor; lines: number[]; picking: boolean; onClose: () => void }) {
+  const { ref, style } = usePopup(anchor, onClose, editor);
+  const doc = editor.state.doc;
+  const items = lines.filter((p) => ITEM_TYPES.has(doc.nodeAt(p)?.type.name ?? ""));
+  const flags = items.map((p) => (doc.nodeAt(p)!.attrs.priority as Priority | null) ?? null);
+  const shared = flags.length && flags.every((f) => f === flags[0]) ? flags[0] : undefined;
+  const kinds = new Set(items.map((p) => doc.nodeAt(p)!.type.name));
+  const lit = linesHighlighted(doc, lines);
+  const act = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
+  const ch = () => editor.chain().focus(undefined, { scrollIntoView: false });
+  const onlyItems = items.length === lines.length;
+  const what = onlyItems ? `${lines.length} items` : `${lines.length} lines`;
+
+  return (
+    <div className="item-menu editor-popup" ref={ref} style={style} role="menu" aria-label={`Options for ${what}`}>
+      <div className="menu-caption">{what} selected</div>
+      {items.length > 0 && (
+        <div className="flag-row">
+          {FLAGS.map(({ p, label }) => (
+            <button
+              key={p}
+              className={`flag-swatch flag-${p}` + (shared === p ? " on" : "")}
+              onClick={act(() => ch().setItemsPriority(shared === p ? null : p, items).run())}
+              aria-label={`${label} flag on ${items.length} items`}
+              aria-pressed={shared === p}
+              title={withKeys(`${label} flag`, keysOf(`list.flag.${p}`))}
+            >
+              <I.Flag width={16} height={16} />
+            </button>
+          ))}
+          <button
+            className="flag-swatch flag-none"
+            disabled={flags.every((f) => !f)}
+            onClick={act(() => ch().setItemsPriority(null, items).run())}
+            aria-label="Clear flags"
+            title={withKeys("Clear flags", keysOf("list.flag.clear"))}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+      <button role="menuitemcheckbox" aria-checked={lit} onClick={act(() => ch().command(({ tr }) => toggleLinesHighlight(tr, lines)).run())}>
+        <span className="menu-with-swatch">
+          <i className={"highlight-swatch" + (lit ? " on" : "")} aria-hidden="true" />
+          {lit ? "Remove Highlight" : "Highlight All"}
+        </span>
+      </button>
+      {items.length > 0 && (
+        <>
+          <button role="menuitem" disabled={!editor.can().shiftItems("in", items)} onClick={act(() => ch().shiftItems("in", items).run())}>
+            Nest Under Item Above <kbd className="hide-touch">⇥</kbd>
+          </button>
+          <button role="menuitem" onClick={act(() => ch().shiftItems("out", items).run())}>
+            Move Out a Level <kbd className="hide-touch">⇧⇥</kbd>
+          </button>
+          {kinds.has("listItem") && (
+            <button role="menuitem" onClick={act(() => ch().setItemsKind("task", items).run())}>
+              Turn into Checkboxes
+            </button>
+          )}
+          {kinds.has("taskItem") && (
+            <button role="menuitem" onClick={act(() => ch().setItemsKind("bullet", items).run())}>
+              Turn into Bullets
+            </button>
+          )}
+        </>
+      )}
+      {picking ? (
+        <button role="menuitem" onClick={act(() => editor.view.dispatch(setPicks(editor.state.tr, false)))}>
+          Done Selecting
+        </button>
+      ) : (
+        items.length > 1 && (
+          <button role="menuitem" onClick={act(() => editor.view.dispatch(setPicks(editor.state.tr, true, items)))}>
+            <span className="menu-with-swatch">
+              <i className="ms-swatch on" aria-hidden="true" />
+              Select These Items
+            </span>
+          </button>
+        )
+      )}
+      {items.length > 0 && (picking || onlyItems) && (
+        <>
+          <div className="menu-sep" role="separator" />
+          <button
+            role="menuitem"
+            className="danger"
+            onClick={act(() => {
+              ch()
+                .deleteItems(items)
+                .command(({ tr }) => {
+                  setPicks(tr, false);
+                  return true;
+                })
+                .run();
+              haptic.warning();
+              toast(`${items.length} items deleted`, () => editor.chain().focus().undo().run());
+            })}
+          >
+            Delete {items.length} Items
+          </button>
+        </>
+      )}
+      <p className="menu-hint">
+        {picking
+          ? "Drag the grip of any selected item to move them all; they land together where you drop them."
+          : "Drag the grip to move them together. Tab and Shift-Tab nest or un-nest them all."}
+        {items.length > 0 && !onlyItems ? " Flags go on the list items." : ""}
+      </p>
+    </div>
+  );
+}
+
+/** While picking items: how many, their options, select all, and Done (or Escape). */
+function PickBar({ editor, state, onMenu }: { editor: TEditor; state: PickState; onMenu: (m: MenuState) => void }) {
+  const n = state.picks.length;
+  const done = useCallback(() => editor.view.dispatch(setPicks(editor.state.tr, false)), [editor]);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      // An open menu takes Escape first.
+      if (e.key === "Escape" && !document.querySelector(".item-menu")) done();
+    };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [done]);
+  const all = () => {
+    const picks: number[] = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (ITEM_TYPES.has(node.type.name)) picks.push(pos);
+      return true;
+    });
+    editor.view.dispatch(setPicks(editor.state.tr, true, picks));
+  };
+  return (
+    <div className="capsule pick-bar" role="toolbar" aria-label="Selected items">
+      <span className="pick-count" aria-live="polite">
+        {n === 0 ? "Tick the items to select" : `${n} ${n === 1 ? "item" : "items"} selected`}
+      </span>
+      <button
+        className="cap-btn pick-text"
+        disabled={n === 0}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => onMenu({ pos: state.picks[0], anchor: e.currentTarget.getBoundingClientRect() })}
+      >
+        Options
+      </button>
+      <button className="cap-btn pick-text" onMouseDown={(e) => e.preventDefault()} onClick={all}>
+        All
+      </button>
+      <button className="cap-btn pick-text pick-done" onMouseDown={(e) => e.preventDefault()} onClick={done}>
+        Done
+      </button>
+    </div>
+  );
+}
+
 const KIND_ICONS: Record<ListKind, (p: React.SVGProps<SVGSVGElement>) => React.ReactElement> = {
   bullets: I.ListIcon,
   numbered: I.NumberedList,
@@ -696,6 +942,7 @@ const KIND_ICONS: Record<ListKind, (p: React.SVGProps<SVGSVGElement>) => React.R
  */
 function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
   const { ref, style } = usePopup(anchor, onClose, editor);
+  const [sorting, setSorting] = useState(false);
 
   const node = editor.state.doc.nodeAt(pos);
   const item = node ? findItem(editor.state.doc, 0, pos) : null;
@@ -711,6 +958,56 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
     fn();
   };
   const ch = () => editor.chain().focus();
+  const auto = listAutoSort(item.list);
+  // A list kept in an order of its own (not just by flag) can't be rearranged by hand.
+  const fixed = !!auto && auto !== "priority";
+
+  if (sorting) {
+    const last = item.list.attrs.sortBy as string | null;
+    return (
+      <div className="item-menu editor-popup" ref={ref} style={style} role="menu" aria-label="Sort list">
+        <button role="menuitem" className="menu-back" onClick={() => setSorting(false)}>
+          <span className="menu-with-swatch">
+            <I.Chevron width={16} height={16} style={{ transform: "rotate(90deg)" }} />
+            Sort List
+          </span>
+        </button>
+        <button
+          role="menuitemcheckbox"
+          aria-checked={!!auto}
+          onClick={act(() => ch().setListAutoSort(!auto, pos).run())}
+          title="Keep this list in order as items are added, edited, flagged or checked"
+        >
+          Keep Sorted
+          <i className={"switch" + (auto ? " on" : "")} aria-hidden="true" />
+        </button>
+        <div className="menu-caption">{auto ? "Keep sorted by" : "Sort once by"}</div>
+        {SORT_MODES.map(({ mode, label }) => {
+          const on = auto ? auto === mode : last === mode;
+          return (
+            <button
+              key={mode}
+              role={auto ? "menuitemradio" : "menuitem"}
+              aria-checked={auto ? on : undefined}
+              onClick={act(() => (auto ? ch().setListAutoSort(true, pos, mode).run() : ch().sortList(mode, pos).run()))}
+            >
+              {label}
+              {on && <I.Check className="menu-check" width={16} height={16} />}
+            </button>
+          );
+        })}
+        {!auto && (
+          <button role="menuitem" disabled={!editor.can().reverseList(pos)} onClick={act(() => ch().reverseList(pos).run())}>
+            Reverse Order
+          </button>
+        )}
+        <p className="menu-hint">
+          Flagged items stay on top{settings.get().sinkChecked ? " and checked items at the bottom" : ""}; the rest sort
+          within. Sub-items move with their item.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="item-menu editor-popup" ref={ref} style={style} role="menu" aria-label="Item options">
@@ -772,7 +1069,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       )}
       <button
         role="menuitem"
-        disabled={!editor.can().moveListItem("top", pos)}
+        disabled={fixed || !editor.can().moveListItem("top", pos)}
         data-command="list.move.top"
         onClick={act(() => ch().moveListItem("top", pos).run())}
       >
@@ -780,11 +1077,31 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       </button>
       <button
         role="menuitem"
-        disabled={!editor.can().moveListItem("bottom", pos)}
+        disabled={fixed || !editor.can().moveListItem("bottom", pos)}
         data-command="list.move.bottom"
         onClick={act(() => ch().moveListItem("bottom", pos).run())}
       >
         Move to Bottom <kbd className="hide-touch">{keysOf("list.move.bottom")}</kbd>
+      </button>
+      <button role="menuitem" disabled={!editor.can().indentItem(pos)} data-command="list.indent" onClick={act(() => ch().indentItem(pos).run())}>
+        Nest Under Item Above <kbd className="hide-touch">⇥</kbd>
+      </button>
+      <button role="menuitem" disabled={!editor.can().outdentListItem(pos)} data-command="list.outdent" onClick={act(() => ch().outdentListItem(pos).run())}>
+        Move Out a Level <kbd className="hide-touch">⇧⇥</kbd>
+      </button>
+      <button
+        role="menuitem"
+        data-command="list.itemKind"
+        onClick={act(() => ch().setItemKind(node.type.name === "taskItem" ? "bullet" : "task", pos).run())}
+      >
+        {node.type.name === "taskItem" ? "Turn into Bullet" : "Turn into Checkbox"}
+      </button>
+      <button role="menuitem" aria-haspopup="menu" onClick={() => setSorting(true)}>
+        Sort List…
+        <span className="menu-sort-state">
+          {auto ? `Auto · ${SORT_MODES.find((m) => m.mode === auto)?.label}` : ""}
+          <I.Chevron width={14} height={14} style={{ transform: "rotate(-90deg)" }} />
+        </span>
       </button>
       <button
         role="menuitem"
@@ -797,6 +1114,7 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       >
         Duplicate Item
       </button>
+      <SelectMultipleButton editor={editor} pos={pos} onClose={onClose} />
       <button
         role="menuitem"
         className="hide-touch"
@@ -842,9 +1160,30 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       <p className="menu-hint">
         Drag the handle to reorder ·{" "}
         <span className="hide-touch">{keysOf("list.move.up")?.slice(0, -1)}↑/↓ moves one place · </span>type <code>!!!</code>,{" "}
-        <code>!!</code> or <code>!</code> at the start of an item to flag it
+        <code>!!</code> or <code>!</code> at the start of an item to flag it, <code>-</code> or <code>[ ]</code> to
+        make it a bullet or a checkbox
       </p>
     </div>
+  );
+}
+
+/** Starts picking several items with this one, or adds it to (or takes it out of) the picked ones. */
+function SelectMultipleButton({ editor, pos, onClose }: { editor: TEditor; pos: number; onClose: () => void }) {
+  const { active, picks } = pickState(editor.state);
+  const picked = picks.includes(pos);
+  return (
+    <button
+      role="menuitem"
+      onClick={() => {
+        onClose();
+        editor.view.dispatch(togglePick(editor.state, pos));
+      }}
+    >
+      <span className="menu-with-swatch">
+        <i className={"ms-swatch" + (picked ? " on" : "")} aria-hidden="true" />
+        {!active ? "Select Multiple" : picked ? "Remove from Selection" : "Add to Selection"}
+      </span>
+    </button>
   );
 }
 
@@ -886,7 +1225,7 @@ function ReminderMenu({ noteId, remindAt, anchor, onClose }: { noteId: string; r
     if (isNative && !(await ensureNotificationPermission())) {
       void confirmDialog({
         title: "Notifications are off",
-        message: "To get reminders, turn on notifications for Quill Notes in the iPhone's Settings app.",
+        message: "To get reminders, turn on notifications for ProperNotes in the iPhone's Settings app.",
         confirmLabel: "OK",
       });
     }
@@ -941,4 +1280,18 @@ function ReminderMenu({ noteId, remindAt, anchor, onClose }: { noteId: string; r
       {!isNative && <p className="menu-hint">Reminders appear as notifications on your iPhone.</p>}
     </Menu>
   );
+}
+
+/** Takes a template's {{cursor}} out of a new note and puts the cursor there. False if there's none. */
+function placeCursorMark(editor: TEditor): boolean {
+  let at = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (at >= 0) return false;
+    if (node.isText && node.text!.includes(CURSOR)) at = pos + node.text!.indexOf(CURSOR);
+  });
+  if (at < 0) return false;
+  editor.view.dispatch(editor.state.tr.delete(at, at + CURSOR.length).setMeta("addToHistory", false));
+  editor.view.focus();
+  editor.commands.setTextSelection(at);
+  return true;
 }

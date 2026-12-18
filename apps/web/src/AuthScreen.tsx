@@ -58,7 +58,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
     try {
       if (mode === "forgot") {
         await requestPasswordReset(server, email);
-        setNotice(`If ${email.trim()} belongs to a Quill account with a verified email, a 6-digit code is on its way.`);
+        setNotice(`If ${email.trim()} belongs to a ProperNotes account with a verified email, a 6-digit code is on its way.`);
         setCode("");
         setPassword("");
         setMode("reset");
@@ -101,7 +101,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
     // Carry a typed email address over to the reset form.
     if (m === "forgot" && username.includes("@")) setEmail(username.trim());
   };
-  const title = { login: "Sign in to Quill", signup: "Create your account", forgot: "Reset your password", reset: "Enter your code" }[mode];
+  const title = { login: "Sign in to ProperNotes", signup: "Create your account", forgot: "Reset your password", reset: "Enter your code" }[mode];
   const button = {
     login: busy === "form" ? "Signing in…" : "Sign In",
     signup: busy === "form" ? "Creating account…" : "Create Account",
@@ -243,7 +243,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
             <input
               value={server}
               onChange={(e) => setServer(e.target.value)}
-              placeholder="https://quill-notes.onrender.com"
+              placeholder="https://app.propernotes.app"
               inputMode="url"
               autoCapitalize="none"
               autoCorrect="off"
@@ -279,7 +279,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
 
         {allowSignups && (mode === "login" || signup) && (
           <p className="auth-switch">
-            {signup ? "Already have an account?" : "New to Quill?"}{" "}
+            {signup ? "Already have an account?" : "New to ProperNotes?"}{" "}
             <button
               type="button"
               className="link-btn"

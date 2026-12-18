@@ -1,10 +1,10 @@
-// Quill Notes for Mac: an Electron window around the same web app the browser and iPhone use.
+// ProperNotes for Mac: an Electron window around the same web app the browser and iPhone use.
 //
 // The bundled web app (./web, built by `npm run build:desktop -w @quill/web`) is served from a
 // private app://quill origin, so notes saved offline (IndexedDB) and settings (localStorage)
 // survive restarts. Set QUILL_DEV_URL to load the Vite dev server instead, for live reload, and
 // QUILL_USER_DATA to keep notes and settings in another folder (for tests).
-const { app, BrowserWindow, Menu, ipcMain, protocol, net, shell, screen } = require("electron");
+const { app, BrowserWindow, Menu, globalShortcut, ipcMain, protocol, net, shell, screen } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
@@ -17,9 +17,13 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 
-// Keep the dev build's notes apart from the installed app's, like the iOS live mode does.
+// Saved notes and settings live in ~/Library/Application Support/@quill/desktop: Electron's default,
+// named after this package's "name" (not the app's display name). Pin it, so renaming the app or the
+// package never starts it with no offline notes and signed out.
+// The dev build keeps its notes apart from the installed app's, like the iOS live mode does, and a test
+// run can put them anywhere with QUILL_USER_DATA.
 if (process.env.QUILL_USER_DATA) app.setPath("userData", process.env.QUILL_USER_DATA);
-else if (DEV_URL) app.setPath("userData", path.join(app.getPath("appData"), "Quill Notes (Dev)"));
+else app.setPath("userData", path.join(app.getPath("appData"), DEV_URL ? "Quill Notes (Dev)" : "@quill/desktop"));
 
 // ---- window size and position, remembered between launches ----
 const stateFile = () => path.join(app.getPath("userData"), "window-state.json");
@@ -48,7 +52,7 @@ function createWindow() {
     ...bounds,
     minWidth: 380,
     minHeight: 420,
-    title: "Quill Notes",
+    title: "ProperNotes",
     // No title bar: the traffic lights sit over the sidebar, which lets the desktop show through a
     // little (the page makes room for them and paints everything else: apps/web/src/styles.css).
     ...(process.platform === "darwin"
@@ -68,7 +72,13 @@ function createWindow() {
   win.on("close", () => saveBounds(win));
   win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
 
-  // Links to other sites open in the default browser, never inside the app.
+  loadPage(win);
+  mainWindow = win;
+  return win;
+}
+
+/** Loads the web app (`hash`: which page of it), with links to other sites opening in the default browser. */
+function loadPage(win, hash = "") {
   const isOwn = (url) => url.startsWith(APP_URL) || (DEV_URL && url.startsWith(DEV_URL));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:|^mailto:/.test(url)) void shell.openExternal(url);
@@ -80,15 +90,113 @@ function createWindow() {
       if (/^https?:|^mailto:/.test(url)) void shell.openExternal(url);
     }
   });
-
+  const url = (DEV_URL || APP_URL) + hash;
   // In live mode the dev server may still be starting: keep trying until it answers.
-  if (DEV_URL) win.webContents.on("did-fail-load", (_e, _code, _desc, url, isMainFrame) => {
-    if (isMainFrame && url.startsWith(DEV_URL)) setTimeout(() => !win.isDestroyed() && void win.loadURL(DEV_URL), 500);
+  if (DEV_URL) win.webContents.on("did-fail-load", (_e, _code, _desc, failed, isMainFrame) => {
+    if (isMainFrame && failed.startsWith(DEV_URL)) setTimeout(() => !win.isDestroyed() && void win.loadURL(url), 500);
   });
-  void win.loadURL(DEV_URL || APP_URL);
-  mainWindow = win;
+  void win.loadURL(url);
+}
+
+// ---- Quick Note ----------------------------------------------------------------------------
+// A shortcut that works in any app (⌃⌥⌘N unless changed in Settings) opens a small window over everything,
+// to jot a note without leaving what you're doing (docs/ux-plan.md, Phase 7d). It's the web app's
+// #quick-note page, in the same session as the main window, so the note it adds is in the list there at
+// once. Closing it only hides it: what was typed is still there next time.
+
+/** The shortcuts Settings offers. Each must be free in the app itself (⌥⇧⌘N is New Folder). */
+const QUICK_NOTE_KEYS = ["Control+Alt+Command+N", "Control+Alt+N", "Control+Command+N", "Control+Alt+Space"];
+const quickNoteFile = () => path.join(app.getPath("userData"), "quick-note.json");
+let quickNoteWindow = null;
+/** The shortcut chosen (null: off), and whether it's working (another app may have it). */
+let quickNote = { keys: QUICK_NOTE_KEYS[0], active: false };
+let quitting = false;
+
+function showQuickNote() {
+  const win = quickNoteWindow && !quickNoteWindow.isDestroyed() ? quickNoteWindow : createQuickNoteWindow();
+  if (!win.isVisible()) placeQuickNote(win);
+  if (win.webContents.isLoading()) win.once("ready-to-show", () => win.show());
+  else win.show();
+  win.focus();
+}
+
+/** Near the top of the screen the pointer is on, where a new window would go. */
+function placeQuickNote(win) {
+  const { workArea: w } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const [width, height] = win.getSize();
+  win.setPosition(Math.round(w.x + (w.width - width) / 2), Math.round(w.y + w.height * 0.16));
+}
+
+function createQuickNoteWindow() {
+  const mac = process.platform === "darwin";
+  const win = new BrowserWindow({
+    width: 480,
+    height: 320,
+    minWidth: 340,
+    minHeight: 220,
+    title: "Quick Note",
+    // A panel floats over other apps, full-screen ones too, and takes typing without bringing the
+    // app's other windows forward.
+    ...(mac ? { type: "panel", titleBarStyle: "hidden", vibrancy: "popover", backgroundColor: "#00000000" } : { backgroundColor: "#fffdf8" }),
+    alwaysOnTop: true,
+    fullscreenable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    show: false,
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, preload: path.join(__dirname, "preload.cjs") },
+  });
+  if (mac) win.setWindowButtonVisibility(false);
+  win.setAlwaysOnTop(true, "floating");
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  win.on("close", (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    win.hide();
+  });
+  win.on("closed", () => { if (quickNoteWindow === win) quickNoteWindow = null; });
+  loadPage(win, "#quick-note");
+  quickNoteWindow = win;
   return win;
 }
+
+function loadQuickNoteKeys() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(quickNoteFile(), "utf8")).keys;
+    if (saved === null || QUICK_NOTE_KEYS.includes(saved)) return saved;
+  } catch { /* first launch */ }
+  return QUICK_NOTE_KEYS[0];
+}
+
+/** Turns the shortcut on (or off, with null), in place of the one before. */
+function setQuickNoteKeys(keys) {
+  if (quickNote.active && quickNote.keys) globalShortcut.unregister(quickNote.keys);
+  let active = false;
+  if (keys) {
+    try {
+      active = globalShortcut.register(keys, showQuickNote);
+    } catch (err) {
+      console.error("Couldn't set the Quick Note shortcut", err);
+    }
+  }
+  quickNote = { keys, active };
+  buildMenu(menuModels.get(BrowserWindow.getFocusedWindow()?.webContents.id));
+}
+
+ipcMain.handle("quill:quickNote", () => ({ ...quickNote, choices: QUICK_NOTE_KEYS }));
+// Esc, or a note just added: out of the way, kept for next time (a page's window.close() would destroy it).
+ipcMain.on("quill:quickNote:hide", (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win && win === quickNoteWindow) win.hide();
+});
+ipcMain.handle("quill:quickNote:set", (_event, keys) => {
+  if (keys !== null && !QUICK_NOTE_KEYS.includes(keys)) return { ...quickNote, choices: QUICK_NOTE_KEYS };
+  setQuickNoteKeys(keys);
+  try {
+    fs.writeFileSync(quickNoteFile(), JSON.stringify({ keys }));
+  } catch { /* it still works until the app quits */ }
+  return { ...quickNote, choices: QUICK_NOTE_KEYS };
+});
 
 // ---- The menu bar --------------------------------------------------------------------------
 // The web app describes its menus (from its command registry: the same names and shortcuts as its ⌘K
@@ -157,6 +265,7 @@ function buildMenu(model) {
         { type: "separator" },
         // ⇧⌘N is New Folder (as in Apple Notes), so a new window has no shortcut.
         { label: "New Window", click: () => createWindow() },
+        { label: "Quick Note", ...(quickNote.active ? { accelerator: quickNote.keys } : {}), click: () => showQuickNote() },
         { role: "close" },
       ],
     },
@@ -252,15 +361,26 @@ app.whenReady().then(() => {
     console.error("No web build found. Run `npm run desktop` from the repo root (it builds the web app first).");
   }
 
-  buildMenu();
+  setQuickNoteKeys(loadQuickNoteKeys());
   createWindow();
+  app.dock?.setMenu(Menu.buildFromTemplate([
+    { label: "New Window", click: () => createWindow() },
+    { label: "Quick Note", click: () => showQuickNote() },
+  ]));
 
-  // Clicking the Dock icon with no windows open brings one back, as Mac apps do.
+  // Clicking the Dock icon with no windows open brings one back, as Mac apps do (the Quick Note doesn't count).
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!BrowserWindow.getAllWindows().some((w) => w !== quickNoteWindow)) createWindow();
   });
 });
+
+app.on("before-quit", () => { quitting = true; });
+app.on("will-quit", () => globalShortcut.unregisterAll());
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
+// Elsewhere the app quits with its last window, the hidden Quick Note aside.
+if (process.platform !== "darwin") app.on("browser-window-created", (_event, win) => win.on("closed", () => {
+  if (!BrowserWindow.getAllWindows().some((w) => w !== quickNoteWindow && !w.isDestroyed())) app.quit();
+}));

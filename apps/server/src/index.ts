@@ -55,12 +55,13 @@ const app = createApp({
   pushSender: apns ? new ApnsSender(apns) : undefined,
   apple,
   mailer,
+  mcpLog: (line) => console.log(line),
 });
 
 app.listen(PORT, () => {
   const users = db.userCount();
   console.log(`
-  Quill Notes server running at ${PUBLIC_URL}
+  ProperNotes server running at ${PUBLIC_URL}
     Accounts: ${users}${users === 0 ? " (open the app and create the first account; it takes ownership of existing notes)" : ""}
     Sign-ups: ${ALLOW_SIGNUPS ? "open" : "closed"}
     Push: ${apns ? `APNs ${apns.production ? "production" : "sandbox"} (${apns.bundleId})` : "off (set APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY_PATH or APNS_KEY)"}

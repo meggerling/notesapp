@@ -28,6 +28,7 @@ export interface Counts {
   today: number;
   assistants: number;
   unread: number;
+  templates: number;
   folders: Record<string, number>;
 }
 
@@ -225,6 +226,7 @@ export function Sidebar(props: {
           item(tagScope(t.tag), t.tag.split("/").pop()!, <I.Hash className="tag-glyph" width={16} height={16} />, count(t.count), { tag: t }),
         )}
       <li className="folder-gap" aria-hidden="true" />
+      {item("templates", "Templates", <I.Template width={18} height={18} />, count(counts.templates))}
       {item("trash", "Trash", <I.Trash width={18} height={18} />, count(counts.trash))}
     </ul>
   );
@@ -233,8 +235,10 @@ export function Sidebar(props: {
     <nav className="sidebar" aria-label="Folders">
       <header className="sidebar-header">
         <h1 className="brand">
-          <I.NibMark className="brand-mark" width={26} height={26} />
-          Quill
+          <I.BookMark className="brand-mark" width={26} height={26} />
+          <span>
+            Proper<span className="brand-accent">Notes</span>
+          </span>
         </h1>
         <Tip label="New Folder" keys={keysOf("folder.new")}>
           <button className="icon-btn" aria-label="New folder" data-command="folder.new" onClick={() => setNaming(true)}>

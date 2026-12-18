@@ -159,6 +159,28 @@ export const Pages = (p: SVGProps<SVGSVGElement>) => (
     <path d="M8.5 3.5H17a2 2 0 0 1 2 2V16" />
   </svg>
 );
+export const Table = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="M3.5 9.5h17M3.5 14.5h17M10 9.5v10" />
+  </svg>
+);
+/** Several notes as cards (the note list's gallery). */
+export const Gallery = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <rect x="4" y="4" width="7" height="7" rx="1.8" />
+    <rect x="13" y="4" width="7" height="7" rx="1.8" />
+    <rect x="4" y="13" width="7" height="7" rx="1.8" />
+    <rect x="13" y="13" width="7" height="7" rx="1.8" />
+  </svg>
+);
+/** A note to start new notes from. */
+export const Template = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M7 3.5h7.5L19 8v11a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1-1.5Z" strokeDasharray="2.6 2.2" />
+    <path d="M9.5 12.5h5M9.5 16h3.5" />
+  </svg>
+);
 /** Marks what an AI assistant wrote. */
 export const Spark = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
@@ -191,15 +213,25 @@ export const Sync = (p: SVGProps<SVGSVGElement>) => (
     <path d="M18 3v4h-4M6 21v-4h4" />
   </svg>
 );
-/** The app's mark: a paper-white nib on ultramarine, as in the app icon. */
-export const NibMark = (p: SVGProps<SVGSVGElement>) => (
-  <svg width={24} height={24} viewBox="0 0 512 512" aria-hidden="true" {...p}>
-    <rect width="512" height="512" rx="112" fill="#2d47d6" />
-    <g transform="rotate(38 256 256)">
-      <path d="M196 128q0-12 12-12h96q12 0 12 12v86c0 66-32 126-60 210-28-84-60-144-60-210Z" fill="#f8f7f2" />
-      <path d="M256 404V268" stroke="#2d47d6" strokeWidth="14" strokeLinecap="round" />
-      <circle cx="256" cy="250" r="21" fill="#2d47d6" />
+/**
+ * The app's mark: the ProperNotes notebook (navy leather, gold P, teal band, coral ribbon), as in the
+ * app icon. Its outline follows --mark-edge, so it can take a light edge on the dark sidebar.
+ */
+export const BookMark = (p: SVGProps<SVGSVGElement>) => (
+  <svg width={24} height={24} viewBox="0 0 64 64" aria-hidden="true" {...p}>
+    <g stroke="var(--mark-edge, #132630)">
+      <rect x="20" y="6" width="38" height="52" rx="6" fill="#FCECCF" strokeWidth="3" />
+      <path d="M27 54h6v8l-3-2.4-3 2.4z" fill="#EA6949" strokeWidth="2" strokeLinejoin="round" />
+      <rect x="5" y="4" width="47" height="54" rx="7" fill="#1A2F38" strokeWidth="3" />
     </g>
+    <rect x="5" y="4" width="6" height="54" rx="4" fill="#253D47" />
+    <path
+      fillRule="evenodd"
+      fill="#E9B949"
+      d="M545 392H702C772 392 808 430 808 490C808 552 767 592 700 592H656V688C656 700 664 702 692 704V722H545V704C578 702 586 700 586 688V426C586 414 578 412 545 410ZM656 420V564H690C730 564 744 532 744 490C744 446 728 420 690 420Z"
+      transform="translate(-31.5 -26.5) scale(.088)"
+    />
+    <rect x="43" y="2.5" width="5" height="57" rx="2" fill="#387B82" stroke="var(--mark-edge, #132630)" strokeWidth="2" />
   </svg>
 );
 export const Forward = (p: SVGProps<SVGSVGElement>) => (

@@ -1,0 +1,55 @@
+/* ProperNotes design tokens. Same family as ProperCal (propercal.app/static/tokens.css):
+   identical paper, ink, type, shape and depth; only the product accent differs
+   (ProperCal = forest green, ProperNotes = deep teal). */
+:root {
+  /* color */
+  --bg: #F4F0E6;
+  --surface: #FFFDF8;
+  --paper: #FFFFFF;
+  --ink: #1E1B16;
+  --muted: #6B655A;
+  --line: #E2DACB;
+  --accent: #2C6870;       /* ProperNotes teal; 5.5:1 on --bg */
+  --accent-deep: #1F4F55;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #DCEBEC;
+  --pin: #E0553A;          /* coral: flags, ribbon, "busy" */
+  --pin-soft: #FBE3DC;
+  --gold: #E9B949;
+  --saffron: #B97C06;
+  --jade: #23935F;
+
+  /* the leather book (logo + app sidebar) */
+  --leather: #1A2F38;
+  --leather-edge: #132630;
+  --leather-hi: #253D47;
+  --on-leather: #F1ECE1;
+  --on-leather-muted: #9FB0B5;
+
+  /* depth */
+  --shadow: 0 1px 0 rgba(30, 27, 22, .04), 0 8px 24px -12px rgba(30, 27, 22, .18);
+  --shadow-sm: 0 1px 0 rgba(30, 27, 22, .04), 0 6px 16px -10px rgba(30, 27, 22, .25);
+  --shadow-lg: 0 1px 0 rgba(30, 27, 22, .04), 0 18px 40px -22px rgba(30, 27, 22, .35);
+
+  /* type */
+  --display: "Fraunces", Georgia, "Times New Roman", serif;
+  --text: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+
+  /* shape */
+  --radius: 14px;
+  --radius-ctl: 10px;
+
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17150F; --surface: #211E17; --paper: #1B1913; --ink: #F1ECE1; --muted: #A79F90; --line: #37322A;
+    --accent: #6CC3C9; --accent-deep: #9AD9DD; --accent-ink: #0C1A1B; --accent-soft: #1C3638;
+    --pin: #F07457; --pin-soft: #3A221B; --gold: #E9B949; --saffron: #F4B740; --jade: #4CC98A;
+    --leather: #0F1C22; --leather-edge: #FFFDF8; --leather-hi: #1A2B33;
+    --shadow: 0 1px 0 rgba(0,0,0,.3), 0 12px 28px -14px rgba(0,0,0,.7);
+    --shadow-sm: 0 1px 0 rgba(0,0,0,.3), 0 8px 18px -10px rgba(0,0,0,.7);
+    --shadow-lg: 0 1px 0 rgba(0,0,0,.3), 0 22px 44px -22px rgba(0,0,0,.8);
+    color-scheme: dark;
+  }
+}

@@ -1,16 +1,16 @@
-# Quill Notes — UX, Design System & Interaction Plan
+# ProperNotes — UX, Design System & Interaction Plan
 
 _December 2026. Scope: the web app (`apps/web`), which is also the iPhone app (Capacitor) and the Mac app (Electron)._
 
 ## Summary
 
-Quill's foundations (offline-first sync, three-pane structure, list flags with auto-sort) are strong, and the
+ProperNotes' foundations (offline-first sync, three-pane structure, list flags with auto-sort) are strong, and the
 redesign has given it its own look, its own dialogs and menus, Undo toasts and a ⌘K command bar. What still holds
 it back is interaction: **almost no app-level keyboard shortcuts**, several shortcuts that collide or steal standard
 text keys, no keyboard or touch power in the note list, list management that stops at check/flag/drag, and checked
 items that still "teleport" when the list re-sorts.
 
-The plan, in one paragraph: build a small design system (**"Quill UI"**) on **Base UI** primitives,
+The plan, in one paragraph: build a small design system (**"ProperNotes UI"**) on **Base UI** primitives,
 **Motion** for animation and the redesign's **CSS design tokens**, drive everything from **one command
 registry** so every action has a button, a shortcut, a menu entry and a command-palette entry, adopt **Apple
 Notes' keyboard map** as the baseline (with browser-safe variants on the web), make **lists the fastest thing in
@@ -26,14 +26,16 @@ fix the worst problems immediately. See [§8](#8-roadmap).
 | Plan | Covers | Relationship to this one |
 |---|---|---|
 | [roadmap.md](roadmap.md) | Product scope: data safety, CRDT note bodies, capture, AI, import, sharing | This plan details its "feels native", "writing feels great" and keyboard items. Its CRDT decision constrains list sorting (see §12). |
-| [redesign/plan.md](redesign/plan.md) | Visual identity: ink palette, Paper/Midnight themes, Fraunces titles, Quill's own wording, new checkbox and flag styling | **Complementary.** That plan decides how Quill *looks*; this one decides how it *behaves* and how components are built. Its tokens slot into the token roles in §4.3. Its "Feel" phase (own menus and dialogs, Undo toast, format bar above the keyboard) and "⌘K command bar" are the same work as this plan's Phases 0–2: build them once, on the components and command registry described here. |
+| [redesign/plan.md](redesign/plan.md) | Visual identity: ink palette, Paper/Midnight themes, Fraunces titles, ProperNotes' own wording, new checkbox and flag styling | **Complementary.** That plan decides how ProperNotes *looks*; this one decides how it *behaves* and how components are built. Its tokens slot into the token roles in §4.3. Its "Feel" phase (own menus and dialogs, Undo toast, format bar above the keyboard) and "⌘K command bar" are the same work as this plan's Phases 0–2: build them once, on the components and command registry described here. |
 
 Where the plans differ, this one defers to the redesign on **visual values and wording** (palette, fonts,
 labels like "Everything" and "Trash", flag tabs instead of dots) and to the roadmap on **data and sync**.
 
 ### Decisions (Dec 15, 2026)
 
-1. **Visual direction: the redesign** (Paper/Midnight, ultramarine, deep-ink cover, Fraunces titles).
+1. **Visual direction: the redesign** (Paper/Midnight, ultramarine, deep-ink cover, Fraunces titles). Since
+   the ProperNotes rebrand on main (merged Dec 16, 2026), the same tokens carry its colours instead: warm paper,
+   a deep-teal accent and a navy-leather cover (`apps/web/src/ui/tokens.css`).
 2. **Component library: Base UI.**
 3. **Flags stay on ⌥⌘1/2/3/0**; text styles move to Apple's ⇧⌘T/H/J/B.
 4. **Single-key shortcuts on by default** (list or sidebar focused only, with an off switch in Settings).
@@ -44,7 +46,7 @@ The audit in §1 was written before the redesign merged. It has since closed sev
 
 | Audit gap | Status |
 |---|---|
-| 4. Browser `prompt()`/`confirm()` and native selects | **Done.** `ui.tsx` has Quill's own `confirmDialog()`, `Menu` and inline folder naming. |
+| 4. Browser `prompt()`/`confirm()` and native selects | **Done.** `ui.tsx` has ProperNotes' own `confirmDialog()`, `Menu` and inline folder naming. |
 | 5. No undo for delete | **Done** for trash, move and folder delete (`toast(message, undo)`). |
 | 8. Format bar behind the iPhone keyboard | **Done in CSS** (`useKeyboardInset` + `--kb`); confirm on a device. Handle size/edge and haptics remain. |
 | 9. Contrast | **Done.** The redesign palette passes 4.5:1. |
@@ -59,7 +61,7 @@ hand-built `ui.tsx` and `CommandBar.tsx` onto Base UI and one command registry w
 
 ---
 
-## 1. Where Quill is today
+## 1. Where ProperNotes is today
 
 ### Keep (already good)
 
@@ -97,11 +99,11 @@ Four research passes covered Apple Notes (macOS/iOS 27), Bear 2, Craft, Evernote
 Google Keep, Todoist, OneNote, UpNote, Linear, Things 3, Superhuman, Raycast, Apple's Human Interface Guidelines
 and current animation practice. Sources are listed in [§13](#13-sources).
 
-### 2.1 What Quill borrows from each
+### 2.1 What ProperNotes borrows from each
 
-| App | Known for | What Quill takes |
+| App | Known for | What ProperNotes takes |
 |---|---|---|
-| **Apple Notes** | The baseline Quill imitates | Its **Mac keymap** (⇧⌘L checklist, ⇧⌘U check item, ⌃⌘↑/↓ move item, ⇧⌘T/H/J/B styles). Checklist menu: **Check All, Uncheck All, Delete Checked, sort checked**. **⌘-click a checkbox to toggle all.** iPhone: **swipe an item right/left to indent/outdent**, swipe a note right to pin and left to delete, long-press menus, a scrollable format strip above the keyboard. Collapsible sections under headings, highlight colors, `>>` note links, tags + Smart Folders, list sort options (edited/created/title, group by date). |
+| **Apple Notes** | The baseline ProperNotes imitates | Its **Mac keymap** (⇧⌘L checklist, ⇧⌘U check item, ⌃⌘↑/↓ move item, ⇧⌘T/H/J/B styles). Checklist menu: **Check All, Uncheck All, Delete Checked, sort checked**. **⌘-click a checkbox to toggle all.** iPhone: **swipe an item right/left to indent/outdent**, swipe a note right to pin and left to delete, long-press menus, a scrollable format strip above the keyboard. Collapsible sections under headings, highlight colors, `>>` note links, tags + Smart Folders, list sort options (edited/created/title, group by date). |
 | **Bear 2** | Typography and calm, fast UI | Live Markdown shortcuts; **a "Todo" view and per-note todo progress** in the note list; ←/→ to move between panes; ⇧⌘P pin, ⌘⌫ delete; nested `#tags`; table of contents from headings. |
 | **Craft** | Blocks, slash menu, polish | A slash menu that **converts** the current block as well as inserting new ones; **Move to top/bottom**; iPhone **swipe while editing to indent/outdent**; floating selection toolbar; `[]` / `[x]` typed to-dos. |
 | **Notion** | Blocks and slash commands | **⌘↵ toggles a to-do**; the ⋮⋮ handle menu (Turn into, Duplicate, Move, Delete); slash menu with **recently used first**; typed shortcuts (`[]`, `1.`, `>`, `---`). |
@@ -127,14 +129,14 @@ and current animation practice. Sources are listed in [§13](#13-sources).
 
 - Animating keyboard-driven or very frequent actions (switching notes, j/k). It makes the app feel slow.
 - Single-key shortcuts that fire while typing or that can't be turned off (WCAG 2.1.4).
-- Repurposing standard text shortcuts (Quill's current ⇧⌘↑/↓ does this).
+- Repurposing standard text shortcuts (ProperNotes' current ⇧⌘↑/↓ does this).
 - Commands that exist only in the palette; everything needs a visible path too.
 - Database-style pages, per-block colors everywhere, dashboard widgets, big template galleries, AI sprinkled
-  through the UI (Quill's MCP connector already covers AI well).
+  through the UI (ProperNotes' MCP connector already covers AI well).
 
 ---
 
-## 3. Design principles for Quill
+## 3. Design principles for ProperNotes
 
 1. **Every action has a click, a shortcut and a palette entry.** One registry of commands feeds all three, plus
    right-click menus, the Mac menu bar and the shortcut sheet. Nothing is keyboard-only or mouse-only; nothing is
@@ -153,7 +155,7 @@ and current animation practice. Sources are listed in [§13](#13-sources).
 
 ---
 
-## 4. Design system: "Quill UI"
+## 4. Design system: "ProperNotes UI"
 
 ### 4.1 Approach
 
@@ -161,9 +163,9 @@ A "tried and true design system" here means three proven layers, each doing one 
 
 | Layer | Choice | Job |
 |---|---|---|
-| **Conventions** | Apple Human Interface Guidelines | Layout, wording, menus, shortcuts, touch targets, motion feel. Quill is an Apple Notes–style app; HIG is the right rulebook. |
-| **Behavior** | **Base UI** primitives | Accessible, keyboard-complete, touch-aware components (menus, context menus, dialogs, popovers, tooltips, toasts, sheets). Unstyled, so they take Quill's look. |
-| **Look** | Quill's own **CSS tokens** | Colors, type, spacing, radii, elevation and motion as CSS custom properties, light and dark. |
+| **Conventions** | Apple Human Interface Guidelines | Layout, wording, menus, shortcuts, touch targets, motion feel. ProperNotes is an Apple Notes–style app; HIG is the right rulebook. |
+| **Behavior** | **Base UI** primitives | Accessible, keyboard-complete, touch-aware components (menus, context menus, dialogs, popovers, tooltips, toasts, sheets). Unstyled, so they take ProperNotes' look. |
+| **Look** | ProperNotes' own **CSS tokens** | Colors, type, spacing, radii, elevation and motion as CSS custom properties, light and dark. |
 | **Movement** | **Motion** | Layout (FLIP) animations for lists, enter/exit, springs for gestures, reduced-motion handling. |
 
 **Not adopting shadcn/ui or Tailwind.** shadcn requires Tailwind and the app is ~1,100 lines of clean plain CSS;
@@ -174,15 +176,15 @@ for structure and accessibility details.
 
 | Need | Pick | Size (gzip) | Why | Rejected |
 |---|---|---|---|---|
-| Primitives | `@base-ui/react` 1.9 (MIT) | tree-shaken per component | Has every component Quill needs, including **ContextMenu with touch long-press**, **Drawer** (iOS-style sheet with snap points and keyboard handling), **Toast with an action slot** (Undo), Toolbar, Autocomplete. Stable since 1.0 (Dec 2025), monthly releases. Styled by data-attributes, so plain CSS works. | Radix (no Drawer/Combobox; shadcn moved its default to Base UI), React Aria (excellent but no ContextMenu component, Toast unstable, heavier to restyle), Ark UI (6.0 churn) |
+| Primitives | `@base-ui/react` 1.9 (MIT) | tree-shaken per component | Has every component ProperNotes needs, including **ContextMenu with touch long-press**, **Drawer** (iOS-style sheet with snap points and keyboard handling), **Toast with an action slot** (Undo), Toolbar, Autocomplete. Stable since 1.0 (Dec 2025), monthly releases. Styled by data-attributes, so plain CSS works. | Radix (no Drawer/Combobox; shadcn moved its default to Base UI), React Aria (excellent but no ContextMenu component, Toast unstable, heavier to restyle), Ark UI (6.0 churn) |
 | Animation | `motion` 15 (MIT), via `LazyMotion` + `m` | ~5 KB + 24 KB on first animation | Layout animations for re-sorting lists, AnimatePresence for enter/exit, springs, `MotionConfig reducedMotion="user"`. | — |
 | Desktop pane transitions | React 19.3 `<ViewTransition>` | 0 | Native, cheap, good for discrete swaps on Mac/web. **Not** for iOS push/pop (can't follow a swipe-back finger). | — |
-| Command palette | Base UI `Dialog` + `Autocomplete`, Quill's own ranking | 0 extra | Quill owns the registry already; avoids a dormant dependency. | `cmdk` (no release since Mar 2025, pulls in Radix), `kbar` (own registry duplicates ours) |
+| Command palette | Base UI `Dialog` + `Autocomplete`, ProperNotes' own ranking | 0 extra | ProperNotes owns the registry already; avoids a dormant dependency. | `cmdk` (no release since Mar 2025, pulls in Radix), `kbar` (own registry duplicates ours) |
 | Toasts | Base UI `Toast` | 0 extra | Undo action; can be fired from outside React (after Dexie writes). | Sonner (fine, but a second styling system) |
 | Sheets | Base UI `Drawer` | 0 extra | Snap points, swipe to dismiss. | Vaul (marked unmaintained) |
 | Drag & drop (note list, folders) | `@dnd-kit/react` 0.5 (MIT) | ~34 KB | Pointer-event based, the same code on web/iOS/Mac; tunable touch activation; drop-into-folder targets. **0.x: pin the version.** | Pragmatic DnD (iOS behavior controlled by the system), Motion Reorder (single list only) |
-| Drag in the editor | Keep Quill's own list handle; add `@tiptap/extension-drag-handle-react` 3.35 (MIT) for other blocks | small | The custom list handle already respects flag groups. | — |
-| Shortcuts | `tinykeys` 4 (MIT) + Quill registry | ~1 KB | `$mod` (⌘/Ctrl), sequences ("g a"), scoped to elements. | react-hotkeys-hook (fine), TanStack Hotkeys (beta) |
+| Drag in the editor | Keep ProperNotes' own list handle; add `@tiptap/extension-drag-handle-react` 3.35 (MIT) for other blocks | small | The custom list handle already respects flag groups. | — |
+| Shortcuts | `tinykeys` 4 (MIT) + ProperNotes registry | ~1 KB | `$mod` (⌘/Ctrl), sequences ("g a"), scoped to elements. | react-hotkeys-hook (fine), TanStack Hotkeys (beta) |
 | Editor additions | TipTap 3.35 (all MIT): `@tiptap/suggestion` (slash menu, note links), `@tiptap/extension-details` (collapsible sections), `-highlight`, `-typography`, BubbleMenu from `@tiptap/react/menus`; later `-table`, `-image`, `-file-handler` | per extension | All free; the only paid TipTap pieces (AI, comments, their slash-menu UI kit) aren't needed. | — |
 | Long lists | `content-visibility: auto` first; `@tanstack/react-virtual` 3 if profiling demands | 0 / 12 KB | Most people have hundreds of notes, not tens of thousands. | — |
 | iOS native | `@capacitor/keyboard@8`, `@capacitor/haptics@8`, `@capacitor/status-bar@8` | — | Toolbar above the keyboard, haptics, status bar style. **Install with `@8`: npm's `latest` is now Capacitor 9.** | — |
@@ -196,7 +198,7 @@ and drop and Motion's layout features load on first use).
 **Decided: the redesign's palette.** Its color tokens already exist at the top of `styles.css` (`--paper`,
 `--desk`, `--cover`, `--surface`, `--text`, `--muted`, `--line`, `--accent`, `--on-accent`, `--wash`, flag and
 folder inks, toast colors) in Paper and Midnight variants, and they pass contrast. **Keep those names**; they're
-Quill's vocabulary now. Phase 1 moves the token blocks into `src/ui/tokens.css` and adds what's missing:
+ProperNotes' vocabulary now. Phase 1 moves the token blocks into `src/ui/tokens.css` and adds what's missing:
 
 | Add | Why |
 |---|---|
@@ -702,7 +704,7 @@ What shipped, and where it differs from the list below:
   they're now tested.
 - **Paste:** lines pasted into a list become items of that list, whatever they started with (`- [ ]`, `[x]`,
   ☐ ☑ ✅, `•`, `-`, `1.`, `1)`, 🔴 🟡 🟢). Markdown pasted outside a list becomes rich text. Copying within
-  Quill and rich HTML (lists, tables, headings) paste as before.
+  ProperNotes and rich HTML (lists, tables, headings) paste as before.
 - **Turn Into:** ⌘K "Turn List Into…", the Mac Format menu, and four buttons in the item menu. It turns the
   whole list, or with several items selected only those (the list splits; numbering carries on). Flags stay;
   checks stay only from checklist to checklist. A list button on its own kind still turns the items back into
@@ -785,7 +787,7 @@ What shipped, and where it differs from the list below:
   address with Open, Edit and Remove. ⌘-click opens a link; in a read-only note (the Trash) a plain click does.
   Only http(s), mailto and tel are kept.
 - **Link to Note** (slash menu, ⌘K, Format menu) inserts the other note's title linked to its address
-  (`…/#/note/<id>`), which opens in Quill. This is a first part of §6.4's note links: there's no `[[`
+  (`…/#/note/<id>`), which opens in ProperNotes. This is a first part of §6.4's note links: there's no `[[`
   autocomplete or "Linked from" yet, and links are stored as ordinary links, not `data-note-id` (§10).
 - **Smart punctuation:** curly quotes and apostrophes, `--` → —, `...` → …, `->` → →. ©, ™, fractions and the
   like stay off.
@@ -1093,6 +1095,85 @@ What shipped:
 Not done: a tag colour or icon, and pinning tags; a Smart Folder's search can't yet say "edited this week" (no
 `edited:` operator) — later, if wanted.
 
+#### 7c — Templates, tables and gallery view — done Dec 16, 2026
+
+What shipped:
+
+- **Tables.** ⌥⌘T, `/table`, or the format bar's table button puts a 3×3 table with a header row where the
+  cursor is (not in a list item or code). Tab moves to the next cell and adds a row in the last one; Shift-Tab
+  goes back (Tab no longer nests list items while in a table). In a table, the format bar's button turns into
+  **Table Options**; it and the table's grip open its menu: Add Row Above/Below, Add Column Left/Right, Header
+  Row and Header Column (ticked when on), Delete Row/Column/Table, then the grip's own Duplicate and Move. The
+  same commands are in ⌘K's new Table group and the Mac app's Format ▸ Table. Columns can be widened by dragging
+  their edge; a wide table scrolls sideways (TipTap's table extension, `apps/web/src/tables.ts`).
+- **Tables in Markdown.** They travel as GitHub pipe tables: a header row, then `| --- |` (`:---:` and `---:` for
+  centred and right-aligned columns), a `|` in a cell written `\|`, and a cell's second paragraph after `<br>`. A
+  table without a header row gets an empty one, as GFM needs. Text that only looks like a table row isn't taken
+  for one (`packages/shared/src/markdown.ts`). The MCP tools' descriptions say so.
+- **Gallery view.** View options ▸ **View as Gallery** (⌘2 in the Mac app; ⌘1 for the list) shows a view's
+  notes as cards: the note's first lines drawn small (title, headings, text, checklists with their boxes,
+  bullets, numbers, quotes, code, a table's first rows), then its title, when and the row's facts. Each view keeps
+  its own choice, like its sort. On a wide screen the cards take the room of the list and the note; a card opens
+  its note there, with a Back button (and Escape) to the cards. Arrow keys move across the grid (← from the first
+  card in a row goes to the sidebar); Return opens; ⌘-click, Shift-click, right-click and dragging to a folder
+  work as in the list. Two columns on a phone. The preview reads the note in an inert document and draws it
+  again from text, so the note's own markup never reaches the page (`apps/web/src/notePreview.tsx`).
+- **Templates.** A note can be a template (`template` on the note, §10). Templates live in a **Templates** view
+  at the bottom of the sidebar, by name, and in no other view, count, search, tag list or Smart Folder. Its empty
+  state offers **Add Starter Templates**: Meeting Notes, Daily Journal, To-do List and Project Plan (with a
+  table). A new note there is a template. An open template says so, without the folder and reminder buttons, and
+  has **Use Template**.
+- **Starting from one.** **New Note from Template** ▸ in the list's ••• menu, **New Note from …** for each
+  template in ⌘K, File ▸ New Note from Template… in the Mac app, or Use Template. The note goes where a new note
+  would, with `{{date}}` and `{{time}}` filled in (in the device's own format) and the cursor where `{{cursor}}`
+  was. **Save as Template** in a note's menus copies it as a template (with Undo).
+- **Assistants.** `list_templates` gives each template's Markdown, to fill in and pass to `create_note`;
+  `list_notes`, `search_notes`, `list_tags` and note links leave templates out.
+- **Tests.** Shared/web: pipe tables both ways, and text with pipes that isn't one. Server: templates sync and
+  survive an older app's save, `list_templates`, kept out of lists, searches and tags; a table through
+  `create_note` and `get_note`. End-to-end: a table by keyboard and its menu (columns, header row, deleting a row
+  and the table) with the Markdown it saves; the gallery's cards, arrow keys, opening and coming back; templates
+  from the starters to a note with the date and cursor in place, Save as Template and Use Template. The Markdown
+  round trip includes a table; the every-command tour covers the new commands.
+
+Not done: merged cells, and sorting a table by a column; a cover image on gallery cards (waits for images);
+placeholders beyond `{{date}}`, `{{time}}` and `{{cursor}}`.
+
+#### 7d — Quick capture — done Dec 16, 2026
+
+What shipped:
+
+- **Quick Note on the Mac.** ⌃⌥⌘N in any app, File ▸ Quick Note or the Dock menu opens a small window over
+  whatever you're doing (on every Space, full-screen apps too), near the top of the screen the pointer is on. The
+  first line is the note's title; `[ ] ` starts a checklist; a folder menu picks where it goes (remembered; Unfiled
+  by default). **⌘↩ / Add Note** adds it, says so, and hides the window; **Esc** hides it and keeps what was typed
+  for next time. The note appears in the main window at once (`apps/web/src/QuickNote.tsx`, `#quick-note`).
+- **Choosing the shortcut.** Settings ▸ **Quick Note** (Mac app only): ⌃⌥⌘N, ⌃⌥N, ⌃⌘N, ⌃⌥Space or Off. If another
+  app holds the one picked, it says so. Kept in the app's own settings file, not synced.
+- **Share sheet on iPhone.** ProperNotes is in the share sheet for a web page, a link or text. It shows Title, Note,
+  the link's site and a Folder picker; **Save** puts it in an inbox the app and its extensions share, and the
+  app turns it into a note when it next opens or comes forward ("Added … from the share sheet", with Undo). A
+  page's title becomes the note's title, then the link (`ios/App/ShareExtension`, `apps/web/src/capture.ts`).
+- **Widgets.** **New Note** (small, and a round Lock Screen widget) opens a new note. **Recent Notes** (medium and
+  large) has Note and Checklist buttons and the latest 3 or 6 notes, pinned first, with checklist progress;
+  tapping one opens it. The app writes what the widget shows a second after notes change, and asks iOS to
+  redraw it (`ios/App/Widgets`).
+- **Links into the app.** `propernotes://new`, `propernotes://new?checklist=1`, `propernotes://note/<id>` and
+  `propernotes://search`, for widgets, Shortcuts and other apps (`parseAppLink` in `apps/web/src/captureText.ts`).
+- **Smaller fixes it needed.** A note that is only an empty checklist counts as empty, so it's dropped like a
+  blank note and is titled "New Note", not "[ ]" (`isBlankBody` and `noteTitle` in `packages/shared`). Sync runs
+  in one window at a time (Web Locks), since the Mac app can have several windows saving notes.
+- **Tests.** Unit: a shared page, shared text, the `propernotes://` links, a Quick Note's title, an empty
+  checklist. iPhone simulator: Safari ▸ Share ▸ ProperNotes ▸ Save, then the note in the app; both widgets in the
+  gallery and on the Home Screen; a widget's note opening it; `propernotes://new?checklist=1`. Mac app, scripted
+  with its own data folder: the shortcut and menu item, the window over the main one, ⌘↩ adding a note the main
+  window lists, Esc keeping the draft, and changing or turning off the shortcut.
+
+Not done: the web app as a share target (Web Share Target API); images and files from the share sheet (wait for
+attachments); widget settings (choose a folder) and ticking checklist items from a widget; recording any key
+combination for Quick Note (four choices for now); the share extension and widgets on a real iPhone (simulator
+only), and Quick Note on Windows and Linux.
+
 ---
 
 ## 9. Platform specifics
@@ -1121,7 +1202,8 @@ Not done: a tag colour or icon, and pinning tags; a Smart Folder's search can't 
 - **Native context menus** via `webContents` `context-menu` + `Menu.popup({ frame })` (also brings macOS Writing
   Tools and Services); HTML menus on web and iPhone. Both come from the same command lists.
 - **Window chrome:** `titleBarStyle: "hiddenInset"`, traffic lights over the sidebar, `vibrancy: "sidebar"`.
-- **Quick Note (P3):** a global hotkey opens a small capture window.
+- **Quick Note (Phase 7d):** ⌃⌥⌘N in any app opens a small floating capture window; the shortcut is chosen in
+  Settings.
 
 ### 9.3 Web / PWA
 
@@ -1148,6 +1230,10 @@ edits will silently strip them:
 | Tags | parsed from `#tag` text (Phase 7: `noteTags` in `packages/shared/src/tags.ts`; not in code or links) | `#tag` as-is | none stored; MCP `list_tags`, and `#tag` in `search_notes` (Phase 7) |
 | Smart Folders | a `Folder` with `query` (the search text), synced like `color` (Phase 7) | — | `folders.query` column; MCP folder tools leave them out (Phase 7) |
 | Dates on checklist items | `data-due="2026-12-20"` on `<li>` (Phase 7) | `📅 2026-12-20` suffix (Phase 7) | none |
+| Tables | `<table>` with `<th>`/`<td>` cells holding paragraphs (TipTap Table, Phase 7) | GFM pipe table; `\|` in a cell, `<br>` between its paragraphs (Phase 7) | none |
+| Templates | `template: true` on the note, synced like `remindAt` (Phase 7) | — | `notes.template` column; MCP `list_templates`, and templates left out of the other note tools (Phase 7) |
+| Gallery view | per-view setting on the device, like the sort | — | none |
+| Quick capture | ordinary notes; on iPhone the share-sheet inbox and the widget's note list live in the App Group `group.com.meggerling.notes`, on the device only (Phase 7) | — | none |
 | Folder order, color, icon, nesting | new `Folder` fields `sortOrder`, `color`, `icon`, `parentId` | `list_folders` returns them | DB migration + sync fields |
 | Note list sort/grouping, density, shortcut settings | local settings per device | — | none |
 
@@ -1186,7 +1272,7 @@ Every new node or mark gets a round-trip test in `apps/server/test/shared.test.t
 
 - **CRDT compatibility** (roadmap §4): today `reorderList` replaces a list's whole contents, which under Yjs would
   lose or duplicate concurrent edits, and two devices would both re-sort. Phase 3 fixes this up front.
-- `@dnd-kit/react` is 0.x: pin it and wrap it behind Quill's own `useDraggableRow` so a swap stays local.
+- `@dnd-kit/react` is 0.x: pin it and wrap it behind ProperNotes' own `useDraggableRow` so a swap stays local.
 - Touch gesture collisions on iPhone (drag vs long-press vs text callout): prototype in Phase 3 on a device.
 - Markdown round-trip: any format not handled in `packages/shared` is lost when an assistant edits a note.
 - Capacitor 9 is now `latest` on npm: installing plugins without `@8` breaks the iOS build.

@@ -21,6 +21,7 @@ import {
   unsyncedCount,
 } from "./account";
 import { AppleCanceled, appleSignInAvailable, authorizeWithApple } from "./appleSignIn";
+import type { QuickNoteKeys } from "./desktopMenu";
 
 export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSignIn: () => void }) {
   const s = useSyncExternalStore(settings.subscribe, settings.get);
@@ -64,7 +65,7 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
         ) : (
           <>
             <p className="muted">
-              You're using Quill without an account, so your notes are only on this device. Sign in to sync them
+              You're using ProperNotes without an account, so your notes are only on this device. Sign in to sync them
               across your devices and use them from Claude and ChatGPT.
             </p>
             <button className="primary-btn" onClick={onSignIn}>
@@ -113,6 +114,8 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
         </button>
       </section>
 
+      {window.quillDesktop?.quickNote && <QuickNoteSection />}
+
       {signedIn && isNative && (
         <section className="sheet-section">
           <h3>Notifications</h3>
@@ -132,7 +135,7 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
                 if (on && !(await ensureNotificationPermission())) {
                   void confirmDialog({
                     title: "Notifications are off",
-                    message: "Turn on notifications for Quill Notes in the iPhone's Settings app first.",
+                    message: "Turn on notifications for ProperNotes in the iPhone's Settings app first.",
                     confirmLabel: "OK",
                   });
                   return;
@@ -259,11 +262,11 @@ function DeleteAppleAccount({ onDone }: { onDone: () => void }) {
     <div className="password-form">
       <p className="notice">
         This permanently deletes <strong>{settings.get().username}</strong> and every note and folder in it, on all your
-        devices. Claude and ChatGPT lose access too, and Quill is removed from your Apple ID's sign-in list. This can't
+        devices. Claude and ChatGPT lose access too, and ProperNotes is removed from your Apple ID's sign-in list. This can't
         be undone.
       </p>
       {!appleSignInAvailable && (
-        <p className="muted">This account uses Sign in with Apple. Open Quill on your iPhone or iPad to delete it.</p>
+        <p className="muted">This account uses Sign in with Apple. Open ProperNotes on your iPhone or iPad to delete it.</p>
       )}
       {error && <p className="error">{error}</p>}
       <div className="row-buttons">
@@ -568,7 +571,7 @@ function ConnectorSection() {
           </div>
           <div className="connector">
             <strong>Claude Code</strong>
-            <CopyField value={`claude mcp add --transport http quill ${mcpBase} --header "Authorization: Bearer ${fresh.key}"`} />
+            <CopyField value={`claude mcp add --transport http propernotes ${mcpBase} --header "Authorization: Bearer ${fresh.key}"`} />
           </div>
         </>
       ) : info ? (
@@ -611,5 +614,51 @@ function CopyField({ value }: { value: string }) {
         {copied ? "Copied" : "Copy"}
       </button>
     </div>
+  );
+}
+
+/** "Control+Alt+Command+N" as the Mac writes it: ⌃⌥⌘N. */
+const macKeys = (accel: string) =>
+  accel
+    .split("+")
+    .map((k) => ({ Control: "⌃", Alt: "⌥", Shift: "⇧", Command: "⌘", Space: "Space" })[k] ?? k)
+    .join("");
+
+/** The Mac app's Quick Note shortcut (QuickNote.tsx): which one, or none. */
+function QuickNoteSection() {
+  const bridge = window.quillDesktop!.quickNote!;
+  const [state, setState] = useState<QuickNoteKeys | null>(null);
+  useEffect(() => void bridge.get().then(setState), [bridge]);
+  if (!state) return null;
+  return (
+    <section className="sheet-section">
+      <h3>Quick Note</h3>
+      <label className="switch-row">
+        <span>
+          Shortcut in Any App
+          <small>
+            Opens a small window over whatever you're doing, to jot a note. It goes in Unfiled, or the folder you pick
+            there.
+          </small>
+        </span>
+        <select
+          className="keys-select"
+          value={state.keys ?? ""}
+          onChange={async (e) => setState(await bridge.set(e.target.value || null))}
+        >
+          {state.choices.map((k) => (
+            <option key={k} value={k}>
+              {macKeys(k)}
+            </option>
+          ))}
+          <option value="">Off</option>
+        </select>
+      </label>
+      {state.keys && !state.active && (
+        <p className="error" role="alert">
+          {macKeys(state.keys)} is taken by another app. Choose another.
+        </p>
+      )}
+    </section>
   );
 }

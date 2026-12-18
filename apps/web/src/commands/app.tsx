@@ -28,6 +28,7 @@ import { places, type Command, type CommandContext } from "./registry";
 import { tagScope } from "../tags";
 import { addTag, renameTag } from "../tagEdits";
 import { editorUi } from "../editorUi";
+import { addStarterTemplates, saveAsTemplate, templateName } from "../templates";
 import type { Scope } from "../Sidebar";
 
 const live = (ctx: CommandContext) => ctx.targets.length > 0 && ctx.targets.every((n) => n.trashedAt === null);
@@ -91,7 +92,61 @@ export const appCommands: Command[] = [
     whileTyping: true,
     icon: I.Compose,
     keywords: "create add start",
+    startsNote: true,
     run: (ctx) => ctx.app.newNote(),
+  },
+  {
+    id: "note.fromTemplate",
+    title: "New Note from Template…",
+    group: "Note",
+    icon: I.Template,
+    keywords: "create start meeting journal boilerplate",
+    startsNote: true,
+    variants: (ctx) => ctx.templates.map((t) => ({ arg: t.id, title: `New Note from ${templateName(t)}`, icon: <I.Template width={16} height={16} /> })),
+    run: (ctx, arg) => {
+      if (typeof arg === "string") return ctx.app.fromTemplate(arg);
+      // Which one? None yet: the Templates view, which offers some to start with.
+      if (!ctx.templates.length) return ctx.app.goTo("templates");
+      ctx.app.commandBar({ command: "note.fromTemplate" });
+    },
+  },
+  {
+    // In a template: a note from it.
+    id: "template.use",
+    title: "New Note from This Template",
+    group: "Note",
+    icon: I.Compose,
+    keywords: "create start use",
+    when: (ctx) => !!ctx.note?.template && ctx.note.trashedAt === null && ctx.targets.length === 1 && ctx.targets[0].id === ctx.note.id,
+    run: (ctx) => ctx.app.fromTemplate(ctx.note!.id),
+  },
+  {
+    id: "note.saveAsTemplate",
+    title: "Save as Template",
+    group: "Note",
+    icon: I.Template,
+    keywords: "copy reuse boilerplate",
+    when: (ctx) => live(ctx) && one(ctx) && !ctx.targets[0].template,
+    run: async (ctx) => {
+      const id = await saveAsTemplate(ctx.targets[0]);
+      toast(`Saved “${noteTitle(ctx.targets[0].body) || "Untitled"}” as a template`, () => deleteForever(id));
+    },
+  },
+  {
+    id: "templates.starters",
+    title: "Add Starter Templates",
+    group: "Note",
+    icon: I.Template,
+    keywords: "meeting notes daily journal to-do project plan examples",
+    startsNote: true,
+    run: async (ctx) => {
+      const added = await addStarterTemplates();
+      if (!added.length) return toast("You have the starter templates already");
+      if (ctx.scope !== "templates") ctx.app.goTo("templates");
+      toast(`Added ${added.length} ${added.length === 1 ? "template" : "templates"}`, async () => {
+        for (const id of added) await deleteForever(id);
+      });
+    },
   },
   {
     id: "note.pin",
@@ -161,7 +216,7 @@ export const appCommands: Command[] = [
     group: "Note",
     icon: I.Link,
     keywords: "url share claude chatgpt",
-    // The link opens the note in Quill on the web: it needs an account on a server.
+    // The link opens the note in ProperNotes on the web: it needs an account on a server.
     when: (ctx) => one(ctx) && ctx.signedIn && !!settings.get().serverUrl,
     run: (ctx) => copy(noteLink(ctx.targets[0]), "Link copied"),
   },
@@ -277,6 +332,7 @@ export const appCommands: Command[] = [
         ["notes", "Unfiled", dot()],
         ...ctx.folders.map((f): [Scope, string, React.ReactNode] => [f.id, f.name, f.query ? <I.SmartFolder width={16} height={16} /> : dot(folderInk(f))]),
         ...ctx.tags.filter((t) => !t.implied).map((t): [Scope, string, React.ReactNode] => [tagScope(t.tag), `#${t.tag}`, <I.Hash width={16} height={16} />]),
+        ["templates", "Templates", <I.Template width={16} height={16} />],
         ["trash", "Trash", <I.Trash width={16} height={16} />],
       ];
       return views.filter(([scope]) => scope !== ctx.scope).map(([scope, name, icon]) => ({ arg: scope, title: `Go to ${name}`, icon }));
@@ -533,13 +589,37 @@ export const appCommands: Command[] = [
     run: (ctx) => ctx.app.setView({ groupByDate: !ctx.view.groupByDate }),
   },
   {
+    // ⌘1 and ⌘2 in the Mac app, as in Apple Notes (a browser tab keeps them for its tabs).
+    id: "view.list",
+    title: "View as List",
+    group: "View",
+    keys: ["Mod-1"],
+    icon: I.Rows,
+    keywords: "rows layout",
+    when: (ctx) => ctx.scope !== "flagged",
+    checked: (ctx) => !ctx.view.gallery,
+    run: (ctx) => ctx.app.setView({ gallery: false }),
+  },
+  {
+    id: "view.gallery",
+    title: "View as Gallery",
+    group: "View",
+    keys: ["Mod-2"],
+    icon: I.Gallery,
+    keywords: "cards grid thumbnails previews layout",
+    when: (ctx) => ctx.scope !== "flagged",
+    checked: (ctx) => ctx.view.gallery,
+    run: (ctx) => ctx.app.setView({ gallery: true }),
+  },
+  {
     id: "view.compact",
     title: (ctx) => (ctx.view.compact ? "Show Previews" : "Compact Rows"),
     name: "Compact Rows",
     group: "View",
     icon: I.Rows,
     keywords: "density dense list preview snippet one line",
-    when: (ctx) => ctx.scope !== "flagged",
+    // Rows only: cards have their previews.
+    when: (ctx) => ctx.scope !== "flagged" && !ctx.view.gallery,
     checked: (ctx) => ctx.view.compact,
     run: (ctx) => ctx.app.setView({ compact: !ctx.view.compact }),
   },
