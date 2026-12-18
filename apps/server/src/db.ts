@@ -91,6 +91,11 @@ export class NotesDB {
   private db: DatabaseSync;
   /** Set by the app to send push notifications to the user's devices. */
   onChange?: ChangeListener;
+  /**
+   * Called after a note's text was replaced through sync or an AI tool, so a note that's edited live
+   * (Yjs, collab.ts) takes the change into its document too.
+   */
+  onBodyWritten?: (noteId: string, body: string, userId: string) => void;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -625,6 +630,7 @@ export class NotesDB {
         )
         .run(n.body, noteTitle(n.body), htmlToText(n.body), updatedAt, editedBy, userId, this.nextSeq(), n.id);
       textChanged = true;
+      this.onBodyWritten?.(n.id, n.body, userId);
     }
     const stateChanged = this.putState(userId, n.id, role === "owner", n, n.updatedAt);
     // New text reaches everyone with access; the person's own folder/pin/trash/reminder only them.
@@ -1025,6 +1031,42 @@ export class NotesDB {
     if (!r) return undefined;
     if (count) this.db.prepare("UPDATE share_links SET views = views + 1, last_viewed_at = ? WHERE token = ?").run(Date.now(), token);
     return { body: r.body, updatedAt: r.updated_at };
+  }
+
+  // ---- live editing (Yjs) ---------------------------------------------------
+
+  /** A note's Yjs state (null until it was first opened for live editing) and its HTML. */
+  noteYdoc(noteId: string): { ydoc: Uint8Array | null; body: string } | undefined {
+    const r = this.db.prepare("SELECT ydoc, body FROM notes WHERE id = ? AND deleted = 0").get(noteId) as any;
+    return r ? { ydoc: r.ydoc ? new Uint8Array(r.ydoc) : null, body: r.body } : undefined;
+  }
+
+  /** Saves the Yjs state alone (its HTML is already the note's body). */
+  saveYdoc(noteId: string, state: Uint8Array) {
+    this.db.prepare("UPDATE notes SET ydoc = ? WHERE id = ?").run(state, noteId);
+  }
+
+  /**
+   * Saves a live-edited note: its Yjs state, and the HTML made from it as the note's body, so the
+   * list, search, sync and the AI tools see it. Returns whether the text changed.
+   */
+  storeLive(noteId: string, state: Uint8Array, html: string, editorId: string | null): boolean {
+    return this.tx(() => {
+      const r = this.db.prepare("SELECT body, updated_at, deleted FROM notes WHERE id = ?").get(noteId) as any;
+      if (!r || r.deleted) return false;
+      if (r.body === html) {
+        this.saveYdoc(noteId, state);
+        return false;
+      }
+      this.db
+        .prepare(
+          `UPDATE notes SET ydoc = ?, body = ?, title = ?, plain = ?, updated_at = ?, edited_by = NULL,
+             last_editor_id = coalesce(?, last_editor_id), seq = ? WHERE id = ?`,
+        )
+        .run(state, html, noteTitle(html), htmlToText(html), Math.max(Date.now(), r.updated_at + 1), editorId, this.nextSeq(), noteId);
+      this.notify(this.activeMembers(noteId), null, [noteId]);
+      return true;
+    });
   }
 
   // ---- sync -----------------------------------------------------------------

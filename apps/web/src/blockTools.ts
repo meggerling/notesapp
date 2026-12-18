@@ -8,7 +8,7 @@
  *
  * The note's title (a first-line H1) stays put: nothing moves above it.
  */
-import { Extension, Mark, mergeAttributes } from "@tiptap/react";
+import { Extension } from "@tiptap/react";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 
@@ -29,15 +29,8 @@ declare module "@tiptap/core" {
   }
 }
 
-/** A yellow marker highlight, saved as <mark>. */
-export const Highlight = Mark.create({
-  name: "highlight",
-  parseHTML: () => [{ tag: "mark" }],
-  renderHTML: ({ HTMLAttributes }) => ["mark", mergeAttributes(HTMLAttributes), 0],
-  addKeyboardShortcuts() {
-    return { "Mod-Shift-e": () => this.editor.commands.toggleMark(this.name) };
-  },
-});
+/** A yellow marker highlight, saved as <mark>. Part of the note schema, shared with the server. */
+export { Highlight } from "@quill/editor-schema";
 
 // ---------- Helpers ---------------------------------------------------------
 

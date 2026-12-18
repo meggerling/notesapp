@@ -11,7 +11,8 @@ import { Extension, InputRule } from "@tiptap/react";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { PRIORITIES, type Priority } from "@quill/shared";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import type { Priority } from "@quill/shared";
 import { blockSpan, firstMovable, indexAtPos, moveSpan, posOfIndex } from "./blockTools";
 
 export type { Priority };
@@ -193,25 +194,6 @@ export const ListTools = Extension.create<ListToolsOptions>({
     return { sinkChecked: () => true, onOpenMenu: () => {} };
   },
 
-  addGlobalAttributes() {
-    return [
-      {
-        types: [...ITEM_TYPES],
-        attributes: {
-          priority: {
-            default: null,
-            keepOnSplit: true, // Enter after a red item makes another red item
-            parseHTML: (el) => {
-              const v = el.getAttribute("data-priority");
-              return (PRIORITIES as readonly string[]).includes(v ?? "") ? v : null;
-            },
-            renderHTML: (attrs) => (attrs.priority ? { "data-priority": attrs.priority } : {}),
-          },
-        },
-      },
-    ];
-  },
-
   addCommands() {
     return {
       setItemPriority:
@@ -318,7 +300,9 @@ export const ListTools = Extension.create<ListToolsOptions>({
       new Plugin({
         key: new PluginKey("listSort"),
         appendTransaction: (trs, oldState, newState) => {
-          if (!trs.some((t) => t.docChanged && !t.getMeta("preventUpdate"))) return null;
+          // Only this device's own edits: a change that came from someone else (Yjs) was already
+          // sorted there, and sorting it again here too would double the list when both merge.
+          if (!trs.some((t) => t.docChanged && !t.getMeta("preventUpdate") && !t.getMeta(ySyncPluginKey)?.isChangeOrigin)) return null;
           if (flagSignature(oldState.doc) === flagSignature(newState.doc)) return null;
           const tr = newState.tr;
           sortAllLists(tr, opts.sinkChecked());

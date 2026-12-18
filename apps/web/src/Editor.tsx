@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EditorContent, getHTMLFromFragment, useEditor, useEditorState, type Editor as TEditor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import TaskList from "@tiptap/extension-task-list";
-import TaskItem from "@tiptap/extension-task-item";
 import { Placeholder } from "@tiptap/extensions";
 import { ASSISTANT_NAMES, folderInk } from "@quill/shared";
+import { noteExtensions } from "@quill/editor-schema";
+import Collaboration from "@tiptap/extension-collaboration";
+import CollaborationCaret from "@tiptap/extension-collaboration-caret";
+import type { HocuspocusProvider } from "@hocuspocus/provider";
+import { colorFor, useLiveDoc } from "./live";
 import type { LocalFolder, LocalNote } from "./db";
-import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setPinned, setReminder, trashNote } from "./actions";
+import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setLiveBody, setPinned, setReminder, trashNote } from "./actions";
 import * as I from "./icons";
 import { ListTools, currentItemPriority, type MoveDir, type Priority } from "./listTools";
-import { BlockTools, Highlight, allHighlighted, blockSpan, indexAtPos, isHighlighted, selectedLines } from "./blockTools";
+import { BlockTools, allHighlighted, blockSpan, indexAtPos, isHighlighted, selectedLines } from "./blockTools";
 import { isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { statsOf } from "./NoteList";
@@ -44,9 +46,32 @@ interface Props {
 const presetFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: Props) {
+/**
+ * The note editor. With live editing on (live.ts), it first connects to the note's Yjs document and
+ * edits that; otherwise, or if that fails, it edits the note's HTML as before.
+ */
+export function Editor(props: Props) {
+  const live = useLiveDoc(props.note.id, props.note.trashedAt === null && !props.note.deleted);
+  if (live.kind === "connecting") return <div className="editor editor-connecting" aria-busy="true" />;
+  return <NoteEditor {...props} liveDoc={live.kind === "ready" ? live.provider : null} />;
+}
+
+function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, liveDoc }: Props & { liveDoc: HocuspocusProvider | null }) {
   const trashed = note.trashedAt !== null;
-  const readOnly = viewOnly(note);
+  // Live, the server says what this connection may do (it reconnects if that changes).
+  const [liveReadOnly, setLiveReadOnly] = useState(liveDoc?.authorizedScope === "readonly");
+  useEffect(() => {
+    if (!liveDoc) return;
+    const onAuth = ({ scope }: { scope: string }) => setLiveReadOnly(scope === "readonly");
+    const onDenied = () => setLiveReadOnly(true); // no access any more: nothing typed would be kept
+    liveDoc.on("authenticated", onAuth);
+    liveDoc.on("authenticationFailed", onDenied);
+    return () => {
+      liveDoc.off("authenticated", onAuth);
+      liveDoc.off("authenticationFailed", onDenied);
+    };
+  }, [liveDoc]);
+  const readOnly = viewOnly(note) || liveReadOnly;
   const [sharing, setSharing] = useState(false);
   const { token } = useSyncExternalStore(settings.subscribe, settings.get);
   const lastSaved = useRef(note.body);
@@ -69,10 +94,17 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      Highlight,
+      // Live: Yjs keeps the document (and its own undo, which only undoes your changes).
+      ...noteExtensions({ undoRedo: !liveDoc }),
+      ...(liveDoc
+        ? [
+            Collaboration.configure({ document: liveDoc.document, field: "default" }),
+            CollaborationCaret.configure({
+              provider: liveDoc,
+              user: { name: settings.get().username || "Someone", color: colorFor(settings.get().userId || "me") },
+            }),
+          ]
+        : []),
       BlockTools,
       ListTools.configure({
         sinkChecked: () => settings.get().sinkChecked,
@@ -84,7 +116,8 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
           pos === 0 && node.type.name === "heading" ? "Title" : editor.state.doc.childCount <= 2 ? "Start writing…" : "",
       }),
     ],
-    content: note.body,
+    // Live, the content comes from the Yjs document: setting it here too would add it a second time.
+    content: liveDoc ? undefined : note.body,
     editable: !trashed && !readOnly,
     autofocus: focusAtEnd ? "end" : false,
     onUpdate: ({ editor, transaction }) => {
@@ -102,7 +135,9 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
         const html = getHTMLFromFragment(doc.content, doc.type.schema);
         if (html === lastSaved.current) return;
         lastSaved.current = html;
-        void saveNoteBody(note.id, html);
+        // Live, the server stores the text from the Yjs document; this copy is for the note list.
+        if (liveDoc) void setLiveBody(note.id, html);
+        else void saveNoteBody(note.id, html);
       };
       flush.current = save;
       pending.current = setTimeout(save, 350);
@@ -128,6 +163,7 @@ export function Editor({ note, folders, backLabel, reveal, onBack, onDeleted }: 
 
   // A newer version arrived via sync (another device, Claude, ChatGPT).
   useEffect(() => {
+    if (liveDoc) return; // live, other people's changes arrive through Yjs, in place
     if (!editor || note.body === lastSaved.current) return;
     if (editor.isFocused && pending.current) return; // user is mid-edit; their save will win
     lastSaved.current = note.body;

@@ -80,6 +80,13 @@ export async function saveNoteBody(id: string, body: string) {
   if ((await db.notes.get(id))?.role === "viewer") return;
   await patchNote(id, { body, editedBy: null, bodyDirty: 1 });
 }
+/**
+ * A live-edited note's text, for this device's note list only: the server stores the real text from
+ * the Yjs document, so nothing is uploaded (and no conflict is possible).
+ */
+export async function setLiveBody(id: string, body: string) {
+  await db.notes.update(id, { body });
+}
 export const setPinned = (id: string, pinned: boolean) => patchNote(id, { pinned });
 /** Reminder time in ms, or null to remove it. Each iPhone schedules it locally (see notifications.ts). */
 export const setReminder = (id: string, remindAt: number | null) => patchNote(id, { remindAt });

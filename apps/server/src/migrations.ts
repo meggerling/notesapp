@@ -112,6 +112,14 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    name: "live editing: Yjs state per note",
+    up(db) {
+      // NULL until the note is first opened for live editing; the server converts it then, once.
+      db.exec("ALTER TABLE notes ADD COLUMN ydoc BLOB");
+    },
+  },
 ];
 
 /** Applies the migrations this database hasn't had yet. */

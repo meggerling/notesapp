@@ -209,7 +209,7 @@ The extra points collaboration adds:
 Server-side conversion of a copy of the production database; two Node `Y.Doc`s editing the same
 checklist offline and merging; auto-sort with two clients; an AI `update_note` merging with an
 offline phone edit; document size after a month of grocery-list churn (keep GC on, compact on store).
-Go/no-go on the results before migrating real notes.
+Go/no-go on the results before migrating real notes. **Done: go, see [yjs-spike.md](yjs-spike.md).**
 
 ## 6. Invites, links and publishing
 
@@ -365,6 +365,16 @@ local server and used as a viewer of a shared note. The server's CORS already co
 
 **Phase A is complete.** Next: §10 decisions, then the Yjs spike (phase B).
 
+## 9b. Phase B: Yjs spike
+
+Done; results in [yjs-spike.md](yjs-spike.md). **Go**, with one change: auto-sort shouldn't move
+checked items in a live document (moves duplicate or lose edits when devices merge), see decision 7.
+Live editing works end to end behind `LIVE_EDITING=1` on the server and
+`localStorage["quill.liveEditing"] = "1"` on a device: Hocuspocus at `/collab`, documents stored in
+SQLite with their HTML, older apps and the AI connector merging in three-way, viewers read-only, access
+changes applied to open connections. Next: decision 7, then phase B proper, starting with offline Yjs
+storage on devices.
+
 ## 10. Decisions for you
 
 1. **Is sharing free or Pro?** Recommended: sharing free (it's how the app spreads: every invite is a
@@ -378,3 +388,6 @@ local server and used as a viewer of a shared note. The server's CORS already co
 5. **Published pages' domain:** a subdomain of propernotes.app served by the Node server, or the
    Cloudflare Pages site.
 6. **Can editors re-share?** Recommended: off by default, owner can allow it per note.
+7. **Auto-sort in shared notes** (from the spike): draw checked items at the bottom without moving them
+   in the document (recommended), or keep moving them and clean up duplicates on the server. See
+   [yjs-spike.md](yjs-spike.md#3-auto-sort-with-two-clients).

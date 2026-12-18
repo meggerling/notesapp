@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NotesDB } from "./db.ts";
+import { COLLAB_PATH, createCollab } from "./collab.ts";
 import { createApp } from "./app.ts";
 import { ApnsSender, apnsConfigFromEnv } from "./push.ts";
 import { AppleAuth } from "./apple.ts";
@@ -48,6 +49,8 @@ mkdirSync(DATA_DIR, { recursive: true });
 const db = new NotesDB(join(DATA_DIR, "notes.db"));
 // Push notifications (reminder sync + "changed on another device"): see README, "Push notifications".
 const apns = apnsConfigFromEnv();
+// Live editing (Yjs, phase B spike): off unless LIVE_EDITING=1. See src/collab.ts and docs/yjs-spike.md.
+const LIVE_EDITING = process.env.LIVE_EDITING === "1";
 const app = createApp({
   db,
   publicUrl: PUBLIC_URL,
@@ -59,9 +62,13 @@ const app = createApp({
   pushSender: apns ? new ApnsSender(apns) : undefined,
   apple,
   mailer,
+  // Sharing with edit access needs notes that merge: only with live editing.
+  editSharing: LIVE_EDITING,
 });
 
-app.listen(PORT, () => {
+const collab = LIVE_EDITING ? createCollab({ db, sessionTtlMs: 182 * 86_400_000 }) : undefined;
+
+const httpServer = app.listen(PORT, () => {
   const users = db.userCount();
   console.log(`
   Quill Notes server running at ${PUBLIC_URL}
@@ -70,7 +77,9 @@ app.listen(PORT, () => {
     Push: ${apns ? `APNs ${apns.production ? "production" : "sandbox"} (${apns.bundleId})` : "off (set APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY_PATH or APNS_KEY)"}
     Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
     Email: ${MAIL_STATUS}
+    Live editing: ${LIVE_EDITING ? `on, at ${PUBLIC_URL.replace(/^http/, "ws")}${COLLAB_PATH}` : "off (LIVE_EDITING=1 turns on the Yjs spike)"}
     Published notes: ${PUBLISH_URL === PUBLIC_URL ? `${PUBLISH_URL}/p/… (set PUBLISH_URL to give them a domain of their own)` : `${PUBLISH_URL}/p/…`}
     AI connector links are created per account in the app: Settings → Claude & ChatGPT.
 `);
 });
+if (collab) collab.attach(httpServer);
