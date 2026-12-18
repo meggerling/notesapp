@@ -10,6 +10,7 @@ import { statsOf } from "./stats";
 import { MenuCheckboxItem, MenuChoice, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSubmenu } from "./ui";
 import { SORT_NAMES, type SortBy } from "./viewPrefs";
 import { headings } from "./sections";
+import { foldableItems } from "./itemFolds";
 import { isMobile } from "./panes";
 import * as I from "./icons";
 import { templateName } from "./templates";
@@ -97,6 +98,7 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
   const ctx = currentContext();
   // In the note's own ••• menu (not a right-click in the list): Find, and folding when it has sections.
   const sections = inEditor && !!ctx.editor && headings(ctx.editor.state.doc).some((h) => h.end > h.index + 1);
+  const outline = inEditor && !!ctx.editor && foldableItems(ctx.editor.state.doc).length > 0;
   if (ctx.targets.length && ctx.targets.every((n) => n.trashedAt !== null)) {
     return (
       <>
@@ -130,6 +132,8 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
           <CommandItem id="find.show" />
           {sections && <CommandItem id="section.collapseAll" />}
           {sections && <CommandItem id="section.expandAll" />}
+          {outline && <CommandItem id="list.collapseAll" />}
+          {outline && <CommandItem id="list.expandAll" />}
         </>
       )}
       <MenuSeparator />

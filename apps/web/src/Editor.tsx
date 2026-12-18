@@ -44,6 +44,7 @@ import { isMobile, setEditorFocus } from "./panes";
 import { byTouch } from "./motion";
 import { haptic } from "./haptics";
 import { Sections } from "./sections";
+import { ItemFolds, foldableAt, isItemFolded } from "./itemFolds";
 import { FindInNote, getFind } from "./findInNote";
 import { SlashMenu } from "./slash";
 import { NoteLinks } from "./noteLinks";
@@ -147,6 +148,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
         superscriptThree: false,
       }),
       Sections.configure({ noteId: note.id }),
+      ItemFolds.configure({ noteId: note.id }),
       FindInNote,
       SlashMenu,
       NoteLinks,
@@ -954,6 +956,8 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
   const counts = checklist ? checklistCounts(checklist.node) : null;
   // Hide/Show Completed goes by the cursor's checklist; offer it when that's this one.
   const fold = checklist && checklistAt(editor.state)?.pos === checklist.pos ? completedFold(editor.state) : null;
+  const foldable = foldableAt(editor.state.doc, pos);
+  const subItems = foldable && { count: foldable.count, folded: isItemFolded(editor.state, pos) };
   const act = (fn: () => void) => () => {
     onClose();
     fn();
@@ -1127,6 +1131,16 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       >
         Move with Arrow Keys <kbd>Space</kbd>
       </button>
+      {subItems && (
+        <button
+          role="menuitem"
+          data-command={subItems.folded ? "section.expand" : "section.collapse"}
+          onClick={act(() => editor.chain().focus(undefined, { scrollIntoView: false }).toggleItemFold(pos).run())}
+        >
+          {subItems.folded ? `Expand ${subItems.count} ${subItems.count === 1 ? "Item" : "Items"}` : `Collapse ${subItems.count} ${subItems.count === 1 ? "Item" : "Items"}`}{" "}
+          <kbd className="hide-touch">{keysOf(subItems.folded ? "section.expand" : "section.collapse")}</kbd>
+        </button>
+      )}
       {counts && (
         <>
           <div className="menu-sep" role="separator" />
