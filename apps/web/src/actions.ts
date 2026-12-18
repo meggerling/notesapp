@@ -1,7 +1,5 @@
 import { escapeHtml, htmlToText, newId, type FolderInk } from "@quill/shared";
 import { db, type LocalNote } from "./db";
-import { RANK } from "./listTools";
-import { settings } from "./settings";
 import { scheduleSync } from "./sync";
 
 const TRASH_DAYS = 30;
@@ -210,18 +208,7 @@ export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean)
   const box = li.querySelector(":scope > label > input");
   if (checked) box?.setAttribute("checked", "checked");
   else box?.removeAttribute("checked");
-  // Re-sort the list the way the editor does after a tick: flagged first, done items last.
-  const list = li.parentElement;
-  if (list) {
-    const key = (el: Element) =>
-      (settings.get().sinkChecked && el.getAttribute("data-checked") === "true" ? 4 : 0) +
-      (RANK[el.getAttribute("data-priority") ?? ""] ?? 3);
-    const items = [...list.children];
-    items
-      .map((el, i) => ({ el, i, k: key(el) }))
-      .sort((a, b) => a.k - b.k || a.i - b.i)
-      .forEach(({ el }) => list.appendChild(el));
-  }
+  // The item stays where it is in the note; the editor shows done items last (listTools.ts).
   await saveNoteBody(n.id, doc.body.innerHTML);
   return async () => void (await setFlaggedItemChecked(item, !checked));
 }

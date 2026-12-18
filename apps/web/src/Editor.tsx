@@ -10,7 +10,7 @@ import { colorFor, useLiveDoc } from "./live";
 import type { LocalFolder, LocalNote } from "./db";
 import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setLiveBody, setPinned, setReminder, trashNote } from "./actions";
 import * as I from "./icons";
-import { ListTools, currentItemPriority, type MoveDir, type Priority } from "./listTools";
+import { ListTools, currentItemPriority, screenOrderKey, type MoveDir, type Priority } from "./listTools";
 import { BlockTools, allHighlighted, blockSpan, indexAtPos, isHighlighted, selectedLines } from "./blockTools";
 import { isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
@@ -73,7 +73,7 @@ function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, liveD
   }, [liveDoc]);
   const readOnly = viewOnly(note) || liveReadOnly;
   const [sharing, setSharing] = useState(false);
-  const { token } = useSyncExternalStore(settings.subscribe, settings.get);
+  const { token, sinkChecked } = useSyncExternalStore(settings.subscribe, settings.get);
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
   const flush = useRef<() => void>(() => {});
@@ -171,6 +171,10 @@ function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, liveD
   }, [editor, note.body]);
 
   useEffect(() => editor?.setEditable(!trashed && !readOnly, false), [editor, trashed, readOnly]);
+  // Lists are drawn in sorted order (listTools.ts): redraw when "checked items at the bottom" changes.
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(screenOrderKey, "setting"));
+  }, [editor, sinkChecked]);
 
   // Opened from the Flagged view: scroll to the item, put the cursor in it and light it up briefly.
   useEffect(() => {

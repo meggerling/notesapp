@@ -367,13 +367,12 @@ local server and used as a viewer of a shared note. The server's CORS already co
 
 ## 9b. Phase B: Yjs spike
 
-Done; results in [yjs-spike.md](yjs-spike.md). **Go**, with one change: auto-sort shouldn't move
-checked items in a live document (moves duplicate or lose edits when devices merge), see decision 7.
+Done; results in [yjs-spike.md](yjs-spike.md). **Go**, with one change, decided (decision 7) and done:
+lists are sorted on screen only, since moving checked items duplicated or lost edits when devices merged.
 Live editing works end to end behind `LIVE_EDITING=1` on the server and
 `localStorage["quill.liveEditing"] = "1"` on a device: Hocuspocus at `/collab`, documents stored in
 SQLite with their HTML, older apps and the AI connector merging in three-way, viewers read-only, access
-changes applied to open connections. Next: decision 7, then phase B proper, starting with offline Yjs
-storage on devices.
+changes applied to open connections. Next: phase B proper, starting with offline Yjs storage on devices.
 
 ## 10. Decisions for you
 
@@ -388,6 +387,6 @@ storage on devices.
 5. **Published pages' domain:** a subdomain of propernotes.app served by the Node server, or the
    Cloudflare Pages site.
 6. **Can editors re-share?** Recommended: off by default, owner can allow it per note.
-7. **Auto-sort in shared notes** (from the spike): draw checked items at the bottom without moving them
-   in the document (recommended), or keep moving them and clean up duplicates on the server. See
+7. ~~**Auto-sort in shared notes**~~ **Decided: sorted on screen only**, in every note: flagged items
+   first and checked items last are drawn that way without moving them in the note. See
    [yjs-spike.md](yjs-spike.md#3-auto-sort-with-two-clients).

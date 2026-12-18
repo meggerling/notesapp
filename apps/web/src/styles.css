@@ -1096,6 +1096,31 @@ i.glyph {
   }
 }
 
+/*
+ * Lists shown in sorted order without moving items in the note (listTools.ts, "Screen order"):
+ * flagged items first (red, yellow, green), then the rest, then (with .sink-checked) checked items,
+ * each group in the note's order. Only lists that need it get .visual-sort.
+ */
+.tiptap .visual-sort {
+  display: flex;
+  flex-direction: column;
+}
+.tiptap .visual-sort > li { order: 3; }
+.tiptap .visual-sort > li[data-priority="red"] { order: 0; }
+.tiptap .visual-sort > li[data-priority="yellow"] { order: 1; }
+.tiptap .visual-sort > li[data-priority="green"] { order: 2; }
+.tiptap .visual-sort.sink-checked > li[data-checked="true"] { order: 7; }
+.tiptap .visual-sort.sink-checked > li[data-checked="true"][data-priority="red"] { order: 4; }
+.tiptap .visual-sort.sink-checked > li[data-checked="true"][data-priority="yellow"] { order: 5; }
+.tiptap .visual-sort.sink-checked > li[data-checked="true"][data-priority="green"] { order: 6; }
+/* Flex items' margins don't collapse: the same spacing as a checklist drawn in order. */
+.tiptap ul[data-type="taskList"].visual-sort {
+  row-gap: 3px;
+}
+.tiptap ul[data-type="taskList"].visual-sort > li {
+  margin: 0;
+}
+
 /* Checklists: rounded-square boxes whose tick draws itself, and an ink line through done items. */
 .tiptap ul[data-type="taskList"] {
   list-style: none;

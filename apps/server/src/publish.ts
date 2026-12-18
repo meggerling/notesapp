@@ -143,6 +143,8 @@ export function sanitizeNoteHtml(html: string): string {
 export const PAGE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox";
 
+// Lists are shown the way the app shows them: flagged items first, checked items last, without the
+// note itself being reordered (docs/yjs-spike.md). Numbered lists keep their order, so numbers stay right.
 const PAGE_STYLE = `
 :root{color-scheme:light dark;--fg:#1b1d28;--muted:#6b6f7e;--bg:#faf9f6;--line:#e4e2dc;--accent:#2f49d1;--mark:#fff1a8}
 @media (prefers-color-scheme:dark){:root{--fg:#e9e9ee;--muted:#9a9cab;--bg:#15161c;--line:#2c2e38;--accent:#8ea2ff;--mark:#5c4f12}}
@@ -166,7 +168,11 @@ li[data-type=taskItem]>label{flex:none;padding-top:.2em}
 li[data-type=taskItem]>div{flex:1;min-width:0}
 li[data-checked=true]>div{color:var(--muted);text-decoration:line-through}
 li>div>p,li>p{margin:.15em 0}
-li[data-priority=red]{color:#d4351c}li[data-priority=orange]{color:#d8730f}li[data-priority=blue]{color:#2f6fd1}
+li[data-priority=red]{color:#d4351c}li[data-priority=yellow]{color:#a87a00}li[data-priority=green]{color:#2f8a4a}
+ul{display:flex;flex-direction:column}ul>li{order:3}
+ul>li[data-priority=red]{order:0}ul>li[data-priority=yellow]{order:1}ul>li[data-priority=green]{order:2}
+ul>li[data-checked=true]{order:7}ul>li[data-checked=true][data-priority=red]{order:4}
+ul>li[data-checked=true][data-priority=yellow]{order:5}ul>li[data-checked=true][data-priority=green]{order:6}
 footer{max-width:720px;margin:0 auto;padding:24px 24px 48px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:6px 16px}
 footer a{color:var(--muted)}
 `;

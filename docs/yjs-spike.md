@@ -3,17 +3,18 @@
 Branch `claude/yjs-spike`. Answers the questions in [sharing-plan.md §5.3](sharing-plan.md#53-spike-first-about-a-week)
 and wires live editing end to end, behind a setting, to prove the architecture in §5.1.
 
-## Verdict: go, with one design change
+## Verdict: go, with checked items sorted on screen only
 
 Yjs and Hocuspocus do what the plan needs. Notes convert to Yjs and back without changing, edits made
 offline on two devices merge, an AI write merges with an unsynced phone edit, and the documents stay
 small. Two people editing one checklist live works in the browser, with carets, viewers kept read-only,
 and older apps still syncing HTML alongside.
 
-The one thing that does **not** merge well is **auto-sort moving checked items in the document**.
-A move is a delete plus an insert, so two devices that move the same item offline end up with two
-copies of it, and typing into an item while another device moves it is lost. That needs a decision
-before phase B (see "Auto-sort" below; the recommendation is to sort checked items visually instead).
+The one thing that did **not** merge well was **auto-sort moving checked items in the document**.
+A move is a delete plus an insert, so two devices that move the same item offline ended up with two
+copies of it, and typing into an item while another device moved it was lost. Decided and done on
+this branch: lists are now **sorted on screen only** (see "Auto-sort" below), and with that every
+merge case in the tests converges with nothing lost.
 
 ## What was built
 
@@ -24,8 +25,8 @@ before phase B (see "Auto-sort" below; the recommendation is to sort checked ite
 | Hocuspocus on the server's own port at `/collab`: sign-in by session token, viewers read-only, access checked again on every message, documents stored in SQLite with their HTML | `apps/server/src/collab.ts`, migration 4 (`notes.ydoc`) |
 | Whole-note writes over HTTP (older apps, sync v1/v2, the AI connector) merged into the live document three-way | `db.onBodyWritten` → `collab.applyBody` |
 | Web editor on the Yjs document when connected, with carets and Yjs undo; falls back to HTML editing if it can't connect in 5 s | `apps/web/src/live.ts`, `Editor.tsx` |
-| Sort only runs for this device's own changes, never for changes from Yjs | `listTools.ts` |
-| Spike questions as tests (23) and live editing end to end (7) | `apps/server/test/yjs-spike.test.ts`, `collab.test.ts` |
+| Lists sorted on screen only (flags first, checked items last); put in that order in the note only when you drag, move or join items, or select across them; Up/Down follow the screen | `listTools.ts` ("Screen order"), `styles.css` (`.visual-sort`) |
+| Spike questions as tests (31) and live editing end to end (7) | `apps/server/test/yjs-spike.test.ts`, `collab.test.ts` |
 | Read-only conversion check for a copy of the production database | `npm run yjs-check -w @quill/server -- <copy.db>` |
 
 To try it: start the server with `LIVE_EDITING=1` (it also allows sharing with edit access), then in each
@@ -54,23 +55,43 @@ deleted, with no half-item left behind).
 
 ### 3. Auto-sort with two clients
 
-| Case | Result |
+The first version kept the app's behaviour of moving a checked (or flagged) item in the note:
+
+| Case | Moving items |
 |---|---|
-| Online, one at a time | Fine, once the sort skips changes that came from Yjs (otherwise both clients sort and the list doubles). Checked live in two browsers. |
+| Online, one at a time | Fine, once the sort skips changes that came from Yjs (otherwise both clients sort and the list doubles) |
 | Two devices check different items offline | Fine |
 | Two devices check **the same** item offline | `bread \| apples \| coffee \| ✓ milk \| ✓ milk`: duplicated |
 | Device A types into an item while B checks (moves) it | `milk \| apples \| coffee \| ✓ bread`: A's typing is lost |
 
-Options:
+**Decision: sort on screen only.** Ticking or flagging no longer moves anything in the note; lists
+whose stored order differs from their sorted order are drawn sorted (CSS `order` in a flex column,
+with item numbers set for numbered lists). With that, all four cases converge with nothing lost (the
+same item checked twice is one item; the typing is kept), plus a mixed case of checking, unchecking
+and flagging on two devices.
 
-1. **Sort visually, not in the document (recommended).** Checked items keep their place in the
-   document and are drawn at the bottom (CSS `order` in a flex list). Nothing moves, so nothing can
-   duplicate or lose typing. Cost: the visual order and the document order differ, so arrow keys,
-   Enter and drag-to-reorder all need checking against what's on screen. Not tried in the spike.
-2. Keep moving items, and on the server remove the duplicates a merge creates (match by an item id).
-   Fixes the duplicate but not the lost typing, and needs stable item ids in the schema.
-3. Move checked items only when the note is closed and nobody else has it open. Rarer, but the same
-   failures still happen with an offline device.
+The note is put in screen order (a real move) only where its order starts to matter, which are
+explicit actions and rare enough to merge safely:
+
+| Action | Why |
+|---|---|
+| Dragging an item, or ⌘⇧↑/↓ | "Above" must mean above on screen |
+| Backspace at the start of a block, Delete at the end of one, deleting across blocks | Joins with the item shown next to it, not the one stored next to it |
+| Selecting across items (once the mouse is released) | A selection that looks continuous would otherwise include hidden items, and deleting it would delete them |
+
+Up and Down are handled by the editor where the screen and the note disagree, so the caret goes to the
+line shown above or below (keeping its x); elsewhere the browser does it as before. The Flagged view's
+tick no longer reorders the note either, and published pages show checklists sorted the same way (by
+CSS; numbered lists keep their stored order there so their numbers stay right).
+
+Checked in the browser: the walk Down and back Up through a sorted checklist and numbered list,
+ticking and unticking (nothing moves), Enter after the last unchecked item, a mouse selection across
+items, a drag, and a published page. Tests cover the rest, including ticking with a selection still
+across items (that moved items at first; fixed).
+
+Left as they were: copying from an unsorted list copies the stored order, and the AI connector reads
+the stored order (checked items may sit in the middle; the HTML says which are checked). Older app
+versions still move items when they tick; that merges like any other edit.
 
 ### 4. An AI write against an offline phone edit
 
@@ -86,13 +107,13 @@ Options:
 
 ### 5. Size after a month of grocery-list churn
 
-30 days, 8 items typed a day (240 in all), checked and sorted, checked items cleared each day:
+30 days, 8 items typed a day (240 in all), checked off, checked items cleared each day:
 
-| | Size |
-|---|---|
-| HTML at the end | 8.1 KB |
-| Yjs, garbage collection on (the default) | 12.7 KB |
-| Yjs, garbage collection off | 36.3 KB |
+| | Moving checked items | Sorted on screen only |
+|---|---|---|
+| HTML at the end | 8.1 KB | 8.1 KB |
+| Yjs, garbage collection on (the default) | 12.7 KB | 7.8 KB |
+| Yjs, garbage collection off | 36.3 KB | 21.1 KB |
 
 Keep GC on (it is, by default). Compaction on store isn't needed at this size; storing
 `encodeStateAsUpdate` already writes a compact snapshot.
@@ -127,6 +148,6 @@ Keep GC on (it is, by default). Compaction on store isn't needed at this size; s
 
 The plan's 5–8 weeks for phase B still looks right. The spike covers roughly the first two of them:
 server Hocuspocus and storage, the shared schema, server-side conversion, connector writes through Yjs,
-carets, the editor role on the server. What remains is offline Yjs storage on devices, the auto-sort
-change, role changes and edit links in the UI, version history, migration of existing notes, and the
+carets, the editor role on the server, and sorting on screen. What remains is offline Yjs storage on
+devices, role changes and edit links in the UI, version history, migration of existing notes, and the
 tests above.
