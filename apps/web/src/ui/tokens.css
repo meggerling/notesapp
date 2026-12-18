@@ -1,0 +1,196 @@
+/*
+ * ProperNotes' design tokens: warm paper and ink with a deep-teal accent (Paper), or warm near-black
+ * (Midnight), with a navy-leather cover, the same family as ProperCal (apps/site/tokens.css holds the
+ * brand tokens). Every colour pair used for text or controls is checked by tokens.test.ts.
+ * See docs/ux-plan.md §4.3–4.4.
+ */
+
+/* ---------- Colour: Paper ---------------------------------------------------- */
+:root {
+  --paper: #fffdf8; /* the editor, the open note's row, cards */
+  --desk: #f4f0e6; /* the note list */
+  --cover: #1a2f38; /* the sidebar: navy leather in both modes, like the notebook in the logo */
+  --surface: #fffdf8; /* sheets, menus, dialogs */
+  --text: #1e1b16;
+  --muted: #6b655a;
+  --line: #e2dacb;
+  --accent: #2c6870; /* ProperNotes teal: 6:1 on paper */
+  --on-accent: #ffffff;
+  --wash: #dcebec;
+  --hover: rgba(30, 27, 22, 0.05);
+  --danger: #c8361f;
+  --ok: #23935f;
+  --ok-text: #1c7a4e; /* 4.8:1 on desk (the sign-in screen) */
+  --flag-red: #e0442f; /* vermilion */
+  --flag-yellow: #b97c06; /* saffron */
+  --flag-green: #23935f; /* jade */
+  /* Folder inks. All pass 4.5:1 on paper and desk. */
+  --ink-ultramarine: #2d47d6;
+  --ink-oxblood: #9b2c3a;
+  --ink-teal: #0c717a;
+  --ink-plum: #7a3f98;
+  --ink-moss: #4a772c; /* 4.6:1 on the warm desk */
+  --ink-sepia: #8a5a2b;
+  --ink-slate: #4a5568;
+  --ink-rose: #b4235a;
+  --toast-bg: #1e1b16;
+  --toast-text: #fffdf8;
+  --toast-action: #6cc3c9;
+  /* Keyboard focus: always visible, at least 3:1 against what it sits on. */
+  --focus-ring: #2c6870;
+  /* Secondary text on the selected note row. */
+  --selection-text-muted: #6b655a;
+  --backdrop: rgba(22, 20, 15, 0.32);
+  --shadow-1: 0 0 0 1px rgba(30, 27, 22, 0.06), 0 1px 3px rgba(30, 27, 22, 0.1);
+  --shadow-2: 0 0 0 1px rgba(30, 27, 22, 0.06), 0 8px 28px rgba(30, 27, 22, 0.15);
+  --shadow-3: 0 0 0 1px rgba(30, 27, 22, 0.06), 0 14px 40px rgba(30, 27, 22, 0.16);
+  /* Highlighted text, and the matches of Find in Note. */
+  --highlight: #fff1a6;
+  --find: #ffe066;
+  --find-current: #ffb238;
+  /* A note row's swipe actions: white on each, as iOS (the same in both modes). */
+  --swipe-pin: #a35f00;
+  --swipe-move: #2c6870;
+  --swipe-delete: #c8361f;
+  --on-swipe: #ffffff;
+  color-scheme: light;
+}
+
+/* ---------- Colour: Midnight ------------------------------------------------- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1b1913;
+    --desk: #17150f;
+    --cover: #0f1c22;
+    --surface: #211e17;
+    --text: #f1ece1;
+    --muted: #a79f90;
+    --line: #37322a;
+    --accent: #6cc3c9;
+    --on-accent: #0c1a1b;
+    --highlight: rgba(250, 204, 21, 0.26);
+    --find: rgba(250, 204, 21, 0.34);
+    --find-current: rgba(255, 159, 28, 0.7);
+    --swipe-pin: #a35f00;
+    --swipe-move: #2c6870;
+    --swipe-delete: #c8361f;
+    --on-swipe: #ffffff;
+    --wash: #1c3638;
+    --hover: rgba(255, 255, 255, 0.06);
+    --danger: #ff6b57;
+    --ok: #4cc98a;
+    --ok-text: #4cc98a;
+    --flag-red: #ff6b57;
+    --flag-yellow: #f4b740;
+    --flag-green: #4cc98a;
+    --ink-ultramarine: #8c9eff;
+    --ink-oxblood: #f07a88;
+    --ink-teal: #4fc3cc;
+    --ink-plum: #c795e6;
+    --ink-moss: #92c76b;
+    --ink-sepia: #dda56e;
+    --ink-slate: #a7b0c2;
+    --ink-rose: #f27aa6;
+    --toast-bg: #f1ece1;
+    --toast-text: #1e1b16;
+    --toast-action: #2c6870;
+    --focus-ring: #6cc3c9;
+    --selection-text-muted: #a79f90;
+    --backdrop: rgba(0, 0, 0, 0.5);
+    --shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 28px rgba(0, 0, 0, 0.45);
+    --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 14px 40px rgba(0, 0, 0, 0.5);
+    color-scheme: dark;
+  }
+}
+
+/* The sidebar is the cover: dark in both modes, so its tokens are re-pointed to read on it. */
+.sidebar {
+  --text: #f1ece1;
+  --muted: #9fb0b5;
+  --hover: rgba(255, 255, 255, 0.06);
+  --line: rgba(255, 255, 255, 0.09);
+  --accent: #6cc3c9;
+  --mark-edge: #f1ece1; /* the logo's outline, light on the cover */
+  --ink-ultramarine: #8c9eff;
+  --ink-oxblood: #f07a88;
+  --ink-teal: #4fc3cc;
+  --ink-plum: #c795e6;
+  --ink-moss: #92c76b;
+  --ink-sepia: #dda56e;
+  --ink-slate: #a7b0c2;
+  --ink-rose: #f27aa6;
+  --select: rgba(255, 255, 255, 0.11);
+  --on-accent: #0c1a1b;
+  --focus-ring: #6cc3c9;
+}
+
+/* The open folder's ink becomes the accent: checkboxes, the caret, buttons. */
+.app[data-ink="oxblood"] { --accent: var(--ink-oxblood); --wash: color-mix(in srgb, var(--ink-oxblood) 13%, var(--paper)); }
+.app[data-ink="teal"] { --accent: var(--ink-teal); --wash: color-mix(in srgb, var(--ink-teal) 13%, var(--paper)); }
+.app[data-ink="plum"] { --accent: var(--ink-plum); --wash: color-mix(in srgb, var(--ink-plum) 13%, var(--paper)); }
+.app[data-ink="moss"] { --accent: var(--ink-moss); --wash: color-mix(in srgb, var(--ink-moss) 13%, var(--paper)); }
+.app[data-ink="sepia"] { --accent: var(--ink-sepia); --wash: color-mix(in srgb, var(--ink-sepia) 13%, var(--paper)); }
+.app[data-ink="slate"] { --accent: var(--ink-slate); --wash: color-mix(in srgb, var(--ink-slate) 13%, var(--paper)); }
+.app[data-ink="rose"] { --accent: var(--ink-rose); --wash: color-mix(in srgb, var(--ink-rose) 13%, var(--paper)); }
+
+/* ---------- Type, space, shape, layers, motion ---------------------------------- */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  /* Titles: Fraunces (bundled, in styles.css), with good system serifs for anything it doesn't cover. */
+  --serif: "Fraunces", "Iowan Old Style", "Charter", "Georgia", serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Apple's text styles: weight size/line-height family. */
+  --type-title: 700 28px/1.2 var(--serif);
+  --type-heading: 650 21px/1.3 var(--font);
+  --type-subheading: 650 17px/1.35 var(--font);
+  --type-body: 400 16px/1.55 var(--font);
+  --type-list-title: 650 15px/1.3 var(--font);
+  --type-callout: 400 14px/1.4 var(--font);
+  --type-footnote: 400 13px/1.35 var(--font);
+  --type-caption: 500 12px/1.3 var(--font);
+
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 20px;
+  --space-7: 24px;
+  --space-8: 32px;
+
+  --radius-sm: 6px; /* chips, kbd */
+  --radius-md: 8px; /* buttons, menu items */
+  --radius-lg: 10px; /* rows, inputs */
+  --radius-xl: 14px; /* menus, popovers, toasts */
+  --radius-2xl: 20px; /* sheets, dialogs */
+  --radius-full: 999px;
+
+  /* Layers, lowest first. A menu opened inside a sheet still shows above it. */
+  --z-sticky: 10;
+  --z-sheet: 40;
+  --z-dropdown: 50;
+  --z-dialog: 70;
+  --z-toast: 80;
+  --z-tooltip: 90;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-slow: 250ms;
+  --dur-sheet: 450ms;
+  /* How far popups grow from as they open; reduced motion turns this off and keeps the fade. */
+  --pop-scale: 0.96;
+  --pop-shift: 8px;
+
+  --kb: 0px; /* height of the on-screen keyboard (set from script) */
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --pop-scale: 1;
+    --pop-shift: 0px;
+  }
+}

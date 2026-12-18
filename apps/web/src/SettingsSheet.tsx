@@ -1,7 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
-import { confirmDialog } from "./ui";
+import { Sheet, SheetHeader, confirmDialog } from "./ui";
+import { keysOf, run } from "./commands";
 import { GoogleLogo } from "./icons";
 import {
   type AccountUser,
@@ -28,6 +29,7 @@ import {
   unsyncedCount,
 } from "./account";
 import { AppleCanceled, appleSignInAvailable, authorizeWithApple } from "./appleSignIn";
+import type { QuickNoteKeys } from "./desktopMenu";
 
 export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSignIn: () => void }) {
   const s = useSyncExternalStore(settings.subscribe, settings.get);
@@ -40,102 +42,121 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
   }
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
-        <header className="sheet-header">
-          <h2>Settings</h2>
-          <button className="text-btn" onClick={onClose}>
-            Done
-          </button>
-        </header>
+    <Sheet label="Settings" onClose={onClose}>
+      <SheetHeader title="Settings" />
 
-        <section className="sheet-section">
-          <h3>Account</h3>
-          {signedIn ? (
-            <>
-              <p className="account-line">
-                Signed in as <strong>{s.username}</strong>
-                {s.appleAccount && <span className="muted"> with Apple</span>}
-                <span className="muted"> · {host}</span>
-              </p>
-              <label className="switch-row">
-                <span>
-                  Work Offline
-                  <small>Pause syncing. Changes are kept on this device and upload when you turn this off.</small>
-                </span>
-                <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} />
-              </label>
-              {s.appleAccount ? (
-                <>
-                  <SignOutButton onDone={onClose} />
-                  <DeleteAppleAccount onDone={onClose} />
-                </>
-              ) : (
-                <AccountDetails onDone={onClose} />
-              )}
-            </>
-          ) : (
-            <>
-              <p className="muted">
-                You're using ProperNotes without an account, so your notes are only on this device. Sign in to sync them
-                across your devices and use them from Claude and ChatGPT.
-              </p>
-              <button className="primary-btn" onClick={onSignIn}>
-                Sign In or Create Account
-              </button>
-            </>
-          )}
-        </section>
+      <section className="sheet-section">
+        <h3>Account</h3>
+        {signedIn ? (
+          <>
+            <p className="account-line">
+              Signed in as <strong>{s.username}</strong>
+              {s.appleAccount && <span className="muted"> with Apple</span>}
+              <span className="muted"> · {host}</span>
+            </p>
+            <label className="switch-row">
+              <span>
+                Work Offline
+                <small>Pause syncing. Changes are kept on this device and upload when you turn this off.</small>
+              </span>
+              <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} data-command="sync.offline" />
+            </label>
+            {s.appleAccount ? (
+              <>
+                <SignOutButton onDone={onClose} />
+                <DeleteAppleAccount onDone={onClose} />
+              </>
+            ) : (
+              <AccountDetails onDone={onClose} />
+            )}
+          </>
+        ) : (
+          <>
+            <p className="muted">
+              You're using ProperNotes without an account, so your notes are only on this device. Sign in to sync them
+              across your devices and use them from Claude and ChatGPT.
+            </p>
+            <button className="primary-btn" onClick={onSignIn}>
+              Sign In or Create Account
+            </button>
+          </>
+        )}
+      </section>
 
+      <section className="sheet-section">
+        <h3>Lists</h3>
+        <label className="switch-row">
+          <span>
+            Move Checked Items to Bottom
+            <small>When you check off an item, it moves below the items still to do.</small>
+          </span>
+          <input
+            type="checkbox"
+            checked={s.sinkChecked}
+            onChange={(e) => settings.set({ sinkChecked: e.target.checked })}
+          />
+        </label>
+      </section>
+
+      <section className="sheet-section">
+        <h3>Keyboard</h3>
+        <label className="switch-row">
+          <span>
+            Single-Key Shortcuts
+            <small>
+              When you aren't typing: N for a new note, / to search, ? for all shortcuts, G then E for Everything.
+              With them off, typing in the note list jumps to a title.
+            </small>
+          </span>
+          <input type="checkbox" checked={s.singleKeys} onChange={(e) => settings.set({ singleKeys: e.target.checked })} />
+        </label>
+        <button
+          className="text-btn"
+          data-command="app.shortcuts"
+          onClick={() => {
+            onClose();
+            run("app.shortcuts");
+          }}
+        >
+          Show All Shortcuts <kbd className="hide-touch">{keysOf("app.shortcuts")}</kbd>
+        </button>
+      </section>
+
+      {window.quillDesktop?.quickNote && <QuickNoteSection />}
+
+      {signedIn && isNative && (
         <section className="sheet-section">
-          <h3>Lists</h3>
+          <h3>Notifications</h3>
           <label className="switch-row">
             <span>
-              Move Checked Items to Bottom
-              <small>When you check off an item, it moves below the items still to do.</small>
+              Notes Changed on Other Devices
+              <small>
+                Show a notification when a note changes on another device or in Claude or ChatGPT. Notes stay in sync
+                either way.
+              </small>
             </span>
             <input
               type="checkbox"
-              checked={s.sinkChecked}
-              onChange={(e) => settings.set({ sinkChecked: e.target.checked })}
+              checked={s.changeAlerts}
+              onChange={async (e) => {
+                const on = e.target.checked;
+                if (on && !(await ensureNotificationPermission())) {
+                  void confirmDialog({
+                    title: "Notifications are off",
+                    message: "Turn on notifications for ProperNotes in the iPhone's Settings app first.",
+                    confirmLabel: "OK",
+                  });
+                  return;
+                }
+                settings.set({ changeAlerts: on });
+              }}
             />
           </label>
         </section>
+      )}
 
-        {signedIn && isNative && (
-          <section className="sheet-section">
-            <h3>Notifications</h3>
-            <label className="switch-row">
-              <span>
-                Notes Changed on Other Devices
-                <small>
-                  Show a notification when a note changes on another device or in Claude or ChatGPT. Notes stay in
-                  sync either way.
-                </small>
-              </span>
-              <input
-                type="checkbox"
-                checked={s.changeAlerts}
-                onChange={async (e) => {
-                  const on = e.target.checked;
-                  if (on && !(await ensureNotificationPermission())) {
-                    void confirmDialog({
-                      title: "Notifications are off",
-                      message: "Turn on notifications for ProperNotes in the iPhone's Settings app first.",
-                      confirmLabel: "OK",
-                    });
-                    return;
-                  }
-                  settings.set({ changeAlerts: on });
-                }}
-              />
-            </label>
-          </section>
-        )}
-
-        {signedIn && <ConnectorSection />}
-      </div>
-    </div>
+      {signedIn && <ConnectorSection />}
+    </Sheet>
   );
 }
 
@@ -755,5 +776,51 @@ function CopyField({ value }: { value: string }) {
         {copied ? "Copied" : "Copy"}
       </button>
     </div>
+  );
+}
+
+/** "Control+Alt+Command+N" as the Mac writes it: ⌃⌥⌘N. */
+const macKeys = (accel: string) =>
+  accel
+    .split("+")
+    .map((k) => ({ Control: "⌃", Alt: "⌥", Shift: "⇧", Command: "⌘", Space: "Space" })[k] ?? k)
+    .join("");
+
+/** The Mac app's Quick Note shortcut (QuickNote.tsx): which one, or none. */
+function QuickNoteSection() {
+  const bridge = window.quillDesktop!.quickNote!;
+  const [state, setState] = useState<QuickNoteKeys | null>(null);
+  useEffect(() => void bridge.get().then(setState), [bridge]);
+  if (!state) return null;
+  return (
+    <section className="sheet-section">
+      <h3>Quick Note</h3>
+      <label className="switch-row">
+        <span>
+          Shortcut in Any App
+          <small>
+            Opens a small window over whatever you're doing, to jot a note. It goes in Unfiled, or the folder you pick
+            there.
+          </small>
+        </span>
+        <select
+          className="keys-select"
+          value={state.keys ?? ""}
+          onChange={async (e) => setState(await bridge.set(e.target.value || null))}
+        >
+          {state.choices.map((k) => (
+            <option key={k} value={k}>
+              {macKeys(k)}
+            </option>
+          ))}
+          <option value="">Off</option>
+        </select>
+      </label>
+      {state.keys && !state.active && (
+        <p className="error" role="alert">
+          {macKeys(state.keys)} is taken by another app. Choose another.
+        </p>
+      )}
+    </section>
   );
 }
