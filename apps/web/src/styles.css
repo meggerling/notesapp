@@ -2290,3 +2290,27 @@ i.glyph {
 .member-list .member-role {
   font-size: 13px;
 }
+
+/* ---- publish to web (share sheet) ---- */
+.publish-section .primary-btn.small {
+  align-self: flex-start;
+}
+.publish-link input {
+  letter-spacing: normal;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.sheet-section p.publish-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.publish-meta a {
+  color: var(--accent);
+}
+.publish-meta .text-btn {
+  font-size: 13px;
+  padding: 0;
+}

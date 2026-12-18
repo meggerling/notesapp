@@ -7,6 +7,7 @@ import type { CodePurpose, NotesDB, User } from "./db.ts";
 import type { Mailer } from "./mail.ts";
 import { assistantFromUserAgent, createMcpServer } from "./mcp.ts";
 import { sharingRoutes } from "./sharing.ts";
+import { publishHostGuard, publishRoutes } from "./publish.ts";
 import { type AppleAuth, type AppleIdentity, AppleAuthError } from "./apple.ts";
 import { Notifier, type PushSender } from "./push.ts";
 import {
@@ -51,6 +52,13 @@ export interface AppOptions {
   pushSender?: PushSender;
   /** Batching of pushes after writes (see Notifier). */
   pushTiming?: { debounceMs?: number; maxWaitMs?: number };
+  /**
+   * Where published notes are served (PUBLISH_URL), ideally a domain of their own so a page can never
+   * run on the app's origin. Defaults to publicUrl.
+   */
+  publishUrl?: string;
+  /** Address for "Report this page" on published notes. */
+  reportEmail?: string;
 }
 
 const SIX_MONTHS = 182 * 86_400_000;
@@ -82,6 +90,8 @@ export function createApp({
   pushTiming,
   apple,
   editSharing = false,
+  publishUrl = publicUrl,
+  reportEmail,
 }: AppOptions) {
   const app = express();
   // Every accepted write tells the user's other devices to sync.
@@ -90,6 +100,7 @@ export function createApp({
   app.disable("x-powered-by");
   // Behind Render's (or any) reverse proxy: use the client IP it forwards, for rate limiting.
   app.set("trust proxy", 1);
+  app.use(publishHostGuard(publicUrl, publishUrl));
   app.use(express.json({ limit: "20mb" }));
 
   // The iOS app (capacitor://localhost) and dev servers call the API cross-origin.
@@ -507,6 +518,7 @@ export function createApp({
   // ---- sharing -----------------------------------------------------------------------
 
   sharingRoutes(app, { db, publicUrl, requireSession, sendMail: mailer ? sendMail : undefined, editSharing });
+  publishRoutes(app, { db, requireSession, publishUrl: publishUrl.replace(/\/$/, ""), reportEmail });
 
   // ---- AI connector links -------------------------------------------------------------
   // Assistants can't type a password, so each account gets a revocable key for its MCP link.

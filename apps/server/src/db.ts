@@ -59,6 +59,12 @@ export interface AppleLink {
 }
 
 export type UserWithHash = User & { passwordHash: string };
+/** A note's public page (publish to web). */
+export interface PublishedLink {
+  token: string;
+  createdAt: number;
+  views: number;
+}
 export type CodePurpose = "verify" | "reset";
 
 const toUser = (r: any): UserWithHash => ({
@@ -949,6 +955,76 @@ export class NotesDB {
     ).map((r) => ({ id: r.id as string, noteId: r.note_id as string }));
     for (const i of ids) this.acceptInvite(i.id, userId);
     return ids.map((i) => i.noteId);
+  }
+
+  // ---- publish to web -------------------------------------------------------
+
+  /** The note's live public page, if it's published. */
+  publishedLink(noteId: string): PublishedLink | undefined {
+    const r = this.db
+      .prepare("SELECT * FROM share_links WHERE note_id = ? AND kind = 'publish' AND revoked_at IS NULL")
+      .get(noteId) as any;
+    return r ? { token: r.token, createdAt: r.created_at, views: r.views } : undefined;
+  }
+
+  /** Whether a page for this note was ever taken down for abuse. */
+  publishTakenDown(noteId: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM share_links WHERE note_id = ? AND taken_down_at IS NOT NULL").get(noteId);
+  }
+
+  /** Publishes the note at `token`, unless it's already published (then its link is kept). */
+  publish(noteId: string, userId: string, token: string): PublishedLink {
+    return this.tx(() => {
+      const live = this.publishedLink(noteId);
+      if (live) return live;
+      const now = Date.now();
+      this.db
+        .prepare("INSERT INTO share_links (token, note_id, kind, created_by, created_at) VALUES (?, ?, 'publish', ?, ?)")
+        .run(token, noteId, userId, now);
+      return { token, createdAt: now, views: 0 };
+    });
+  }
+
+  unpublish(noteId: string): boolean {
+    return (
+      this.db
+        .prepare("UPDATE share_links SET revoked_at = ? WHERE note_id = ? AND kind = 'publish' AND revoked_at IS NULL")
+        .run(Date.now(), noteId).changes > 0
+    );
+  }
+
+  /** Removes a page for abuse: unpublished, and the note can't be published again. */
+  takeDown(token: string): { noteId: string; ownerId: string | null } | undefined {
+    return this.tx(() => {
+      const r = this.db
+        .prepare("SELECT l.note_id, n.user_id FROM share_links l JOIN notes n ON n.id = l.note_id WHERE l.token = ?")
+        .get(token) as any;
+      if (!r) return undefined;
+      const now = Date.now();
+      this.db
+        .prepare("UPDATE share_links SET revoked_at = coalesce(revoked_at, ?), taken_down_at = ? WHERE token = ?")
+        .run(now, now, token);
+      return { noteId: r.note_id, ownerId: r.user_id ?? null };
+    });
+  }
+
+  /**
+   * What a public page shows, counting the view. Nothing once the link is revoked, or the note is
+   * deleted or in its owner's trash.
+   */
+  viewPublished(token: string, count = true): { body: string; updatedAt: number } | undefined {
+    const r = this.db
+      .prepare(
+        `SELECT n.body, n.updated_at FROM share_links l
+         JOIN notes n ON n.id = l.note_id
+         LEFT JOIN note_user_state s ON s.note_id = n.id AND s.user_id = n.user_id
+         WHERE l.token = ? AND l.kind = 'publish' AND l.revoked_at IS NULL
+           AND n.deleted = 0 AND s.trashed_at IS NULL`,
+      )
+      .get(token) as any;
+    if (!r) return undefined;
+    if (count) this.db.prepare("UPDATE share_links SET views = views + 1, last_viewed_at = ? WHERE token = ?").run(Date.now(), token);
+    return { body: r.body, updatedAt: r.updated_at };
   }
 
   // ---- sync -----------------------------------------------------------------

@@ -1,10 +1,22 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { noteTitle } from "@quill/shared";
 import type { LocalNote } from "./db";
 import { describeError } from "./account";
 import { settings } from "./settings";
 import { confirmDialog, toast } from "./ui";
-import { ROLE_LABEL, type SharingInfo, leaveNote, loadSharing, removeMember, shareNote, withdrawInvite } from "./sharing";
+import {
+  ROLE_LABEL,
+  type PublishInfo,
+  type SharingInfo,
+  leaveNote,
+  loadPublish,
+  loadSharing,
+  publishNote,
+  removeMember,
+  shareNote,
+  unpublishNote,
+  withdrawInvite,
+} from "./sharing";
 
 /**
  * Who a note is shared with. The owner invites people by email or username and removes them;
@@ -13,6 +25,7 @@ import { ROLE_LABEL, type SharingInfo, leaveNote, loadSharing, removeMember, sha
 export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose: () => void; onLeft: () => void }) {
   const me = useSyncExternalStore(settings.subscribe, settings.get).userId;
   const [info, setInfo] = useState<SharingInfo | null>(null);
+  const [pub, setPub] = useState<PublishInfo | null>(null);
   const [loadError, setLoadError] = useState("");
   const [to, setTo] = useState("");
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -20,7 +33,13 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
   const title = noteTitle(note.body);
 
   useEffect(() => {
-    loadSharing(note.id).then(setInfo, (e) => setLoadError(describeError(e)));
+    loadSharing(note.id).then(
+      (i) => {
+        setInfo(i);
+        if (i.role === "owner") loadPublish(note.id).then(setPub, () => {});
+      },
+      (e) => setLoadError(describeError(e)),
+    );
   }, [note.id]);
 
   useEffect(() => {
@@ -143,9 +162,11 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
                 </li>
               ))}
             </ul>
-            {info.members.length < 2 && !info.invites.length && <p className="muted">Only you can see this note.</p>}
+            {info.members.length < 2 && !info.invites.length && !pub?.published && <p className="muted">Only you can see this note.</p>}
           </section>
         )}
+
+        {info && owner && pub && <PublishSection noteId={note.id} pub={pub} setPub={setPub} busy={busy} run={run} />}
 
         {info && !owner && (
           <section className="sheet-section">
@@ -173,5 +194,80 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
         )}
       </div>
     </div>
+  );
+}
+
+/** The owner's "Publish to web": a read-only page anyone with the link can open. */
+function PublishSection({
+  noteId,
+  pub,
+  setPub,
+  busy,
+  run,
+}: {
+  noteId: string;
+  pub: PublishInfo;
+  setPub: (p: PublishInfo) => void;
+  busy: boolean;
+  run: (fn: () => Promise<void>) => Promise<void>;
+}) {
+  const page = pub.published;
+  const input = useRef<HTMLInputElement>(null);
+  const copy = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("Link copied");
+    } catch {
+      input.current?.select(); // no clipboard access: leave it selected to copy by hand
+    }
+  };
+
+  return (
+    <section className="sheet-section publish-section">
+      <h3>Publish to web</h3>
+      {pub.takenDown ? (
+        <p className="error">This note's page was taken down for breaking the rules, so it can't be published again.</p>
+      ) : page ? (
+        <>
+          <p>Anyone with the link can read this note, without an account. Your changes show up on the page. Search engines don't list it.</p>
+          <div className="code-row publish-link">
+            <input readOnly value={page.url} aria-label="Page link" ref={input} onFocus={(e) => e.currentTarget.select()} />
+            <button className="primary-btn small" onClick={() => void copy(page.url)}>
+              Copy
+            </button>
+          </div>
+          <p className="muted publish-meta">
+            <a href={page.url} target="_blank" rel="noopener noreferrer">
+              Open page
+            </a>
+            <span aria-hidden="true"> · </span>
+            {page.views === 1 ? "1 view" : `${page.views.toLocaleString()} views`}
+            <span aria-hidden="true"> · </span>
+            <button
+              className="text-btn danger"
+              disabled={busy}
+              onClick={async () => {
+                const ok = await confirmDialog({
+                  title: "Stop publishing?",
+                  message: "The link stops working right away. If you publish again, the note gets a new link.",
+                  confirmLabel: "Stop Publishing",
+                  destructive: true,
+                });
+                if (ok) void run(async () => setPub(await unpublishNote(noteId)));
+              }}
+            >
+              Stop publishing
+            </button>
+          </p>
+        </>
+      ) : (
+        <>
+          <p>Make a read-only page of this note that anyone with the link can open, without an account. Search engines don't list it.</p>
+          <button className="primary-btn small" disabled={busy} onClick={() => void run(async () => setPub(await publishNote(noteId)))}>
+            Publish
+          </button>
+        </>
+      )}
+    </section>
   );
 }

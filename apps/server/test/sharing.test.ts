@@ -376,7 +376,7 @@ test("migrating a database from before sharing keeps every note with its owner, 
   const again = new NotesDB(file);
   assert.equal(again.pull("u1", 0).notes.length, 3);
   const check = new DatabaseSync(file);
-  assert.deepEqual(check.prepare("SELECT version FROM migrations").all().map((r: any) => r.version), [1, 2]);
+  assert.deepEqual(check.prepare("SELECT version FROM migrations").all().map((r: any) => r.version), [1, 2, 3]);
   assert.equal((check.prepare("SELECT COUNT(*) AS n FROM note_members").get() as any).n, 3);
   check.close();
   rmSync(dir, { recursive: true, force: true });

@@ -340,7 +340,30 @@ local server and used as a viewer of a shared note. The server's CORS already co
   sync the note in. Opening links in the apps is §6.4 (Universal Links and a Mac URL handler), not
   done yet.
 
-**Next slices:** publish to web.
+**Slice 5 (publish to web), done:**
+
+- The owner publishes a note from the share sheet: a read-only page at `/p/<token>` (256 random bits)
+  that anyone with the link can open. It shows the note as it is now, so edits appear at once. Trashing the note
+  hides the page; deleting it or "Stop publishing" ends it, and publishing again makes a new link.
+  The sheet shows the link (Copy, Open page) and a views count.
+- The page is safe whatever the note holds:
+  - The body is rebuilt from an allow-list of the editor's tags and attributes. Links are web and mail
+    only, and every tag is closed and its text escaped.
+  - It's sent with `default-src 'none'; sandbox` (no scripts, no outside requests, an opaque origin
+    that can't read the app's storage), plus `noindex`, `no-store` and `frame-ancestors 'none'`.
+  - The web app's service worker leaves `/p/` alone, or an installed app would show itself instead
+    of the page.
+- `PUBLISH_URL` serves pages from a domain of their own. That domain serves pages and nothing else,
+  and page links on the app's domain redirect there. Unset, pages use the app's domain, protected by
+  the sandbox. This keeps §10 decision 5 open: any domain pointed at the server works.
+- Abuse: 30 new pages a day per person, a "Report this page" link (`REPORT_EMAIL`), and
+  `npm run take-down -w @quill/server -- <link>`. A takedown ends the page and blocks the note from
+  being published again.
+- Not done: gating to Pro (§10 decision 1; there's no billing yet), an admin workbench, and an option
+  to let search engines in. The token is stored as is, not hashed, so the owner can copy the link
+  again; the page is public anyway.
+
+**Phase A is complete.** Next: §10 decisions, then the Yjs spike (phase B).
 
 ## 10. Decisions for you
 

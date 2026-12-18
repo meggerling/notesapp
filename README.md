@@ -45,6 +45,7 @@ For development with hot reload: `npm run dev` (web on http://localhost:5173, AP
 - Set `ALLOW_SIGNUPS=false` to stop new accounts from being created (the first account always can be).
   This covers Sign in with Apple too: existing Apple accounts can still sign in.
 - Locked out with no email on the account? On the server, run `npm run reset-password -w @quill/server -- <username>`.
+- A published note breaking the rules? On the server, run `npm run take-down -w @quill/server -- <page link>`. The page goes at once and the note can't be published again.
 - Google and Microsoft sign-in are planned.
 
 ### Sign in with Apple
@@ -222,6 +223,8 @@ Then open the site and create your account.
 | `QUILL_TOKEN` | unset | Legacy shared token, still accepted on `/mcp` as the first account |
 | `RESEND_API_KEY`, `MAIL_FROM` | unset | Turn on email: verification codes and "Forgot password?". Without them, a local server prints emails to its log and a hosted one (Render, or `NODE_ENV=production`) leaves email off |
 | `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants |
+| `PUBLISH_URL` | `PUBLIC_URL` | Where published notes are served (`/p/<token>`). Point a domain of their own at the same server (e.g. `https://pages.example.com`): that domain then serves pages only, and page links on the app's domain redirect there |
+| `REPORT_EMAIL` | unset | Shown as "Report this page" on published notes |
 | `APNS_*` | unset | Push notifications; see [Reminders & push notifications](#reminders--push-notifications) |
 
 ## Tests

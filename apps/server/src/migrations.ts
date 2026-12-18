@@ -88,6 +88,30 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 3,
+    name: "sharing: publish to web",
+    up(db) {
+      db.exec(`
+        -- A note published as a public page at /p/<token>. The token is kept as is, not hashed: the
+        -- page is public by design, and the owner needs the link again to copy it. Unpublishing sets
+        -- revoked_at (the link stays dead; publishing again makes a new one). taken_down_at marks a
+        -- page removed for abuse, which also stops the note being published again.
+        CREATE TABLE share_links (
+          token          TEXT PRIMARY KEY,
+          note_id        TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+          kind           TEXT NOT NULL,
+          created_by     TEXT REFERENCES users(id) ON DELETE SET NULL,
+          created_at     INTEGER NOT NULL,
+          revoked_at     INTEGER,
+          taken_down_at  INTEGER,
+          views          INTEGER NOT NULL DEFAULT 0,
+          last_viewed_at INTEGER
+        );
+        CREATE UNIQUE INDEX share_links_live ON share_links(note_id, kind) WHERE revoked_at IS NULL;
+      `);
+    },
+  },
 ];
 
 /** Applies the migrations this database hasn't had yet. */

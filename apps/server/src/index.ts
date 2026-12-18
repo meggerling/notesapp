@@ -12,6 +12,8 @@ const PORT = Number(process.env.PORT ?? 8787);
 const DATA_DIR = resolve(process.env.DATA_DIR ?? join(here, "../../../data"));
 // RENDER_EXTERNAL_URL is set automatically on Render.
 const PUBLIC_URL = (process.env.PUBLIC_URL ?? process.env.RENDER_EXTERNAL_URL ?? `http://localhost:${PORT}`).replace(/\/$/, "");
+// Published notes, ideally on a domain of their own (see publish.ts). Defaults to PUBLIC_URL.
+const PUBLISH_URL = (process.env.PUBLISH_URL || PUBLIC_URL).replace(/\/$/, "");
 const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(here, "../../web/dist"));
 // Set ALLOW_SIGNUPS=false to stop new accounts being created (the first account always can be).
 const ALLOW_SIGNUPS = (process.env.ALLOW_SIGNUPS ?? "true").toLowerCase() !== "false";
@@ -49,6 +51,8 @@ const apns = apnsConfigFromEnv();
 const app = createApp({
   db,
   publicUrl: PUBLIC_URL,
+  publishUrl: PUBLISH_URL,
+  reportEmail: process.env.REPORT_EMAIL || undefined,
   staticDir: STATIC_DIR,
   allowSignups: ALLOW_SIGNUPS,
   legacyToken: process.env.QUILL_TOKEN || undefined,
@@ -66,6 +70,7 @@ app.listen(PORT, () => {
     Push: ${apns ? `APNs ${apns.production ? "production" : "sandbox"} (${apns.bundleId})` : "off (set APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY_PATH or APNS_KEY)"}
     Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
     Email: ${MAIL_STATUS}
+    Published notes: ${PUBLISH_URL === PUBLIC_URL ? `${PUBLISH_URL}/p/… (set PUBLISH_URL to give them a domain of their own)` : `${PUBLISH_URL}/p/…`}
     AI connector links are created per account in the app: Settings → Claude & ChatGPT.
 `);
 });

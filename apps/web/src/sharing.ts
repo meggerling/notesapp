@@ -77,3 +77,16 @@ export async function acceptInvite(token: string): Promise<string> {
 }
 
 export const ROLE_LABEL: Record<NoteRole, string> = { owner: "Owner", editor: "Can edit", viewer: "Can view" };
+
+// ---- publish to web ------------------------------------------------------------------
+
+export interface PublishInfo {
+  /** The note's public page, or null when it isn't published. */
+  published: { url: string; createdAt: number; views: number } | null;
+  /** A page for this note was removed for breaking the rules; it can't be published again. */
+  takenDown: boolean;
+}
+
+export const loadPublish = (noteId: string) => api<PublishInfo>(`/api/notes/${noteId}/publish`);
+export const publishNote = (noteId: string) => api<PublishInfo>(`/api/notes/${noteId}/publish`, { body: {} });
+export const unpublishNote = (noteId: string) => api<PublishInfo>(`/api/notes/${noteId}/publish`, { method: "DELETE" });
