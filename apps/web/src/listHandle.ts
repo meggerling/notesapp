@@ -133,6 +133,44 @@ const BOX_OFFSET = 38;
 const CHECK =
   '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+/** The lists nested in an item (a checklist item keeps them in its content div). */
+const NESTED_LISTS = ":scope > ul, :scope > ol, :scope > div > ul, :scope > div > ol";
+
+/** The item of `list` nearest height `y` (the one it's on, or the closest across a gap between items). */
+function nearestItem(list: Element, y: number): HTMLElement | null {
+  let best: HTMLElement | null = null;
+  let bestGap = Infinity;
+  for (const child of list.children) {
+    if (!isItem(child as HTMLElement)) continue;
+    const r = child.getBoundingClientRect();
+    if (!r.height) continue; // folded away
+    const gap = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+    if (gap < bestGap) [best, bestGap] = [child as HTMLElement, gap];
+    if (!gap) break;
+  }
+  return best;
+}
+
+/**
+ * The innermost item on the row at height `y`, from `el` (an item, or a list the pointer is over) down
+ * through the lists nested in it. A nested item's indent is its list's padding, inside its parent item,
+ * so the element under the pointer there is the parent's: going by the row instead keeps the grip on the
+ * line the pointer is beside all the way across to the grip.
+ */
+function rowItem(el: HTMLElement, y: number): HTMLElement | null {
+  let item = isItem(el) ? el : nearestItem(el, y);
+  while (item) {
+    const nested = [...item.querySelectorAll(NESTED_LISTS)].find((list) => {
+      const r = list.getBoundingClientRect();
+      return y >= r.top && y <= r.bottom;
+    });
+    const inner = nested && nearestItem(nested, y);
+    if (!inner) return item;
+    item = inner;
+  }
+  return item;
+}
+
 /** Distance from a block's top to the middle of its first line. */
 function firstLineMiddle(el: HTMLElement): number {
   if (el.tagName === "HR") return el.getBoundingClientRect().height / 2;
@@ -331,8 +369,8 @@ export class HandleView {
 
   private onHover = (e: MouseEvent) => {
     const t = e.target as HTMLElement;
-    const li = t.closest?.("li");
-    let next = li && this.view.dom.contains(li) ? (li as HTMLElement) : null;
+    const at = t.closest?.("li, ul, ol") as HTMLElement | null;
+    let next = at && this.view.dom.contains(at) ? rowItem(at, e.clientY) : null;
     // Outside a list: the paragraph, heading, quote, code block or divider (with a mouse only: a phone
     // has no margin to put the grip in).
     if (!next && !touchScreen.matches) next = this.blockEl(t);
