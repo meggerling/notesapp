@@ -5,6 +5,7 @@ https://claude.ai/artifact/SHk23tDR5vTzLxeLefyUSH (same family as ProperCal; onl
 
 ```
 index.html      landing page
+privacy/        privacy policy (propernotes.app/privacy/), linked from the footer
 tokens.css      colour, type and shape tokens (ProperCal's, with the teal accent)
 site.css        layout and components
 brand/          logo, mark, favicon and app icons (SVG; lettering outlined from Fraunces 600)
