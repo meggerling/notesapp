@@ -3,11 +3,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { newId, type DeviceRegistration, type SyncPushRequest } from "@quill/shared";
-import type { CodePurpose, NotesDB, User } from "./db.ts";
+import type { CodePurpose, NotesDB, User, UserWithHash } from "./db.ts";
 import type { Mailer } from "./mail.ts";
+import type { OAuthProvider, ProviderProfile } from "./oauth.ts";
 import { assistantFromUserAgent, createMcpServer } from "./mcp.ts";
 import { type AppleAuth, type AppleIdentity, AppleAuthError } from "./apple.ts";
 import { Notifier, type PushSender } from "./push.ts";
+import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { NotesOAuthProvider, SCOPE, consentRoutes } from "./mcpAuth.ts";
 import {
   RateLimiter,
   dummyPasswordHash,
@@ -50,6 +53,18 @@ export interface AppOptions {
   pushTiming?: { debounceMs?: number; maxWaitMs?: number };
   /** Gets one line per MCP request (status, method, tool, time, client). Off when left out. */
   mcpLog?: (line: string) => void;
+  /** Sign-in providers that are set up (Google for now). Each needs its callback URL registered with the provider. */
+  oauthProviders?: OAuthProvider[];
+  /**
+   * Where a provider sign-in may send the browser back to, besides publicUrl itself: for example
+   * the Vite dev server. Anything else is refused, so the flow can't be turned into an open redirect.
+   */
+  appOrigins?: string[];
+  /**
+   * OAuth sign-in for AI connectors (ChatGPT apps, Claude connectors). On by default when publicUrl is
+   * https or localhost, which OAuth requires. `rateLimits: false` lifts the SDK's per-IP limits (tests).
+   */
+  oauth?: boolean | { rateLimits: false };
 }
 
 const SIX_MONTHS = 182 * 86_400_000;
@@ -60,10 +75,16 @@ const publicUser = (u: User) => ({
   createdAt: u.createdAt,
   email: u.email,
   emailVerified: u.emailVerified,
+  hasPassword: u.hasPassword,
 });
 
 const CODE_TTL = 15 * 60_000;
 const CODE_ATTEMPTS = 5;
+/** How long a provider sign-in may take, and how long the app has to swap its login code. */
+const OAUTH_STATE_TTL = 10 * 60_000;
+const LOGIN_CODE_TTL = 60_000;
+/** Accounts without a password may make sensitive changes this soon after signing in. */
+const RECENT_SIGN_IN = 10 * 60_000;
 
 export function createApp({
   db,
@@ -78,6 +99,9 @@ export function createApp({
   pushTiming,
   apple,
   mcpLog,
+  oauthProviders = [],
+  appOrigins = [],
+  oauth: oauthOption = true,
 }: AppOptions) {
   const app = express();
   // Every accepted write tells the user's other devices to sync.
@@ -116,6 +140,37 @@ export function createApp({
 
   const fail = (res: Response, status: number, message: string) => void res.status(status).json({ error: message });
 
+  // ---- OAuth for AI connectors --------------------------------------------------------
+  // The MCP SDK serves discovery (/.well-known/...), /register, /authorize, /token and /revoke;
+  // mcpAuth.ts keeps the clients, codes and tokens and serves the sign-in and consent page.
+  const mcpUrl = `${publicUrl}/mcp`;
+  const oauthAllowed = (() => {
+    const u = new URL(publicUrl);
+    return u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1";
+  })();
+  const oauth = oauthOption && oauthAllowed ? new NotesOAuthProvider(db, mcpUrl) : undefined;
+  const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(new URL(mcpUrl));
+  if (oauth) {
+    const rateLimit = typeof oauthOption === "object" && oauthOption.rateLimits === false ? (false as const) : undefined;
+    app.use(
+      mcpAuthRouter({
+        provider: oauth,
+        issuerUrl: new URL(publicUrl),
+        resourceServerUrl: new URL(mcpUrl),
+        resourceName: "ProperNotes",
+        scopesSupported: [SCOPE],
+        // Registered apps keep working: a client secret that expired would silently disconnect them.
+        clientRegistrationOptions: { clientSecretExpirySeconds: 0, ...(rateLimit === false && { rateLimit }) },
+        ...(rateLimit === false && {
+          authorizationOptions: { rateLimit },
+          tokenOptions: { rateLimit },
+          revocationOptions: { rateLimit },
+        }),
+      }),
+    );
+    app.use(consentRoutes(oauth, requireSession));
+  }
+
   // Brute-force protection: per client IP across all auth calls, and per username for failed logins.
   const ipLimit = new RateLimiter(rateLimits.perIp, 15 * 60_000);
   const userLimit = new RateLimiter(rateLimits.perUsername, 15 * 60_000);
@@ -147,6 +202,12 @@ export function createApp({
         email,
         `${code} is your ProperNotes verification code`,
         `Enter this code in ProperNotes to confirm your email address:\n\n${code}\n\nIt expires in 15 minutes. If you didn't add this address to a ProperNotes account, you can ignore this email.`,
+      );
+    } else if (purpose === "confirm") {
+      sendMail(
+        email,
+        `${code} is your ProperNotes confirmation code`,
+        `Enter this code in ProperNotes to confirm a change to your account "${user.username}":\n\n${code}\n\nIt expires in 15 minutes. If you didn't ask for this, you can ignore this email.`,
       );
     } else {
       sendMail(
@@ -185,6 +246,28 @@ export function createApp({
     return undefined;
   };
 
+  /**
+   * Checks it's really the account holder before a sensitive change (email, deletion), so an
+   * unlocked device or a stolen session can't do it. With a password: the password. Without one
+   * (a Google account): a code emailed to the verified address, or a sign-in in the last few minutes.
+   * Returns an error message (for a 403, which the app must not take as an ended session), or null.
+   */
+  const confirmIdentity = async (user: UserWithHash, body: any, tokenHash: string): Promise<string | null> => {
+    if (user.hasPassword) {
+      const ok = typeof body?.password === "string" && (await verifyPassword(body.password, user.passwordHash));
+      return ok ? null : "That password is incorrect.";
+    }
+    if (body?.code !== undefined) {
+      const result = checkCode(user.id, "confirm", body.code);
+      return typeof result === "string" ? result : null;
+    }
+    const signedInAt = db.sessionCreatedAt(tokenHash) ?? 0;
+    if (Date.now() - signedInAt < RECENT_SIGN_IN) return null;
+    return mailer && user.emailVerified
+      ? "Enter the code we email you to confirm."
+      : "For your security, sign out and sign in again, then try this within 10 minutes.";
+  };
+
   // ---- accounts -------------------------------------------------------------------
 
   app.get("/api/health", (_req, res) => void res.json({ ok: true }));
@@ -192,7 +275,12 @@ export function createApp({
   app.get(
     "/api/auth/config",
     (_req, res) =>
-      void res.json({ allowSignups: allowSignups || db.userCount() === 0, email: !!mailer, apple: !!apple }),
+      void res.json({
+        allowSignups: allowSignups || db.userCount() === 0,
+        email: !!mailer,
+        apple: !!apple,
+        providers: oauthProviders.map((p) => ({ id: p.id, name: p.name })),
+      }),
   );
 
   app.post("/api/auth/signup", async (req, res) => {
@@ -310,8 +398,9 @@ export function createApp({
     res.json({
       user: publicUser(user),
       // How this account signs in, so the app can offer the right confirmations.
-      auth: { password: !!user.passwordHash, apple: !!db.appleLink({ userId: user.id }) },
+      auth: { password: user.hasPassword, apple: !!db.appleLink({ userId: user.id }) },
       connectorKey: db.connectorKeyInfo(user.id) ?? null,
+      identities: db.identitiesFor(user.id).map((i) => ({ provider: i.provider, email: i.email, createdAt: i.createdAt })),
     });
   });
 
@@ -320,7 +409,10 @@ export function createApp({
     if (wait) return limited(res, wait);
     const { currentPassword, newPassword } = req.body ?? {};
     const user = db.getUser(res.locals.userId)!;
-    if (typeof currentPassword !== "string" || !user.passwordHash || !(await verifyPassword(currentPassword, user.passwordHash))) {
+    // Accounts made with Google have no password yet; they can add one without a current one.
+    // Accounts made with Apple stay Apple-only (the app offers no password for them).
+    const appleOnly = !user.hasPassword && !!db.appleLink({ userId: user.id });
+    if (appleOnly || (user.hasPassword && (typeof currentPassword !== "string" || !(await verifyPassword(currentPassword, user.passwordHash))))) {
       return fail(res, 401, "Your current password is incorrect.");
     }
     const problem = validatePassword(newPassword);
@@ -330,8 +422,8 @@ export function createApp({
     if (user.email && user.emailVerified) {
       sendMail(
         user.email,
-        "Your ProperNotes password was changed",
-        `The password for your ProperNotes account "${user.username}" was just changed, and your other devices were signed out.\n\nIf this wasn't you, reset your password from the sign-in screen ("Forgot password?").`,
+        user.hasPassword ? "Your ProperNotes password was changed" : "A password was added to your ProperNotes account",
+        `The password for your ProperNotes account "${user.username}" was just ${user.hasPassword ? "changed" : "set"}, and your other devices were signed out.\n\nIf this wasn't you, reset your password from the sign-in screen ("Forgot password?").`,
       );
     }
     res.json({ ok: true });
@@ -343,12 +435,10 @@ export function createApp({
     if (!mailer) return fail(res, 501, "Email isn't set up on this server.");
     const wait = ipLimit.hit(req.ip ?? "");
     if (wait) return limited(res, wait);
-    const { email: rawEmail, password } = req.body ?? {};
+    const { email: rawEmail } = req.body ?? {};
     const user = db.getUser(res.locals.userId)!;
-    // 403, not 401: a wrong password here must not look like an ended session to the app.
-    if (typeof password !== "string" || !(await verifyPassword(password, user.passwordHash))) {
-      return fail(res, 403, "That password is incorrect.");
-    }
+    const denied = await confirmIdentity(user, req.body, res.locals.tokenHash);
+    if (denied) return fail(res, 403, denied);
     const email = normalizeEmail(rawEmail);
     if (!email) return fail(res, 400, "Enter a valid email address.");
     const owner = db.findUserByVerifiedEmail(email);
@@ -431,6 +521,182 @@ export function createApp({
     res.json({ token: startSession(user.id), user: publicUser(user) });
   });
 
+  // ---- sign in with Google (and later Apple and Microsoft) -------------------------------
+  //
+  //  1. The app POSTs /api/auth/oauth/:provider/start and sends the browser to the URL it gets back.
+  //     (A POST, so a signed-in user adding Google to their account can send their session.)
+  //  2. The provider sends the browser to /api/auth/oauth/:provider/callback.
+  //  3. The callback finds or creates the account and sends the browser back to the app with a
+  //     one-time code in the URL fragment: #login_code=…  (never the session token itself).
+  //  4. The app swaps the code for a session with POST /api/auth/exchange.
+
+  const providerById = new Map(oauthProviders.map((p) => [p.id, p]));
+  const allowedOrigins = new Set([publicUrl, ...appOrigins].map((u) => new URL(u).origin));
+
+  /** Sends the browser back to the app with the result in the fragment, where servers and logs never see it. */
+  const backToApp = (res: Response, returnTo: string, params: Record<string, string>) => {
+    const url = new URL(returnTo);
+    url.hash = new URLSearchParams(params).toString();
+    res.redirect(303, url.toString());
+  };
+
+  app.post("/api/auth/oauth/:provider/start", (req, res) => {
+    const wait = ipLimit.hit(req.ip ?? "");
+    if (wait) return limited(res, wait);
+    const provider = providerById.get(req.params.provider);
+    if (!provider) return fail(res, 404, "That sign-in method isn't set up on this server.");
+    let returnTo: URL;
+    try {
+      returnTo = new URL(req.body?.returnTo ?? publicUrl);
+    } catch {
+      return fail(res, 400, "Invalid return address.");
+    }
+    if (!allowedOrigins.has(returnTo.origin)) return fail(res, 400, "Invalid return address.");
+    returnTo.hash = "";
+
+    let linkUserId: string | null = null;
+    if (req.body?.link) {
+      const token = bearer(req);
+      linkUserId = (token && db.useSession(sha256(token), sessionTtlMs)) || null;
+      if (!linkUserId) return void res.status(401).json({ error: "signed_out", message: "Please sign in again." });
+    }
+
+    const state = newSecret("");
+    const codeVerifier = newSecret("");
+    const nonce = newSecret("");
+    db.putOAuthState(sha256(state), { provider: provider.id, codeVerifier, nonce, returnTo: returnTo.toString(), linkUserId }, OAUTH_STATE_TTL);
+    res.json({ url: provider.authorizationUrl(state, codeVerifier, nonce).toString() });
+  });
+
+  /** Picks a free username from the person's email or name: "jane.doe", then "jane.doe-4821". */
+  const usernameFor = (profile: ProviderProfile): string => {
+    const raw = (profile.email?.split("@")[0] ?? profile.name ?? "").replace(/[^A-Za-z0-9._-]+/g, "").slice(0, 24);
+    const base = raw.length >= 3 ? raw : `user${raw}`;
+    if (!db.findUserByName(base)) return base;
+    for (;;) {
+      const candidate = `${base}-${newCode().slice(0, 4)}`;
+      if (!db.findUserByName(candidate)) return candidate;
+    }
+  };
+
+  /**
+   * Finds or creates the account a provider sign-in belongs to. The rules here are what stop
+   * account takeovers, so in order:
+   *  1. A known provider account signs in to the account it's linked to.
+   *  2. Adding a provider from Settings links it to the signed-in account.
+   *  3. A provider we trust for email (Google) signs in to the account that has *verified* the same
+   *     address, and the provider is linked to it. An unverified match never counts: anyone can type
+   *     someone else's address when signing up.
+   *  4. Otherwise a new account.
+   */
+  const resolveProviderSignIn = (
+    provider: OAuthProvider,
+    profile: ProviderProfile,
+    linkUserId: string | null,
+  ): { userId: string; linked?: boolean } | { error: string } => {
+    const known = db.findIdentity(provider.id, profile.subject);
+    if (linkUserId) {
+      if (known?.userId === linkUserId) return { userId: linkUserId, linked: true };
+      if (known) return { error: `That ${provider.name} account is already used by another ProperNotes account.` };
+      if (db.identitiesFor(linkUserId).some((i) => i.provider === provider.id)) {
+        return { error: `Your account already has a ${provider.name} account. Remove it first to use a different one.` };
+      }
+      db.addIdentity(provider.id, profile.subject, linkUserId, profile.email);
+      notifyLinked(linkUserId, provider);
+      return { userId: linkUserId, linked: true };
+    }
+    if (known) {
+      if (profile.email !== known.email) db.updateIdentityEmail(provider.id, profile.subject, profile.email);
+      return { userId: known.userId };
+    }
+    if (provider.autoLinkByEmail && profile.emailVerified && profile.email) {
+      const owner = db.findUserByVerifiedEmail(profile.email);
+      if (owner) {
+        if (db.identitiesFor(owner.id).some((i) => i.provider === provider.id)) {
+          return { error: `That email's ProperNotes account uses a different ${provider.name} account. Sign in with that one, or with your password.` };
+        }
+        db.addIdentity(provider.id, profile.subject, owner.id, profile.email);
+        notifyLinked(owner.id, provider);
+        return { userId: owner.id };
+      }
+    }
+    if (!allowSignups && db.userCount() > 0) return { error: "New accounts are turned off on this server." };
+    const user = db.createUser(newId(), usernameFor(profile), "", profile.email);
+    // Verified by the provider, so verified here too (this also removes the address from any
+    // account that typed it without verifying). A provider we don't trust for email leaves it unverified.
+    if (profile.email && profile.emailVerified && provider.autoLinkByEmail) db.markEmailVerified(user.id, profile.email);
+    db.addIdentity(provider.id, profile.subject, user.id, profile.email);
+    return { userId: user.id };
+  };
+
+  const notifyLinked = (userId: string, provider: OAuthProvider) => {
+    const user = db.getUser(userId);
+    if (!user?.email || !user.emailVerified) return;
+    sendMail(
+      user.email,
+      `${provider.name} sign-in was added to your ProperNotes account`,
+      `You can now sign in to your ProperNotes account "${user.username}" with ${provider.name}.\n\nIf this wasn't you, sign in, remove ${provider.name} under Settings → Account, and change your password.`,
+    );
+  };
+
+  app.get("/api/auth/oauth/:provider/callback", async (req, res) => {
+    const provider = providerById.get(req.params.provider);
+    const state = typeof req.query.state === "string" ? db.takeOAuthState(sha256(req.query.state)) : undefined;
+    if (!provider || !state || state.provider !== provider.id) {
+      // An old or reused link, or one we never issued: start again from the app.
+      return backToApp(res, publicUrl, { auth_error: "That sign-in link has expired. Please try again." });
+    }
+    if (req.query.error) {
+      // Cancelled on the provider's page: back to where they were, no message needed.
+      return backToApp(res, state.returnTo, req.query.error === "access_denied" ? {} : { auth_error: "Sign-in didn't complete. Please try again." });
+    }
+    let profile: ProviderProfile;
+    try {
+      profile = await provider.profile(String(req.query.code ?? ""), state.codeVerifier, state.nonce);
+    } catch (e) {
+      console.error(`${provider.name} sign-in failed:`, e);
+      return backToApp(res, state.returnTo, { auth_error: `${provider.name} sign-in didn't complete. Please try again.` });
+    }
+    const result = resolveProviderSignIn(provider, profile, state.linkUserId);
+    if ("error" in result) return backToApp(res, state.returnTo, { auth_error: result.error });
+    if (result.linked) return backToApp(res, state.returnTo, { linked: provider.id });
+    const code = newSecret("ql_");
+    db.putLoginCode(sha256(code), result.userId, LOGIN_CODE_TTL);
+    backToApp(res, state.returnTo, { login_code: code });
+  });
+
+  app.post("/api/auth/exchange", (req, res) => {
+    const wait = ipLimit.hit(req.ip ?? "");
+    if (wait) return limited(res, wait);
+    const code = req.body?.code;
+    const userId = typeof code === "string" && code ? db.takeLoginCode(sha256(code)) : undefined;
+    const user = userId ? db.getUser(userId) : undefined;
+    if (!user) return fail(res, 400, "That sign-in has expired. Please try again.");
+    res.json({ token: startSession(user.id), user: publicUser(user) });
+  });
+
+  /** Emails a code that confirms a sensitive change, for accounts without a password. */
+  app.post("/api/me/confirm-code", requireSession, (req, res) => {
+    if (!mailer) return fail(res, 501, "Email isn't set up on this server.");
+    const wait = ipLimit.hit(req.ip ?? "");
+    if (wait) return limited(res, wait);
+    const user = db.getUser(res.locals.userId)!;
+    if (!user.email || !user.emailVerified) return fail(res, 400, "Your account has no verified email address.");
+    sendCode(user, "confirm", user.email);
+    res.json({ ok: true });
+  });
+
+  /** Removes a sign-in method. The last way in can't be removed. */
+  app.delete("/api/me/identities/:provider", requireSession, (req, res) => {
+    const user = db.getUser(res.locals.userId)!;
+    const others = db.identitiesFor(user.id).filter((i) => i.provider !== String(req.params.provider));
+    if (!user.hasPassword && others.length === 0 && !db.appleLink({ userId: user.id })) {
+      return fail(res, 400, "Add a password first, so you can still sign in.");
+    }
+    if (!db.removeIdentity(user.id, String(req.params.provider))) return fail(res, 404, "That sign-in method isn't linked.");
+    res.sendStatus(204);
+  });
+
   // Permanently deletes the account and everything in it (App Store guideline 5.1.1(v)).
   // Asks the person to prove it's them again, so an unlocked phone or a stolen session can't do it:
   // { password } for password accounts, or { apple: { identityToken, nonce, authorizationCode } }
@@ -439,7 +705,7 @@ export function createApp({
   app.delete("/api/me", requireSession, async (req, res) => {
     const wait = ipLimit.hit(req.ip ?? "");
     if (wait) return limited(res, wait);
-    const { password, apple: appleProof } = req.body ?? {};
+    const { apple: appleProof } = req.body ?? {};
     const user = db.getUser(res.locals.userId)!;
     const link = db.appleLink({ userId: user.id });
 
@@ -453,8 +719,13 @@ export function createApp({
       }
       if (who?.sub !== link.sub) return fail(res, 403, "That Apple ID isn't the one this account uses.");
       if (typeof appleProof.authorizationCode === "string") freshCode = appleProof.authorizationCode;
-    } else if (typeof password !== "string" || !user.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
-      return fail(res, 403, user.passwordHash ? "That password is incorrect." : "Confirm with Apple to delete your account.");
+    } else if (link && !user.hasPassword) {
+      // Deleting an Apple account takes a fresh Apple sign-in, which also lets us revoke access at Apple.
+      return fail(res, 403, "Confirm with Apple to delete your account.");
+    } else {
+      // A password, an emailed code or a recent sign-in (see confirmIdentity).
+      const denied = await confirmIdentity(user, req.body, res.locals.tokenHash);
+      if (denied) return fail(res, 403, denied);
     }
 
     if (link) await revokeApple(link.clientId, link.refreshToken, freshCode);
@@ -492,6 +763,24 @@ export function createApp({
 
   app.delete("/api/connector-key", requireSession, (_req, res) => {
     db.revokeConnectorKey(res.locals.userId);
+    res.sendStatus(204);
+  });
+
+  // Apps connected with OAuth (a ChatGPT app, a Claude connector): list them, and disconnect one.
+  app.get("/api/connected-apps", requireSession, (_req, res) => {
+    res.json(
+      db.oauthGrants(res.locals.userId).map((g) => ({
+        id: g.grantId,
+        name: oauth?.client(g.clientId)?.client_name?.trim() || "An app",
+        connectedAt: g.connectedAt,
+      })),
+    );
+  });
+
+  app.delete("/api/connected-apps/:id", requireSession, (req, res) => {
+    const id = req.params.id as string;
+    if (!db.oauthGrants(res.locals.userId).some((g) => g.grantId === id)) return fail(res, 404, "No such connected app.");
+    db.revokeOAuthGrant(id);
     res.sendStatus(204);
   });
 
@@ -533,20 +822,45 @@ export function createApp({
   // Two ways to authenticate, because AI connectors differ:
   //   POST /mcp          with  Authorization: Bearer <key>   (Claude Code, mcp-remote)
   //   POST /mcp/<key>                                         (Claude.ai / ChatGPT connector URL)
-  const requireConnectorKey = (req: Request, res: Response, next: NextFunction) => {
+  const requireConnectorKey = async (req: Request, res: Response, next: NextFunction) => {
     // Older tokens may contain "/", so the route captures every remaining path segment.
     const fromPath = req.params.token as string | string[] | undefined;
-    const key = bearer(req) || (Array.isArray(fromPath) ? fromPath.join("/") : (fromPath ?? ""));
+    const token = bearer(req);
     let userId: string | undefined;
-    if (key && legacyToken && safeEqual(key, legacyToken)) userId = db.legacyTokenOwner();
-    else if (key) userId = db.userForConnectorKey(sha256(key));
-    if (!userId) return void res.status(401).json({ error: "unauthorized" });
+    // An OAuth access token (ChatGPT app, Claude connector)...
+    if (token && oauth) {
+      try {
+        const info = await oauth.verifyAccessToken(token);
+        userId = info.extra?.userId as string;
+        res.locals.assistant = info.extra?.assistant;
+        res.locals.via = "oauth";
+      } catch {
+        // Not one of ours: try it as a connector key.
+      }
+    }
+    // ...or a personal connector key, in the Authorization header or the URL.
+    if (!userId) {
+      const key = token || (Array.isArray(fromPath) ? fromPath.join("/") : (fromPath ?? ""));
+      if (key && legacyToken && safeEqual(key, legacyToken)) userId = db.legacyTokenOwner();
+      else if (key) userId = db.userForConnectorKey(sha256(key));
+    }
+    if (!userId) {
+      // Tells an MCP client where to sign in (RFC 9728), which is how ChatGPT and Claude start OAuth.
+      // Not on /mcp/<key>: a wrong key there should read as a wrong link, not as a prompt to sign in.
+      if (oauth && !fromPath) {
+        res.setHeader(
+          "WWW-Authenticate",
+          `Bearer ${token ? 'error="invalid_token", ' : ""}resource_metadata="${resourceMetadataUrl}"`,
+        );
+      }
+      return void res.status(401).json({ error: "unauthorized" });
+    }
     res.locals.userId = userId;
     next();
   };
-
   const handleMcp = async (req: Request, res: Response) => {
-    const server = createMcpServer(db, res.locals.userId, publicUrl, assistantFromUserAgent(req.header("user-agent")));
+    const assistant = res.locals.assistant ?? assistantFromUserAgent(req.header("user-agent"));
+    const server = createMcpServer(db, res.locals.userId, publicUrl, assistant);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
       void transport.close();
@@ -577,13 +891,14 @@ export function createApp({
     const what = calls
       .map((c) => [c?.method, c?.method === "tools/call" ? c.params?.name : undefined].filter((x) => typeof x === "string").join(" "))
       .join(", ") || "(no method)";
-    const via = req.header("authorization") ? "header" : "url";
     let done = false;
     const line = (status: string) => {
       if (done) return;
       done = true;
       const ms = Date.now() - started;
-      const client = assistantFromUserAgent(req.header("user-agent"));
+      // oauth: an access token; header: a connector key in Authorization; url: a key in the path.
+      const via = res.locals.via ?? (req.header("authorization") ? "header" : "url");
+      const client = res.locals.assistant ?? assistantFromUserAgent(req.header("user-agent"));
       const ua = (req.header("user-agent") ?? "").slice(0, 80);
       const note = status === "401" ? " (no or unknown key)" : status === "aborted" ? " (the client hung up first)" : "";
       mcpLog(`mcp ${status} ${what} ${ms}ms ${client} via ${via}${note} ua="${ua}"`);

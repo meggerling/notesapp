@@ -6,6 +6,7 @@ import { createApp } from "./app.ts";
 import { ApnsSender, apnsConfigFromEnv } from "./push.ts";
 import { AppleAuth } from "./apple.ts";
 import { consoleMailer, resendMailer, type Mailer } from "./mail.ts";
+import { googleProvider, type OAuthProvider } from "./oauth.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const PORT = Number(process.env.PORT ?? 8787);
@@ -41,6 +42,24 @@ if (process.env.RESEND_API_KEY && process.env.MAIL_FROM) mailer = resendMailer(p
 else if (!hosted) mailer = consoleMailer();
 const MAIL_STATUS = process.env.RESEND_API_KEY && process.env.MAIL_FROM ? `Resend, from ${process.env.MAIL_FROM}` : mailer ? "printed to this log (dev)" : "off (set RESEND_API_KEY and MAIL_FROM)";
 
+// Sign in with Google: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET from a Google Cloud OAuth client
+// (type "Web application") whose authorised redirect URI is PUBLIC_URL/api/auth/oauth/google/callback.
+const oauthProviders: OAuthProvider[] = [];
+if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+  oauthProviders.push(
+    googleProvider({
+      clientId: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      redirectUri: `${PUBLIC_URL}/api/auth/oauth/google/callback`,
+    }),
+  );
+}
+// Other web origins a sign-in may return to (comma-separated). Locally, the Vite dev server.
+const APP_ORIGINS = (process.env.APP_ORIGINS ?? (hosted ? "" : "http://localhost:5173"))
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 mkdirSync(DATA_DIR, { recursive: true });
 
 const db = new NotesDB(join(DATA_DIR, "notes.db"));
@@ -56,6 +75,8 @@ const app = createApp({
   apple,
   mailer,
   mcpLog: (line) => console.log(line),
+  oauthProviders,
+  appOrigins: APP_ORIGINS,
 });
 
 app.listen(PORT, () => {
@@ -67,6 +88,7 @@ app.listen(PORT, () => {
     Push: ${apns ? `APNs ${apns.production ? "production" : "sandbox"} (${apns.bundleId})` : "off (set APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY_PATH or APNS_KEY)"}
     Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
     Email: ${MAIL_STATUS}
+    Sign in with: ${oauthProviders.map((p) => p.name).join(", ") || "password only (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google)"}
     AI connector links are created per account in the app: Settings → Claude & ChatGPT.
 `);
 });

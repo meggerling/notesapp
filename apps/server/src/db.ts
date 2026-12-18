@@ -50,6 +50,8 @@ export interface User {
   /** Lower-cased. Unverified until the owner enters the code we emailed. */
   email: string | null;
   emailVerified: boolean;
+  /** False for accounts made with Google (or another provider) that never set a password. */
+  hasPassword: boolean;
 }
 
 export interface AppleLink {
@@ -59,8 +61,27 @@ export interface AppleLink {
   refreshToken: string | null;
 }
 
+/** passwordHash is "" when the account has no password. */
 export type UserWithHash = User & { passwordHash: string };
-export type CodePurpose = "verify" | "reset";
+export type CodePurpose = "verify" | "reset" | "confirm";
+
+/** A sign-in provider account (Google, later Apple and Microsoft) linked to a user. */
+export interface Identity {
+  provider: string;
+  subject: string;
+  userId: string;
+  email: string | null;
+  createdAt: number;
+}
+
+export interface OAuthState {
+  provider: string;
+  codeVerifier: string;
+  nonce: string;
+  returnTo: string;
+  /** Set when a signed-in user is adding this provider to their account. */
+  linkUserId: string | null;
+}
 
 const toUser = (r: any): UserWithHash => ({
   id: r.id,
@@ -68,7 +89,16 @@ const toUser = (r: any): UserWithHash => ({
   createdAt: r.created_at,
   email: r.email ?? null,
   emailVerified: !!r.email_verified,
+  hasPassword: !!r.password_hash,
   passwordHash: r.password_hash,
+});
+
+const toIdentity = (r: any): Identity => ({
+  provider: r.provider,
+  subject: r.subject,
+  userId: r.user_id,
+  email: r.email ?? null,
+  createdAt: r.created_at,
 });
 
 /**
@@ -81,6 +111,17 @@ const toUser = (r: any): UserWithHash => ({
  * to an id owned by another user is ignored, so ids can't be used to reach
  * someone else's notes.
  */
+export interface OAuthTokenRow {
+  kind: "access" | "refresh";
+  /** Tokens from one "Allow" share a grant, so refreshing or revoking acts on all of them. */
+  grantId: string;
+  clientId: string;
+  userId: string;
+  scopes: string[];
+  resource: string | null;
+  expiresAt: number;
+}
+
 export class NotesDB {
   private db: DatabaseSync;
   /** Set by the app to send push notifications to the user's other devices. */
@@ -189,6 +230,34 @@ export class NotesDB {
         attempts INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, purpose)
       );
+      -- Sign-in providers. Keyed by the provider's own account id, never by email.
+      CREATE TABLE IF NOT EXISTS identities (
+        provider TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, subject),
+        UNIQUE (user_id, provider)
+      );
+      -- A sign-in in progress (a few minutes at most). Kept here, not in a cookie, because
+      -- Apple returns with a cross-site POST that drops SameSite cookies.
+      CREATE TABLE IF NOT EXISTS oauth_states (
+        state_hash TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        code_verifier TEXT NOT NULL,
+        nonce TEXT NOT NULL,
+        return_to TEXT NOT NULL,
+        link_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
+      -- One-time codes the app swaps for a session after a provider sign-in, so session
+      -- tokens never appear in a URL.
+      CREATE TABLE IF NOT EXISTS login_codes (
+        code_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS notes_user_seq ON notes(user_id, seq);
       CREATE INDEX IF NOT EXISTS folders_user_seq ON folders(user_id, seq);
       CREATE TABLE IF NOT EXISTS fields (
@@ -203,6 +272,43 @@ export class NotesDB {
         seq INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS fields_user_seq ON fields(user_id, seq);
+
+      -- OAuth for AI connectors (ChatGPT apps, Claude connectors). Secrets are stored as SHA-256 only.
+      -- Apps that registered themselves (dynamic client registration); info is the registration as JSON.
+      CREATE TABLE IF NOT EXISTS oauth_clients (
+        client_id TEXT PRIMARY KEY,
+        info TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      -- An app asked to connect and the person hasn't answered yet. params: the authorize request as JSON.
+      CREATE TABLE IF NOT EXISTS oauth_requests (
+        id_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+        params TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      -- One-time codes handed back to the app after the person allows it.
+      CREATE TABLE IF NOT EXISTS oauth_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        params TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      -- Access and refresh tokens. A grant is one "Allow": its tokens are refreshed and revoked together.
+      CREATE TABLE IF NOT EXISTS oauth_tokens (
+        token_hash TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        scopes TEXT NOT NULL,
+        resource TEXT,
+        expires_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens(grant_id);
+      CREATE INDEX IF NOT EXISTS oauth_tokens_user ON oauth_tokens(user_id);
     `);
   }
 
@@ -266,7 +372,7 @@ export class NotesDB {
           }
         }
       }
-      return { id, username, createdAt: now, email, emailVerified: false };
+      return { id, username, createdAt: now, email, emailVerified: false, hasPassword: !!passwordHash };
     });
   }
 
@@ -330,9 +436,10 @@ export class NotesDB {
     this.db.prepare("DELETE FROM email_codes WHERE user_id = ? AND purpose = ?").run(userId, purpose);
   }
 
-  /** Signs out every device (after a password reset). */
+  /** Signs out every device (after a password reset), and every app connected with OAuth. */
   deleteAllSessions(userId: string) {
     this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+    this.db.prepare("DELETE FROM oauth_tokens WHERE user_id = ?").run(userId);
   }
 
   /** The earliest account: the owner of data from the single-user days. */
@@ -365,6 +472,11 @@ export class NotesDB {
       this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM apple_accounts WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM email_codes WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM identities WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM oauth_states WHERE link_user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM login_codes WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM oauth_codes WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM oauth_tokens WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     });
   }
@@ -412,6 +524,67 @@ export class NotesDB {
     this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
   }
 
+  /** When the session was created (signed in), to allow sensitive changes soon after a fresh sign-in. */
+  sessionCreatedAt(tokenHash: string): number | undefined {
+    return (this.db.prepare("SELECT created_at FROM sessions WHERE token_hash = ?").get(tokenHash) as any)?.created_at;
+  }
+
+  // ---- sign-in providers ------------------------------------------------------------
+
+  findIdentity(provider: string, subject: string): Identity | undefined {
+    const r = this.db.prepare("SELECT * FROM identities WHERE provider = ? AND subject = ?").get(provider, subject) as any;
+    return r ? toIdentity(r) : undefined;
+  }
+
+  identitiesFor(userId: string): Identity[] {
+    return (this.db.prepare("SELECT * FROM identities WHERE user_id = ? ORDER BY created_at").all(userId) as any[]).map(toIdentity);
+  }
+
+  /** Links a provider account. Fails (throws) if it's linked elsewhere or the user already has this provider. */
+  addIdentity(provider: string, subject: string, userId: string, email: string | null) {
+    this.db
+      .prepare("INSERT INTO identities (provider, subject, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(provider, subject, userId, email, Date.now());
+  }
+
+  /** Keeps the shown address current (people change their Google email). */
+  updateIdentityEmail(provider: string, subject: string, email: string | null) {
+    this.db.prepare("UPDATE identities SET email = ? WHERE provider = ? AND subject = ?").run(email, provider, subject);
+  }
+
+  removeIdentity(userId: string, provider: string): boolean {
+    return this.db.prepare("DELETE FROM identities WHERE user_id = ? AND provider = ?").run(userId, provider).changes > 0;
+  }
+
+  putOAuthState(stateHash: string, s: OAuthState, ttlMs: number) {
+    const now = Date.now();
+    this.db.prepare("DELETE FROM oauth_states WHERE expires_at < ?").run(now);
+    this.db
+      .prepare(
+        "INSERT INTO oauth_states (state_hash, provider, code_verifier, nonce, return_to, link_user_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(stateHash, s.provider, s.codeVerifier, s.nonce, s.returnTo, s.linkUserId, now + ttlMs);
+  }
+
+  /** Returns and removes the state (each can be used once), or undefined if unknown or expired. */
+  takeOAuthState(stateHash: string): OAuthState | undefined {
+    const r = this.db.prepare("DELETE FROM oauth_states WHERE state_hash = ? RETURNING *").get(stateHash) as any;
+    if (!r || r.expires_at < Date.now()) return undefined;
+    return { provider: r.provider, codeVerifier: r.code_verifier, nonce: r.nonce, returnTo: r.return_to, linkUserId: r.link_user_id };
+  }
+
+  putLoginCode(codeHash: string, userId: string, ttlMs: number) {
+    const now = Date.now();
+    this.db.prepare("DELETE FROM login_codes WHERE expires_at < ?").run(now);
+    this.db.prepare("INSERT INTO login_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)").run(codeHash, userId, now + ttlMs);
+  }
+
+  /** Single use: the code is gone after this, whether or not it had expired. */
+  takeLoginCode(codeHash: string): string | undefined {
+    const r = this.db.prepare("DELETE FROM login_codes WHERE code_hash = ? RETURNING user_id, expires_at").get(codeHash) as any;
+    return r && r.expires_at >= Date.now() ? r.user_id : undefined;
+  }
+
   /** Signs out every device except the one making the request. */
   deleteOtherSessions(userId: string, keepTokenHash: string) {
     this.db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(userId, keepTokenHash);
@@ -436,6 +609,91 @@ export class NotesDB {
 
   userForConnectorKey(keyHash: string): string | undefined {
     return (this.db.prepare("SELECT user_id FROM connector_keys WHERE key_hash = ?").get(keyHash) as any)?.user_id;
+  }
+
+  // ---- OAuth (AI connectors) ---------------------------------------------------------
+
+  getOAuthClient(clientId: string): unknown | undefined {
+    const r = this.db.prepare("SELECT info FROM oauth_clients WHERE client_id = ?").get(clientId) as any;
+    return r ? JSON.parse(r.info) : undefined;
+  }
+
+  putOAuthClient(clientId: string, info: unknown) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO oauth_clients (client_id, info, created_at) VALUES (?, ?, ?)")
+      .run(clientId, JSON.stringify(info), Date.now());
+  }
+
+  putOAuthRequest(idHash: string, clientId: string, params: unknown, expiresAt: number) {
+    this.db.prepare("DELETE FROM oauth_requests WHERE expires_at < ?").run(Date.now());
+    this.db
+      .prepare("INSERT INTO oauth_requests (id_hash, client_id, params, expires_at) VALUES (?, ?, ?, ?)")
+      .run(idHash, clientId, JSON.stringify(params), expiresAt);
+  }
+
+  /** A pending request that hasn't expired. `take` removes it, so it can be answered only once. */
+  oauthRequest(idHash: string, take = false): { clientId: string; params: any } | undefined {
+    const r = this.db.prepare("SELECT * FROM oauth_requests WHERE id_hash = ?").get(idHash) as any;
+    if (take && r) this.db.prepare("DELETE FROM oauth_requests WHERE id_hash = ?").run(idHash);
+    if (!r || r.expires_at < Date.now()) return undefined;
+    return { clientId: r.client_id, params: JSON.parse(r.params) };
+  }
+
+  putOAuthCode(codeHash: string, clientId: string, userId: string, params: unknown, expiresAt: number) {
+    this.db.prepare("DELETE FROM oauth_codes WHERE expires_at < ?").run(Date.now());
+    this.db
+      .prepare("INSERT INTO oauth_codes (code_hash, client_id, user_id, params, expires_at) VALUES (?, ?, ?, ?, ?)")
+      .run(codeHash, clientId, userId, JSON.stringify(params), expiresAt);
+  }
+
+  /** An unexpired code. `take` uses it up. */
+  oauthCode(codeHash: string, take = false): { clientId: string; userId: string; params: any } | undefined {
+    const r = this.db.prepare("SELECT * FROM oauth_codes WHERE code_hash = ?").get(codeHash) as any;
+    if (take && r) this.db.prepare("DELETE FROM oauth_codes WHERE code_hash = ?").run(codeHash);
+    if (!r || r.expires_at < Date.now()) return undefined;
+    return { clientId: r.client_id, userId: r.user_id, params: JSON.parse(r.params) };
+  }
+
+  putOAuthToken(t: OAuthTokenRow & { tokenHash: string }) {
+    this.db
+      .prepare(
+        `INSERT INTO oauth_tokens (token_hash, kind, grant_id, client_id, user_id, scopes, resource, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(t.tokenHash, t.kind, t.grantId, t.clientId, t.userId, t.scopes.join(" "), t.resource, t.expiresAt, Date.now());
+  }
+
+  /** An unexpired token of the given kind. */
+  oauthToken(tokenHash: string, kind: "access" | "refresh"): OAuthTokenRow | undefined {
+    const r = this.db.prepare("SELECT * FROM oauth_tokens WHERE token_hash = ? AND kind = ?").get(tokenHash, kind) as any;
+    if (!r || r.expires_at < Date.now()) return undefined;
+    return {
+      kind: r.kind,
+      grantId: r.grant_id,
+      clientId: r.client_id,
+      userId: r.user_id,
+      scopes: r.scopes ? r.scopes.split(" ") : [],
+      resource: r.resource,
+      expiresAt: r.expires_at,
+    };
+  }
+
+  /** Ends a grant: its access and refresh tokens stop working. */
+  revokeOAuthGrant(grantId: string) {
+    this.db.prepare("DELETE FROM oauth_tokens WHERE grant_id = ?").run(grantId);
+    this.db.prepare("DELETE FROM oauth_tokens WHERE expires_at < ?").run(Date.now());
+  }
+
+  /** Apps the person has connected with OAuth: one entry per grant still in use. */
+  oauthGrants(userId: string): { grantId: string; clientId: string; connectedAt: number }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT grant_id, client_id, MIN(created_at) AS connected_at FROM oauth_tokens
+           WHERE user_id = ? AND kind = 'refresh' AND expires_at >= ? GROUP BY grant_id ORDER BY connected_at`,
+        )
+        .all(userId, Date.now()) as any[]
+    ).map((r) => ({ grantId: r.grant_id, clientId: r.client_id, connectedAt: r.connected_at }));
   }
 
   // ---- push devices -------------------------------------------------------------------
