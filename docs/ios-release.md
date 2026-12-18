@@ -36,6 +36,9 @@ cd apps/web && npx cap open ios
      A free Apple ID is enough to run on your own phone; apps signed that way expire after 7 days.
    - **Bundle Identifier**: `com.meggerling.notes`. If you ever change it, set the same value as `appId` in
      `apps/web/capacitor.config.ts` and `APPLE_CLIENT_IDS` on the server. It can't change after the app is published.
+   - The **ShareExtension** and **Widgets** targets (the share sheet and Home Screen widgets) use the same Team;
+     their IDs are `com.meggerling.notes.share` and `com.meggerling.notes.widgets`. All three share the App Group
+     `group.com.meggerling.notes`; Xcode registers it and the extension IDs the first time it signs them.
    - **Sign in with Apple** is already listed under capabilities (from `App/App.entitlements`). It needs
      a paid developer team with the capability on the App ID; with a free Apple ID, remove it here to
      run the app (the Apple button then fails, password accounts still work).
@@ -86,7 +89,8 @@ account** to keep notes on the phone only.
 
 **Project settings (Xcode → App target → General)**
 - [ ] **Display Name**, **Version** (`MARKETING_VERSION`, e.g. 1.0) and **Build** (`CURRENT_PROJECT_VERSION`).
-      Increase Build for every upload.
+      Increase Build for every upload. Both are set on the **project** (not the App target), so the share
+      extension and widgets always match the app, as App Store Connect requires.
 - [ ] App icon: `ios/App/App/Assets.xcassets/AppIcon.appiconset` holds one 1024×1024 PNG with no
       transparency, which is what Xcode needs. Replace it if you want a different icon.
 

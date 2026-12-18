@@ -1,5 +1,4 @@
-/* ProperNotes: warm paper and ink with a deep-teal accent and a navy-leather cover, the same family as
-   ProperCal (see apps/site/tokens.css, the brand tokens). Light (Paper) and dark (Midnight). */
+/* ProperNotes' interface. Tokens (colours, type, space, layers, motion) live in ui/tokens.css. */
 
 /*
  * Fraunces (SIL Open Font License, see fonts/OFL.txt) for titles. One variable file holds every weight
@@ -15,88 +14,6 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
-:root {
-  --paper: #fffdf8; /* the editor, the open note's row, cards */
-  --desk: #f4f0e6; /* the note list */
-  --cover: #1a2f38; /* the sidebar: navy leather in both modes, like the notebook in the logo */
-  --surface: #fffdf8; /* sheets, menus, dialogs */
-  --text: #1e1b16;
-  --muted: #6b655a;
-  --line: #e2dacb;
-  --accent: #2c6870; /* ProperNotes teal: 6:1 on paper */
-  --on-accent: #ffffff;
-  --wash: #dcebec;
-  --hover: rgba(30, 27, 22, 0.05);
-  --danger: #c8361f;
-  --ok: #23935f;
-  --ok-text: #1f8455;
-  --flag-red: #e0442f; /* vermilion */
-  --flag-yellow: #b97c06; /* saffron */
-  --flag-green: #23935f; /* jade */
-  /* Folder inks. All pass 4.5:1 on paper and desk. */
-  --ink-ultramarine: #2d47d6;
-  --ink-oxblood: #9b2c3a;
-  --ink-teal: #0c717a;
-  --ink-plum: #7a3f98;
-  --ink-moss: #4d7a2e;
-  --ink-sepia: #8a5a2b;
-  --ink-slate: #4a5568;
-  --ink-rose: #b4235a;
-  --toast-bg: #1e1b16;
-  --toast-text: #fffdf8;
-  --toast-action: #6cc3c9;
-  --shadow: 0 0 0 1px rgba(30, 27, 22, 0.06), 0 14px 40px rgba(30, 27, 22, 0.16);
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  /* Titles: Fraunces (bundled, above), with good system serifs for anything it doesn't cover. */
-  --serif: "Fraunces", "Iowan Old Style", "Charter", "Georgia", serif;
-  --kb: 0px; /* height of the on-screen keyboard (set from script) */
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #1b1913;
-    --desk: #17150f;
-    --cover: #0f1c22;
-    --surface: #211e17;
-    --text: #f1ece1;
-    --muted: #a79f90;
-    --line: #37322a;
-    --accent: #6cc3c9;
-    --on-accent: #0c1a1b;
-    --wash: #1c3638;
-    --hover: rgba(255, 255, 255, 0.06);
-    --danger: #ff6b57;
-    --ok: #4cc98a;
-    --ok-text: #4cc98a;
-    --flag-red: #ff6b57;
-    --flag-yellow: #f4b740;
-    --flag-green: #4cc98a;
-    --ink-ultramarine: #8c9eff;
-    --ink-oxblood: #f07a88;
-    --ink-teal: #4fc3cc;
-    --ink-plum: #c795e6;
-    --ink-moss: #92c76b;
-    --ink-sepia: #dda56e;
-    --ink-slate: #a7b0c2;
-    --ink-rose: #f27aa6;
-    --toast-bg: #f1ece1;
-    --toast-text: #1e1b16;
-    --toast-action: #2c6870;
-    --shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 14px 40px rgba(0, 0, 0, 0.5);
-    color-scheme: dark;
-  }
-}
-
-/* The open folder's ink becomes the accent: checkboxes, the caret, buttons. */
-.app[data-ink="oxblood"] { --accent: var(--ink-oxblood); --wash: color-mix(in srgb, var(--ink-oxblood) 13%, var(--paper)); }
-.app[data-ink="teal"] { --accent: var(--ink-teal); --wash: color-mix(in srgb, var(--ink-teal) 13%, var(--paper)); }
-.app[data-ink="plum"] { --accent: var(--ink-plum); --wash: color-mix(in srgb, var(--ink-plum) 13%, var(--paper)); }
-.app[data-ink="moss"] { --accent: var(--ink-moss); --wash: color-mix(in srgb, var(--ink-moss) 13%, var(--paper)); }
-.app[data-ink="sepia"] { --accent: var(--ink-sepia); --wash: color-mix(in srgb, var(--ink-sepia) 13%, var(--paper)); }
-.app[data-ink="slate"] { --accent: var(--ink-slate); --wash: color-mix(in srgb, var(--ink-slate) 13%, var(--paper)); }
-.app[data-ink="rose"] { --accent: var(--ink-rose); --wash: color-mix(in srgb, var(--ink-rose) 13%, var(--paper)); }
-
 * {
   box-sizing: border-box;
 }
@@ -106,7 +23,17 @@ body,
   height: 100%;
   margin: 0;
 }
+#root {
+  isolation: isolate;
+}
+/* Keyboard focus: one ring everywhere, in a colour that stands out on every surface (tokens.css).
+   Text fields and the note itself show focus their own way. */
+:where(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 body {
+  position: relative;
   font-family: var(--font);
   background: var(--paper);
   color: var(--text);
@@ -161,14 +88,14 @@ kbd {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--muted);
 }
-:is(.dot, .ink-swatch)[data-ink="ultramarine"] { --dot: var(--ink-ultramarine); }
-:is(.dot, .ink-swatch)[data-ink="oxblood"] { --dot: var(--ink-oxblood); }
-:is(.dot, .ink-swatch)[data-ink="teal"] { --dot: var(--ink-teal); }
-:is(.dot, .ink-swatch)[data-ink="plum"] { --dot: var(--ink-plum); }
-:is(.dot, .ink-swatch)[data-ink="moss"] { --dot: var(--ink-moss); }
-:is(.dot, .ink-swatch)[data-ink="sepia"] { --dot: var(--ink-sepia); }
-:is(.dot, .ink-swatch)[data-ink="slate"] { --dot: var(--ink-slate); }
-:is(.dot, .ink-swatch)[data-ink="rose"] { --dot: var(--ink-rose); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="ultramarine"] { --dot: var(--ink-ultramarine); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="oxblood"] { --dot: var(--ink-oxblood); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="teal"] { --dot: var(--ink-teal); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="plum"] { --dot: var(--ink-plum); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="moss"] { --dot: var(--ink-moss); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="sepia"] { --dot: var(--ink-sepia); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="slate"] { --dot: var(--ink-slate); }
+:is(.dot, .ink-swatch, .folder-symbol, .icon-swatch)[data-ink="rose"] { --dot: var(--ink-rose); }
 [data-flag="red"] { --flag: var(--flag-red); }
 [data-flag="yellow"] { --flag: var(--flag-yellow); }
 [data-flag="green"] { --flag: var(--flag-green); }
@@ -176,7 +103,8 @@ kbd {
 /* ---------- Layout: three panes on wide screens -------------------------- */
 .app {
   display: grid;
-  grid-template-columns: 240px 330px 1fr;
+  /* --sidebar-w and --list-w: the widths the user dragged the panes to (PaneResizer.tsx). */
+  grid-template-columns: var(--sidebar-w, 240px) var(--list-w, 330px) 1fr;
   height: 100%;
   padding-top: env(safe-area-inset-top);
 }
@@ -209,25 +137,91 @@ kbd {
 
 @media (min-width: 768px) and (max-width: 1023px) {
   .app {
-    grid-template-columns: 210px 290px 1fr;
+    grid-template-columns: var(--sidebar-w, 210px) var(--list-w, 290px) 1fr;
   }
 }
 
-/* ---------- Phone: one pane at a time ------------------------------------ */
+/* ---------- Resizing the panes (wide screens) ------------------------------- */
+.pane-resizer {
+  display: none;
+}
+@media (min-width: 768px) {
+  .sidebar,
+  .list-pane {
+    position: relative;
+  }
+  .pane-resizer {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -4px;
+    width: 8px;
+    z-index: 5;
+    cursor: col-resize;
+    touch-action: none;
+    outline: 0;
+  }
+  .pane-resizer::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background: transparent;
+    transition: background var(--dur-fast) var(--ease-out);
+  }
+  .pane-resizer:is(:hover, :focus-visible, [data-dragging])::after {
+    background: var(--accent);
+  }
+  html[data-resizing],
+  html[data-resizing] * {
+    cursor: col-resize !important;
+    user-select: none !important;
+  }
+}
+
+/* ---------- Phone: one screen at a time, in a stack (stack.ts) ------------- */
 @media (max-width: 767px) {
   .app {
     display: block;
+    position: relative;
+    overflow: hidden;
+    padding-top: 0;
   }
+  /* Each screen fills the phone, its colour running up under the status bar. */
   .sidebar,
   .list-pane,
   .editor-pane {
     display: none;
-    height: 100%;
+    position: absolute;
+    inset: 0;
+    padding-top: env(safe-area-inset-top);
   }
+  .sidebar { z-index: 1; }
+  .list-pane { z-index: 2; }
+  .editor-pane { z-index: 3; }
   .app[data-view="folders"] .sidebar,
   .app[data-view="list"] .list-pane,
-  .app[data-view="note"] .editor-pane {
+  .app[data-view="note"] .editor-pane,
+  .app > [data-stack] {
     display: flex;
+  }
+  /* While one screen slides over another: a soft edge on the top one, a shade over the one under it. */
+  .app > [data-stack] {
+    will-change: transform;
+  }
+  .app > [data-stack="top"] {
+    box-shadow: -1px 0 0 var(--line), -12px 0 32px rgba(10, 13, 26, 0.14);
+  }
+  .stack-shade {
+    position: absolute;
+    inset: 0;
+    z-index: 100;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
   }
   .mobile-only {
     display: inline-flex !important;
@@ -235,12 +229,11 @@ kbd {
   .list-pane {
     box-shadow: none;
   }
-  /* The search field sits at the bottom, in reach of a thumb. */
+  /* The search field and the compose button sit at the bottom, in reach of a thumb. */
   .list-header { order: 1; }
-  .note-list { order: 2; }
+  .list-scroll { order: 2; }
   .start-row { order: 3; }
-  .list-pane .search { order: 4; margin-bottom: calc(10px + env(safe-area-inset-bottom)); }
-  .list-footnote { order: 5; }
+  .list-bottom { order: 4; }
 }
 
 /* ---------- Shared controls ---------------------------------------------- */
@@ -255,9 +248,12 @@ kbd {
   border-radius: 8px;
   color: var(--muted);
 }
-.icon-btn:hover {
-  background: var(--hover);
-  color: var(--text);
+/* Only where there's a pointer: on a touch screen :hover sticks after a tap. */
+@media (hover: hover) {
+  .icon-btn:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 .icon-btn.active {
   color: var(--accent);
@@ -277,18 +273,8 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.icon-btn:focus-visible,
-.text-btn:focus-visible,
-.folder-item:focus-visible,
-.note-item:focus-visible,
-.note-card:focus-visible,
-.move-btn:focus-visible,
-.cap-btn:focus-visible,
-.menu-item:focus-visible,
-.start-row:focus-visible,
-.flag-text:focus-visible,
-.sync-pill:focus-visible {
-  outline: 2px solid var(--accent);
+/* Rows and buttons that sit edge to edge draw the focus ring inside. */
+:where(.icon-btn, .text-btn, .folder-item, .note-item, .note-card, .move-btn, .cap-btn, .start-row, .flag-text, .sync-pill, .summary-btn):focus-visible {
   outline-offset: -2px;
 }
 .glyph {
@@ -318,8 +304,10 @@ i.glyph {
   padding: 6px 8px;
   border-radius: 8px;
 }
-.text-btn:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .text-btn:hover {
+    background: var(--hover);
+  }
 }
 .text-btn.danger {
   color: var(--danger);
@@ -347,52 +335,10 @@ i.glyph {
 
 /* ---------- Sidebar: the cover ---------------------------------------------- */
 .sidebar {
-  /* Dark in both modes. Tokens are re-pointed so everything inside reads on the cover. */
-  --text: #f1ece1;
-  --muted: #9fb0b5;
-  --hover: rgba(255, 255, 255, 0.06);
-  --line: rgba(255, 255, 255, 0.09);
-  --accent: #6cc3c9;
-  --mark-edge: #f1ece1;
-  --ink-ultramarine: #8c9eff;
-  --ink-oxblood: #f07a88;
-  --ink-teal: #4fc3cc;
-  --ink-plum: #c795e6;
-  --ink-moss: #92c76b;
-  --ink-sepia: #dda56e;
-  --ink-slate: #a7b0c2;
-  --ink-rose: #f27aa6;
-  --select: rgba(255, 255, 255, 0.11);
-  --on-accent: #0c1a1b;
+  /* Dark in both modes; its tokens are re-pointed in ui/tokens.css. */
   background: var(--cover);
   color: var(--text);
   color-scheme: dark;
-}
-/*
- * On iPhone in light mode, the status bar's dark text would sit on the cover, and the app can't
- * change it without a native plugin, so the folders screen stays light there.
- */
-@media (max-width: 767px) and (prefers-color-scheme: light) {
-  html.native .sidebar {
-    --text: #1e1b16;
-    --muted: #6b655a;
-    --hover: rgba(30, 27, 22, 0.05);
-    --line: #e2dacb;
-    --accent: #2c6870;
-    --mark-edge: #132630;
-    --ink-ultramarine: #2d47d6;
-    --ink-oxblood: #9b2c3a;
-    --ink-teal: #0c717a;
-    --ink-plum: #7a3f98;
-    --ink-moss: #4d7a2e;
-    --ink-sepia: #8a5a2b;
-    --ink-slate: #4a5568;
-    --ink-rose: #b4235a;
-    --select: var(--wash);
-    --on-accent: #ffffff;
-    background: var(--desk);
-    color-scheme: light;
-  }
 }
 .sidebar-header {
   display: flex;
@@ -425,14 +371,9 @@ i.glyph {
 .brand-mark {
   flex: none;
 }
-/* On the leather cover the whole name is light, as in the logo on dark; on a light folders screen "Notes" is teal. */
+/* On the leather cover the whole name is light, as in the logo on dark. */
 .brand-accent {
   color: inherit;
-}
-@media (max-width: 767px) and (prefers-color-scheme: light) {
-  html.native .brand-accent {
-    color: var(--accent);
-  }
 }
 .folder-list {
   list-style: none;
@@ -458,14 +399,61 @@ i.glyph {
   flex: none;
   color: var(--muted);
 }
-.folder-item:hover {
-  background: var(--hover);
+/* Hover only where there's a pointer to hover with: iOS keeps :hover on whatever was tapped last. */
+@media (hover: hover) {
+  .folder-item:hover {
+    background: var(--hover);
+  }
 }
 .folder-item.selected {
   background: var(--select);
 }
 .folder-item.selected .glyph-slot {
   color: var(--text);
+}
+/* A folder's symbol, in its ink. */
+.glyph-slot .folder-symbol {
+  color: var(--dot);
+}
+/* Dragging: a note onto a folder (the folder lights up), a folder between two others (a line). */
+.folder-item[data-drop] {
+  position: relative;
+}
+.folder-item[data-drop="into"] {
+  background: var(--select);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.folder-item:is([data-drop="before"], [data-drop="after"])::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.folder-item[data-drop="before"]::after {
+  top: -1px;
+}
+.folder-item[data-drop="after"]::after {
+  bottom: -1px;
+}
+/* What's under the pointer while dragging notes or a folder. */
+.drag-ghost {
+  position: fixed;
+  top: -100px;
+  left: 0;
+  max-width: 240px;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .folder-item.naming {
   background: var(--hover);
@@ -629,6 +617,138 @@ i.glyph {
 .search input::placeholder {
   color: var(--muted);
 }
+/* Operators show as tokens: the field's own text is see-through over a copy with them marked. */
+.search {
+  position: relative;
+}
+.search-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+.search input,
+.search-mirror {
+  font-family: var(--font);
+  font-size: 15px;
+  letter-spacing: normal;
+}
+.search-mirror {
+  position: absolute;
+  inset: 0;
+  padding: 8px 0;
+  white-space: pre;
+  overflow: hidden;
+  color: var(--text);
+  pointer-events: none;
+}
+.search-field.tokens input {
+  color: transparent;
+  caret-color: var(--text);
+}
+.search-field.tokens input::-webkit-search-cancel-button {
+  opacity: 0.6;
+}
+.tok {
+  color: var(--accent);
+  background: var(--wash);
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px var(--wash);
+}
+.tok.bad {
+  color: var(--muted);
+  background: none;
+  box-shadow: none;
+  text-decoration: underline wavy color-mix(in srgb, var(--muted) 70%, transparent);
+  text-underline-offset: 3px;
+}
+/* Completions under the field (above it on a phone, where the field is at the bottom). */
+.search-suggest {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: var(--z-dropdown);
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: default;
+}
+.suggest-row svg {
+  color: var(--muted);
+  flex: none;
+}
+.suggest-row.active {
+  background: var(--select);
+}
+@media (hover: hover) {
+  .suggest-row:hover {
+    background: var(--hover);
+  }
+}
+.suggest-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.suggest-hint {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.suggest-clear {
+  display: block;
+  width: 100%;
+  padding: 6px 10px 4px;
+  font-size: 12.5px;
+  color: var(--accent);
+  text-align: left;
+}
+/* Searching a folder or a view: there, or All Notes. */
+.search-scope {
+  display: flex;
+  gap: 2px;
+  margin: -2px 12px 8px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--hover);
+}
+.scope-choice {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scope-choice.on {
+  background: var(--paper);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(20, 25, 60, 0.12);
+}
+/* Searched-for words in the note list. */
+mark.hit {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+}
 .start-row {
   display: flex;
   align-items: center;
@@ -662,10 +782,18 @@ i.glyph {
   border-color: currentColor;
   font-weight: 600;
 }
-.note-list {
+/* The list scrolls with its big title (phones) and the pull-to-sync icon above it. */
+.list-scroll {
+  position: relative;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 0 0 calc(16px + env(safe-area-inset-bottom)) 8px;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  transition: padding-top var(--dur-slow) var(--ease-ios);
+}
+.note-list {
+  position: relative;
+  padding: 0 0 0 8px;
 }
 .note-group ul {
   list-style: none;
@@ -681,6 +809,50 @@ i.glyph {
   color: var(--muted);
   margin: 14px 10px 4px;
 }
+/* Pinned's heading folds the shelf away (View ▸ Collapse Pinned Notes). */
+.group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -4px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+}
+@media (hover: hover) {
+  .group-toggle:hover {
+    color: var(--text);
+  }
+}
+.group-chevron {
+  transition: transform var(--dur-fast, 0.15s) var(--ease-out, ease);
+}
+.group-toggle[aria-expanded="false"] .group-chevron {
+  transform: rotate(-90deg);
+}
+.group-count {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+/* Compact rows: the title and when, on one line (View ▸ Compact Rows). */
+.note-list.compact .note-item {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
+  padding-block: 6px;
+}
+.note-list.compact .note-item .note-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+}
+.note-list.compact :is(.note-snippet, .note-facts) {
+  display: none;
+}
+.note-list.compact .note-meta {
+  flex: none;
+}
 .note-item {
   position: relative;
   display: flex;
@@ -691,8 +863,10 @@ i.glyph {
   border-radius: 10px;
   text-align: left;
 }
-.note-item:hover:not(.selected) {
-  background: var(--hover);
+@media (hover: hover) {
+  .note-item:hover:not(.selected) {
+    background: var(--hover);
+  }
 }
 /* The open note's row is the page pulled out: paper-white, running into the editor. */
 .note-item.selected {
@@ -741,6 +915,14 @@ i.glyph {
   align-items: center;
   gap: 5px;
   min-width: 0;
+}
+.fact-due[data-state="today"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.fact-due[data-state="overdue"] {
+  color: var(--danger);
+  font-weight: 600;
 }
 .fact-folder {
   max-width: 140px;
@@ -821,8 +1003,10 @@ i.glyph {
   box-shadow: 0 0 0 1px var(--line);
   text-align: left;
 }
-.note-card:hover {
-  box-shadow: 0 0 0 1px var(--line), 0 3px 10px rgba(20, 25, 60, 0.08);
+@media (hover: hover) {
+  .note-card:hover {
+    box-shadow: 0 0 0 1px var(--line), 0 3px 10px rgba(20, 25, 60, 0.08);
+  }
 }
 .note-card.selected {
   box-shadow: 0 0 0 2px var(--accent);
@@ -868,7 +1052,7 @@ i.glyph {
   text-align: center;
   color: var(--muted);
   font-size: 12.5px;
-  padding: 8px 16px calc(12px + env(safe-area-inset-bottom));
+  padding: 8px 16px 0;
   margin: 0;
 }
 
@@ -979,6 +1163,7 @@ i.glyph {
   overflow-y: auto;
   padding: 0 clamp(18px, 5vw, 64px) calc(110px + env(safe-area-inset-bottom));
 }
+/* A note's reminder, above its text. */
 .reminder-chip {
   display: flex;
   align-items: center;
@@ -986,7 +1171,7 @@ i.glyph {
   max-width: 720px;
   margin: 4px auto 14px;
   padding: 5px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--wash);
   color: var(--accent);
   font-size: 13px;
@@ -997,6 +1182,30 @@ i.glyph {
   background: var(--hover);
   color: var(--muted);
   font-weight: 500;
+}
+/* An open template (Phase 7c): what it is, and a note from it. */
+.template-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 720px;
+  margin: 4px auto 14px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 10px;
+  background: var(--wash);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.template-banner > span {
+  flex: 1;
+  min-width: 0;
+}
+.template-banner .muted {
+  font-weight: 500;
+}
+.template-banner .text-btn {
+  flex: none;
 }
 .trash-banner {
   max-width: 720px;
@@ -1009,8 +1218,6 @@ i.glyph {
   padding: 8px;
 }
 .note-editor {
-  /* The list handle and drop line are positioned against this box. */
-  position: relative;
   max-width: 720px;
   margin: 0 auto;
 }
@@ -1089,6 +1296,39 @@ i.glyph {
 .note-footer p {
   margin: 0 0 4px;
 }
+.linked-from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.linked-from-label {
+  font-weight: 600;
+  margin-right: 2px;
+}
+.linked-from-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: var(--hover);
+  color: var(--text);
+  text-decoration: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.linked-from-note:hover {
+  background: var(--wash);
+  color: var(--accent);
+}
+.linked-from-note svg {
+  flex: none;
+  color: var(--muted);
+}
 .note-footer .by {
   display: flex;
   align-items: center;
@@ -1162,11 +1402,7 @@ i.glyph {
 .check-box:hover {
   border-color: var(--accent);
 }
-.tiptap ul[data-type="taskList"] > li > label > input:focus-visible,
-.check-box:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
+
 /* The tick: two strokes revealed one after the other. */
 .tiptap ul[data-type="taskList"] > li > label > input::before,
 .tiptap ul[data-type="taskList"] > li > label > input::after,
@@ -1257,16 +1493,33 @@ i.glyph {
   bottom: calc(18px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   display: flex;
-  align-items: center;
-  gap: 1px;
   max-width: calc(100% - 24px);
   padding: 4px;
   border-radius: 999px;
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--line), 0 8px 24px rgba(20, 25, 60, 0.12);
+  transition: opacity 0.25s;
+}
+.cap-track {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  border-radius: 999px;
   overflow-x: auto;
   scrollbar-width: none;
-  transition: opacity 0.25s;
+}
+.cap-track::-webkit-scrollbar {
+  display: none;
+}
+.cap-track.more-end {
+  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
+}
+.cap-track.more-start {
+  mask-image: linear-gradient(to left, #000 calc(100% - 22px), transparent);
+}
+.cap-track.more-start.more-end {
+  mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent);
 }
 .cap-btn {
   display: inline-grid;
@@ -1288,6 +1541,10 @@ i.glyph {
 .cap-btn.active {
   background: var(--wash);
   color: var(--accent);
+}
+.cap-btn:disabled {
+  opacity: 0.35;
+  background: none;
 }
 .cap-sep {
   flex: none;
@@ -1311,17 +1568,75 @@ i.glyph {
     display: none;
   }
 }
+/* Undo/Redo in the capsule: only where there's no keyboard with ⌘Z. */
+@media (hover: hover) and (pointer: fine) {
+  .capsule .touch-only {
+    display: none;
+  }
+}
 
-/* ---------- Menus, dialogs, toasts --------------------------------------- */
+/* ---------- Touch screens: fingers need 40–44 px targets ------------------- */
+@media (pointer: coarse) {
+  .icon-btn {
+    min-width: 44px;
+    height: 44px;
+  }
+  .cap-btn {
+    min-width: 40px;
+    height: 40px;
+  }
+  .cap-btn svg {
+    width: 21px;
+    height: 21px;
+  }
+  /* Folder rows at iPhone list height. */
+  .folder-item {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .sync-pill {
+    min-height: 40px;
+  }
+  /* The folder pill keeps its look; its tap area grows to 41 px tall. */
+  .move-btn {
+    position: relative;
+  }
+  .move-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px -2px;
+  }
+}
+
+/* ---------- Menus, dialogs, toasts, tooltips (Base UI, ui/) ---------------- */
+/* Popups grow from where they're anchored and fade; reduced motion keeps only the fade (tokens.css). */
+.menu-positioner {
+  z-index: var(--z-dropdown);
+  outline: 0;
+}
 .menu {
-  position: fixed;
-  z-index: 25;
   background: var(--surface);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-2);
   padding: 6px;
-  max-height: min(420px, 70vh);
+  max-height: min(420px, var(--available-height, 70vh));
   overflow-y: auto;
+  outline: 0;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+.menu[data-starting-style],
+.menu[data-ending-style] {
+  opacity: 0;
+  transform: scale(var(--pop-scale));
+}
+.menu[data-ending-style] {
+  transition-duration: var(--dur-fast);
+}
+.menu[data-instant] {
+  transition: none;
 }
 .menu-item {
   display: flex;
@@ -1329,16 +1644,21 @@ i.glyph {
   gap: 10px;
   width: 100%;
   padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 14px;
+  border-radius: var(--radius-md);
+  font: var(--type-callout);
   text-align: left;
+  cursor: default;
+  outline: 0;
+  user-select: none;
 }
-.menu-item:hover,
-.menu-item:focus-visible {
+.menu-item[data-highlighted] {
   background: var(--hover);
 }
 .menu-item[aria-current] {
   background: var(--wash);
+}
+.menu-item[data-disabled] {
+  opacity: 0.4;
 }
 .menu-item svg {
   color: var(--muted);
@@ -1351,6 +1671,11 @@ i.glyph {
 .menu-item .dot {
   margin: 0 3px;
 }
+.menu-item kbd {
+  border: 0;
+  padding: 0;
+  font: var(--type-caption);
+}
 .menu-label {
   flex: 1;
   min-width: 0;
@@ -1362,7 +1687,8 @@ i.glyph {
   color: var(--accent);
 }
 .menu-caption {
-  font-size: 12px;
+  font: var(--type-caption);
+  font-weight: 400;
   color: var(--muted);
   padding: 6px 10px 4px;
 }
@@ -1383,104 +1709,243 @@ i.glyph {
   border-radius: 50%;
   background: var(--dot);
   justify-self: center;
+  cursor: default;
+  outline: 0;
 }
-.ink-swatch[aria-checked="true"] {
+/* A folder's icon: its ink dot, or one of the symbols, in its ink. */
+.icon-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  padding: 2px 6px 6px;
+}
+.icon-swatch {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--dot);
+  justify-self: center;
+  cursor: default;
+  outline: 0;
+}
+.icon-swatch[data-checked] {
+  background: var(--select);
+  box-shadow: inset 0 0 0 1.5px var(--dot);
+}
+.icon-swatch[data-highlighted] {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.ink-swatch[data-checked] {
   box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--dot);
 }
-.ink-swatch:focus-visible {
-  outline: 2px solid var(--text);
+.ink-swatch[data-highlighted] {
+  outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
 }
-.dialog-backdrop {
-  z-index: 50;
+@media (pointer: coarse) {
+  .menu-item {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .ink-swatch {
+    width: 30px;
+    height: 30px;
+  }
+  .ink-row {
+    grid-template-columns: repeat(4, 1fr);
+    row-gap: 10px;
+    padding: 4px 8px 10px;
+  }
+}
+
+/* A menu's invisible backdrop catches taps outside it, and Base UI closes the menu on the mousedown
+   that follows a tap. iOS only sends that to elements it thinks are clickable, so without this a tap
+   outside does nothing and the next tap is spent closing the menu. (Base UI's own attribute: recheck
+   when upgrading.) */
+@media (hover: none) {
+  [data-base-ui-inert] {
+    cursor: pointer;
+  }
+}
+
+/* Dialogs. The backdrop is absolute, not fixed, so it also covers Safari's see-through toolbars. */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-dialog);
+  background: var(--backdrop);
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+.backdrop[data-starting-style],
+.backdrop[data-ending-style] {
+  opacity: 0;
+}
+.dialog-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
 }
 .dialog {
   width: min(380px, 100%);
   background: var(--surface);
-  border-radius: 16px;
-  box-shadow: var(--shadow);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-3);
   padding: 20px 18px 14px 20px;
+  outline: 0;
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
 }
-.dialog h2 {
+.dialog[data-starting-style],
+.dialog[data-ending-style] {
+  opacity: 0;
+  transform: scale(var(--pop-scale));
+}
+.dialog-title {
   font-family: var(--serif);
   font-weight: 600;
   font-size: 20px;
   line-height: 1.25;
   margin: 0 0 8px;
 }
-.dialog p {
+.dialog-message {
   font-size: 14.5px;
   line-height: 1.45;
   margin: 0 0 18px;
   color: var(--muted);
 }
-@media (max-width: 767px) {
-  .dialog-backdrop {
-    align-items: center;
-    padding: 16px;
-  }
-}
+
+/* Toasts: newest at the bottom, above the on-screen keyboard; swipe one away to dismiss it. */
 .toasts {
   position: fixed;
-  z-index: 60;
+  z-index: var(--z-toast);
   left: 50%;
   bottom: calc(72px + max(var(--kb), env(safe-area-inset-bottom)));
   transform: translateX(-50%);
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   align-items: center;
   gap: 8px;
-  pointer-events: none;
   width: max-content;
   max-width: calc(100vw - 24px);
+  outline: 0;
 }
 .toast {
-  pointer-events: auto;
+  border-radius: var(--radius-xl);
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  box-shadow: 0 12px 30px rgba(10, 15, 40, 0.25);
+  transform: translate(var(--toast-swipe-movement-x, 0px), var(--toast-swipe-movement-y, 0px));
+  transition:
+    opacity var(--dur-slow) var(--ease-out),
+    transform var(--dur-slow) var(--ease-out);
+  user-select: none;
+}
+.toast[data-swiping] {
+  transition: none;
+}
+.toast[data-starting-style] {
+  opacity: 0;
+  transform: translateY(var(--pop-shift));
+}
+.toast[data-ending-style] {
+  opacity: 0;
+  transition-duration: var(--dur-base);
+}
+.toast[data-ending-style][data-swipe-direction="down"] {
+  transform: translateY(calc(var(--toast-swipe-movement-y, 0px) + 100%));
+}
+.toast[data-ending-style][data-swipe-direction="left"] {
+  transform: translateX(calc(var(--toast-swipe-movement-x, 0px) - 100%));
+}
+.toast[data-ending-style][data-swipe-direction="right"] {
+  transform: translateX(calc(var(--toast-swipe-movement-x, 0px) + 100%));
+}
+.toast[data-limited] {
+  display: none;
+}
+.toast-content {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 10px 10px 10px 16px;
-  border-radius: 14px;
-  background: var(--toast-bg);
-  color: var(--toast-text);
-  font-size: 14.5px;
-  box-shadow: 0 12px 30px rgba(10, 15, 40, 0.25);
-  animation: toast-in 0.2s ease-out;
 }
-.toast > span {
+.toast-title {
+  margin: 0;
   min-width: 0;
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.35;
+  padding: 6px 6px 6px 0;
 }
-.toast button {
+.toast-action {
   flex: none;
   margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--toast-action);
   font-weight: 600;
 }
-.toast button:hover {
-  background: color-mix(in srgb, var(--toast-action) 16%, transparent);
-}
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
+@media (hover: hover) {
+  .toast-action:hover {
+    background: color-mix(in srgb, var(--toast-action) 16%, transparent);
   }
+}
+
+/* Tooltips: a label and its shortcut. Not on touch screens (Base UI leaves them out there). */
+.tip-positioner {
+  z-index: var(--z-tooltip);
+}
+.tip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  font: var(--type-footnote);
+  box-shadow: var(--shadow-1);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
+}
+.tip[data-starting-style],
+.tip[data-ending-style] {
+  opacity: 0;
+  transform: scale(var(--pop-scale));
+}
+.tip[data-instant] {
+  transition: none;
+}
+.tip kbd {
+  border: 0;
+  padding: 0;
+  color: inherit;
+  opacity: 0.7;
+  font: inherit;
 }
 
 /* ---------- Command bar (⌘K) --------------------------------------------- */
 .cmd-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: var(--z-dialog);
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding: 12vh 16px 16px;
-  background: rgba(10, 13, 26, 0.3);
+  background: var(--backdrop);
 }
 .cmd {
   width: min(560px, 100%);
@@ -1490,7 +1955,7 @@ i.glyph {
   overflow: hidden;
   background: var(--surface);
   border-radius: 14px;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-3);
 }
 .cmd-input {
   display: flex;
@@ -1544,8 +2009,15 @@ i.glyph {
   white-space: nowrap;
 }
 .cmd-row .hint {
-  font-size: 12.5px;
+  border: 0;
+  padding: 0;
+  font: var(--type-caption);
+}
+.cmd-detail {
   color: var(--muted);
+}
+.cmd-blank {
+  width: 16px;
 }
 .cmd-empty {
   color: var(--muted);
@@ -1554,35 +2026,139 @@ i.glyph {
   margin: 0;
 }
 
-/* ---------- Settings sheet ---------------------------------------------- */
+/* ---------- Sheets (ui/sheet.tsx): Settings, Move to Folder ---------------- */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(10, 13, 26, 0.35);
+  z-index: var(--z-sheet);
+  background: var(--backdrop);
+  /* Lightens as the sheet is swiped down. */
+  opacity: calc(1 - var(--drawer-swipe-progress, 0));
+  transition: opacity var(--dur-sheet) var(--ease-ios);
+}
+.sheet-backdrop[data-starting-style],
+.sheet-backdrop[data-ending-style] {
+  opacity: 0;
+}
+.sheet-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sheet);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
-  z-index: 10;
 }
+/* Wide screens: a panel in the middle that grows in from just smaller, like a dialog. */
 .sheet {
-  background: var(--surface);
-  border-radius: 16px;
-  box-shadow: var(--shadow);
+  position: relative;
   width: min(520px, 100%);
   max-height: 90%;
   overflow-y: auto;
-  padding: 8px 20px 20px;
+  overscroll-behavior: contain;
+  padding: 0 20px 20px;
+  border-radius: var(--radius-2xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  outline: 0;
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out);
 }
+.sheet[data-starting-style],
+.sheet[data-ending-style] {
+  opacity: 0;
+  transform: scale(var(--pop-scale));
+}
+.sheet-grabber {
+  display: none;
+}
+/* Phones: it rises from the bottom, follows the finger, and a flick down puts it away. */
 @media (max-width: 767px) {
-  .sheet-backdrop:not(.dialog-backdrop) {
+  .sheet-viewport {
     align-items: flex-end;
-    padding: 0;
+    padding: 0 0 var(--drawer-keyboard-inset, 0px);
   }
   .sheet {
-    border-radius: 16px 16px 0 0;
+    width: 100%;
+    max-height: calc(100% - env(safe-area-inset-top) - 10px);
     padding-bottom: calc(20px + env(safe-area-inset-bottom));
+    border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    transform: translateY(var(--drawer-swipe-movement-y, 0px));
+    transition: transform var(--dur-sheet) var(--ease-ios);
   }
+  .sheet[data-starting-style],
+  .sheet[data-ending-style] {
+    opacity: 1;
+    transform: translateY(100%);
+  }
+  .sheet[data-swiping] {
+    transition-duration: 0ms;
+    user-select: none;
+  }
+  .sheet[data-ending-style] {
+    transition-duration: calc(var(--drawer-swipe-strength, 1) * 400ms);
+  }
+  .sheet-grabber {
+    display: block;
+    width: 36px;
+    height: 5px;
+    margin: 6px auto 0;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--muted) 45%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet[data-starting-style],
+  .sheet[data-ending-style] {
+    opacity: 0;
+    transform: none;
+  }
+}
+.sheet-sub {
+  margin: -2px 0 10px;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A list of choices in a sheet: the folders to move a note to. */
+.choice-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -8px;
+}
+.choice-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: var(--radius-lg);
+  font-size: 16px;
+  text-align: left;
+}
+.choice-row:active {
+  background: var(--hover);
+}
+@media (hover: hover) {
+  .choice-row:hover {
+    background: var(--hover);
+  }
+}
+.choice-row[aria-current] {
+  font-weight: 600;
+}
+.choice-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.choice-check {
+  flex: none;
+  color: var(--accent);
 }
 .sheet-header {
   display: flex;
@@ -1680,10 +2256,6 @@ i.glyph {
 .switch-row input:checked::after {
   transform: translateX(18px);
 }
-.switch-row input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 .connector {
   display: flex;
   flex-direction: column;
@@ -1715,7 +2287,7 @@ i.glyph {
 .auth-screen {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  z-index: var(--z-sheet);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1961,9 +2533,14 @@ i.glyph {
   cursor: grabbing !important;
   user-select: none;
 }
-/* What's being dragged is hidden in place: a lifted copy (.drag-ghost) follows the
-   pointer, and the blocks around slide aside to open a gap where it will land. */
+/* Picked up from the keyboard: faded in place while the arrow keys move a drop line. */
 .tiptap li.li-dragging {
+  opacity: 0.45;
+}
+/* Dragged with a pointer: hidden in place while a lifted copy (.block-ghost) follows the pointer,
+   and the lines around slide aside to open a gap where it will land. */
+.tiptap .li-lifted,
+.tiptap li.li-lifted {
   opacity: 0;
 }
 .list-dragging .tiptap > *,
@@ -1973,7 +2550,7 @@ i.glyph {
 .li-handle.dragging {
   opacity: 0 !important;
 }
-.drag-ghost-host {
+.block-ghost-host {
   position: fixed;
   inset: 0;
   z-index: 30;
@@ -1981,12 +2558,12 @@ i.glyph {
   margin: 0;
   pointer-events: none;
 }
-.drag-ghost {
+.block-ghost {
   --z: 1;
   position: fixed;
   pointer-events: none;
   box-sizing: border-box;
-  background: var(--surface);
+  background: var(--paper);
   border-radius: 10px;
   overflow: hidden;
   max-height: 50vh;
@@ -1996,14 +2573,13 @@ i.glyph {
     transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
     box-shadow 0.16s ease;
 }
-.drag-ghost.lifted {
+.block-ghost.lifted {
   transform: scale(calc(var(--z) * 1.02)) rotate(-0.4deg);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent),
-    0 18px 44px rgba(30, 27, 22, 0.2),
-    0 4px 12px rgba(30, 27, 22, 0.1);
+    var(--shadow-3);
 }
-.drag-ghost.settling {
+.block-ghost.settling {
   transform: scale(var(--z));
   box-shadow: 0 0 0 1px transparent;
   transition:
@@ -2011,20 +2587,20 @@ i.glyph {
     transform 0.2s ease,
     box-shadow 0.2s ease;
 }
-.drag-ghost.tall {
+.block-ghost.tall {
   mask-image: linear-gradient(to bottom, #000 70%, transparent);
 }
-.drag-ghost .drag-ghost-inner {
+.block-ghost .block-ghost-inner {
   min-height: 0;
   padding: 0;
   margin: 0;
 }
-.drag-ghost-inner > :first-child,
-.drag-ghost-inner > ul > li:first-child,
-.drag-ghost-inner > ol > li:first-child {
+.block-ghost-inner > :first-child,
+.block-ghost-inner > ul > li:first-child,
+.block-ghost-inner > ol > li:first-child {
   margin-top: 0;
 }
-.drag-ghost-inner > :last-child {
+.block-ghost-inner > :last-child {
   margin-bottom: 0;
 }
 .li-drop-line {
@@ -2039,6 +2615,35 @@ i.glyph {
 .li-drop-line.visible {
   display: block;
 }
+@media (pointer: coarse) {
+  /* A bigger tap area round each checkbox, without moving it. */
+  .tiptap ul[data-type="taskList"] > li > label::after {
+    content: "";
+    position: absolute;
+    inset: -7px -8px -7px -6px;
+  }
+  /* Room for the drag handle between the screen edge and the checkbox. */
+  .tiptap ul[data-type="taskList"] {
+    padding-left: 26px;
+  }
+  .tiptap ul[data-type="taskList"] > li[data-priority]::before {
+    left: -8px;
+  }
+  .li-handle {
+    width: 24px;
+    height: 32px;
+    /* Dots to the left, clear of a flag tab beside the checkbox. */
+    place-content: center start;
+    padding-left: 3px;
+  }
+  .li-handle.visible {
+    opacity: 1;
+  }
+  /* The handle stands in for the bullet or number of the item being edited. */
+  .ProseMirror-focused li.li-cursor::marker {
+    color: transparent;
+  }
+}
 
 .flag-btn.flag-red { color: var(--flag-red); }
 .flag-btn.flag-yellow { color: var(--flag-yellow); }
@@ -2046,14 +2651,31 @@ i.glyph {
 
 .item-menu {
   position: fixed;
-  z-index: 20;
+  z-index: var(--z-dropdown);
   width: 220px;
   background: var(--surface);
   border-radius: 12px;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-2);
   padding: 6px;
   display: flex;
   flex-direction: column;
+}
+.item-menu > .menu-caption {
+  padding: 4px 6px 2px;
+}
+.menu-with-swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.highlight-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--highlight);
+}
+.highlight-swatch.on {
+  box-shadow: 0 0 0 1.5px var(--flag-yellow);
 }
 .item-menu > button {
   display: flex;
@@ -2115,62 +2737,6 @@ i.glyph {
   opacity: 0.35;
   cursor: default;
 }
-/* Highlight (<mark>), and the block menu's Turn into row */
-.tiptap mark {
-  background: color-mix(in srgb, var(--flag-yellow) 30%, transparent);
-  color: inherit;
-  border-radius: 3px;
-  padding: 0 1px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-.menu-with-swatch {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.highlight-swatch {
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--flag-yellow) 45%, transparent);
-}
-.highlight-swatch.on {
-  box-shadow: 0 0 0 1.5px var(--flag-yellow);
-}
-.item-menu .menu-caption {
-  padding: 4px 6px 2px;
-}
-.turn-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px 4px 8px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--line);
-}
-.turn-chip {
-  border: 1px solid var(--line);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12.5px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-.turn-chip:hover {
-  background: var(--hover);
-}
-.turn-chip.on {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-.tiptap > .li-dragging {
-  opacity: 0;
-}
-
 .menu-hint {
   margin: 6px 6px 2px;
   font-size: 11.5px;
@@ -2215,6 +2781,1351 @@ i.glyph {
   display: block;
   margin: 6px 0 0 auto;
 }
+
+/* ---------- Phase 2: keyboard, selection, menus ---------------------------- */
+
+/* Show or hide the sidebar (⌃⌘S), on wide screens. */
+@media (min-width: 768px) {
+  .app[data-sidebar="hidden"] {
+    grid-template-columns: var(--list-w, 330px) 1fr;
+  }
+  .app[data-sidebar="hidden"] .sidebar {
+    display: none;
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app[data-sidebar="hidden"] {
+    grid-template-columns: var(--list-w, 290px) 1fr;
+  }
+}
+@media (max-width: 767px) {
+  .desktop-only {
+    display: none !important;
+  }
+}
+
+/* ---- The Mac app's window has no title bar (apps/desktop/main.cjs) ---------------------------------
+   The traffic lights sit over the top of the sidebar, which shows the frosted desktop through its
+   cover; the other panes are opaque. The header rows move the window, their controls don't. */
+html[data-titlebar="inset"],
+html[data-titlebar="inset"] body {
+  background: transparent;
+}
+html[data-titlebar="inset"] .sidebar {
+  background: color-mix(in srgb, var(--cover) 84%, transparent);
+}
+html[data-titlebar="inset"] .editor-pane {
+  background: var(--paper);
+}
+html[data-titlebar="inset"] .sidebar-header {
+  padding-top: 46px;
+}
+html[data-titlebar="inset"] :is(.sidebar-header, .list-header, .toolbar) {
+  -webkit-app-region: drag;
+}
+html[data-titlebar="inset"] :is(.sidebar-header, .list-header, .toolbar) :is(button, a, input, label, select, [role], [tabindex]) {
+  -webkit-app-region: no-drag;
+}
+/* With no sidebar beside them, the lights are over the list's header (or, narrow, whichever pane shows). */
+@media (min-width: 768px) {
+  html[data-titlebar="inset"] .app[data-sidebar="hidden"] .list-header {
+    padding-left: 84px;
+  }
+}
+@media (max-width: 767px) {
+  html[data-titlebar="inset"] :is(.list-header, .toolbar) {
+    padding-left: 84px;
+  }
+}
+
+/* Several notes selected: tinted, none pulled out into the editor. */
+.note-item.picked {
+  background: var(--wash);
+}
+.note-card.picked {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--wash);
+}
+/* A long press opens the note's menu, not the system's text callout. */
+.note-item,
+.note-card,
+.folder-item {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* In place of the editor while several notes are selected. */
+.editor-pane.summary {
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6, 24px);
+}
+.summary-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 440px;
+  text-align: center;
+}
+.summary-stack {
+  position: relative;
+  width: 78px;
+  height: 96px;
+  margin-bottom: 8px;
+}
+.summary-stack i {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: var(--shadow-1);
+}
+.summary-stack i:nth-child(1) {
+  transform: rotate(-9deg) translate(-8px, 3px);
+}
+.summary-stack i:nth-child(2) {
+  transform: rotate(6deg) translate(8px, 0);
+}
+.summary-stack i:nth-child(3) {
+  background:
+    linear-gradient(var(--line), var(--line)) 14px 22px / 42px 3px no-repeat,
+    linear-gradient(var(--line), var(--line)) 14px 34px / 50px 2px no-repeat,
+    linear-gradient(var(--line), var(--line)) 14px 44px / 36px 2px no-repeat,
+    var(--paper);
+}
+.summary-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+}
+.summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.summary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  font-size: 14.5px;
+}
+.summary-btn svg {
+  color: var(--muted);
+}
+.summary-btn.danger,
+.summary-btn.danger svg {
+  color: var(--danger);
+}
+@media (hover: hover) {
+  .summary-btn:hover {
+    background: color-mix(in srgb, var(--surface) 92%, var(--text));
+  }
+}
+
+/* Menus: submenus, checkmarks, rows without an icon. */
+.menu-chevron {
+  margin-left: auto;
+  transform: rotate(-90deg);
+}
+.menu-item[data-popup-open] {
+  background: var(--hover);
+}
+.menu-blank {
+  width: 16px;
+  flex: none;
+}
+.menu-item .menu-check,
+.menu-item .menu-check svg {
+  color: var(--accent);
+}
+
+/* The ⌘K hint in the search field opens the command bar. */
+.kbd-btn {
+  display: inline-flex;
+  border-radius: 6px;
+}
+@media (hover: hover) {
+  .kbd-btn:hover kbd {
+    color: var(--text);
+    border-color: var(--muted);
+  }
+}
+
+/* Keyboard Shortcuts (? or ⌘/) */
+.dialog.shortcuts {
+  display: flex;
+  flex-direction: column;
+  width: min(780px, 100%);
+  max-height: min(82vh, 760px);
+  padding: 0;
+}
+.shortcuts-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 16px 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.shortcuts-header .dialog-title {
+  margin: 0;
+  flex: none;
+}
+.shortcuts-filter {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+}
+.shortcuts-body {
+  overflow: auto;
+  padding: 6px 20px 12px;
+  columns: 2 300px;
+  column-gap: 32px;
+}
+.shortcuts-section {
+  break-inside: avoid;
+  margin: 12px 0 14px;
+}
+.shortcuts-section h3 {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.shortcuts-section dl {
+  margin: 0;
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+.shortcut-row dt {
+  font-size: 14px;
+}
+.shortcut-row dd {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin: 0;
+}
+.shortcut-row .or {
+  margin: 0 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.shortcut-row kbd {
+  color: var(--text);
+}
+.shortcuts-foot {
+  margin: 0;
+  padding: 10px 20px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------- Phase 3: lists ------------------------------------------------ */
+/* For the sorting animation (listMotion.ts): the moving item passes over the others. */
+.tiptap li {
+  position: relative;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.li-handle:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.li-handle.lifted {
+  opacity: 1;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+/* A long-press on a checkbox picks its item up: no callout or text selection on it. */
+.tiptap ul[data-type="taskList"] > li > label {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Checked items folded into one row at the bottom of a checklist. */
+.tiptap ul[data-type="taskList"] > li.li-folded {
+  display: none;
+}
+.li-fold-row {
+  margin: 2px 0 2px -4px;
+}
+.li-fold-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 8px 3px 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.li-fold-row button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.li-fold-row svg {
+  transition: transform 0.15s var(--ease, ease);
+}
+.li-fold-row.folded svg {
+  transform: rotate(-90deg);
+}
+
+/* "3 of 7 done" while the cursor is in a checklist. */
+.toolbar-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* On a phone the header is full, so "3/7" rather than "3 of 7 done". */
+.toolbar-progress .narrow-only {
+  display: none;
+}
+@media (max-width: 767px) {
+  .toolbar-progress .wide-only {
+    display: none;
+  }
+  .toolbar-progress .narrow-only {
+    display: inline;
+  }
+}
+
+/* Turn Into, in the item menu. */
+.kind-row {
+  display: flex;
+  gap: 4px;
+  padding: 2px 4px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.kind-btn {
+  flex: 1;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  display: grid;
+  place-content: center;
+  cursor: pointer;
+}
+.kind-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.kind-btn.on {
+  background: var(--hover);
+  color: var(--accent);
+  cursor: default;
+}
+.item-menu .menu-sep {
+  margin: 4px 6px;
+}
+
+/* ---------- Phase 4: formats ------------------------------------------------- */
+.tiptap mark {
+  background: var(--highlight);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.tiptap a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+/* A link to another note: no underline until hovered, with a page mark (Phase 7). */
+.tiptap a[href*="/#/note/"] {
+  text-decoration: none;
+  border-radius: 4px;
+  padding: 0 2px;
+  margin: 0 -1px;
+  background: var(--wash);
+  font-weight: 550;
+}
+.tiptap a[href*="/#/note/"]:hover {
+  text-decoration: underline;
+}
+
+/* An item's due date, after its text (dueDates.ts). */
+.due-chip {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: 1px;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--hover);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.due-chip:hover {
+  background: color-mix(in srgb, var(--hover) 60%, var(--line));
+}
+.due-chip[data-state="today"] {
+  background: var(--wash);
+  color: var(--accent);
+}
+.due-chip[data-state="overdue"] {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.due-chip[data-state="done"] {
+  background: transparent;
+  color: var(--muted);
+  text-decoration: line-through;
+  font-weight: 500;
+}
+.tiptap pre {
+  background: var(--hover);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 4;
+}
+.tiptap pre code {
+  background: none;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
+}
+.tiptap code {
+  font-family: var(--mono);
+}
+/* A divider: a hairline with room round it to hover, click and drag. */
+.tiptap hr {
+  border: 0;
+  height: 17px;
+  margin: 4px 0;
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+  cursor: default;
+}
+.tiptap hr.ProseMirror-selectednode {
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 100% 2px;
+}
+.tiptap > .li-dragging {
+  opacity: 0.45;
+}
+.glyph.hl {
+  background: var(--highlight);
+  padding: 1px 3px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+.glyph.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.glyph.aa {
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.glyph.xs {
+  font-size: 12px;
+}
+u.glyph {
+  text-underline-offset: 2px;
+}
+
+/* ---------- Collapsible sections ---------------------------------------------- */
+.tiptap h1,
+.tiptap h2,
+.tiptap h3 {
+  position: relative;
+}
+.fold-chev {
+  position: absolute;
+  left: -24px;
+  top: 0;
+  width: 20px;
+  height: 1.2em;
+  height: 1lh;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, transform 0.18s;
+  user-select: none;
+}
+.fold-chev svg {
+  transition: transform 0.18s;
+}
+.fold-chev.folded svg {
+  transform: rotate(-90deg);
+}
+.tiptap :is(h1, h2, h3):hover > .fold-chev,
+.fold-chev.folded {
+  opacity: 0.85;
+}
+.fold-chev:hover {
+  opacity: 1;
+  background: var(--hover);
+  color: var(--text);
+}
+.tiptap > .fold-hidden {
+  display: none !important;
+}
+@media (pointer: coarse) {
+  .fold-chev {
+    left: -19px;
+    width: 18px;
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fold-chev,
+  .fold-chev svg {
+    transition: none;
+  }
+}
+
+/* ---------- Find in note ---------------------------------------------------- */
+.tiptap .find-match {
+  background: var(--find);
+  border-radius: 2px;
+}
+.tiptap .find-match.current {
+  background: var(--find-current);
+  box-shadow: 0 0 0 1px var(--find-current);
+}
+.find-bar {
+  flex: none;
+  padding: 6px clamp(12px, 3vw, 24px);
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.find-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--muted);
+}
+.find-field:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.find-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.find-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.find-count {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.find-toggle svg {
+  transform: rotate(-90deg);
+  transition: transform 0.15s;
+}
+.find-toggle.on svg {
+  transform: none;
+}
+.find-toggle-space {
+  flex: none;
+  width: 32px;
+}
+@media (pointer: coarse) {
+  .find-toggle-space {
+    width: 44px;
+  }
+  .find-field {
+    height: 38px;
+  }
+}
+
+/* ---------- Popups over the note: slash menu, link, selection toolbar ----------- */
+.slash-menu {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  width: 264px;
+  max-height: min(340px, 46vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: var(--shadow-2);
+  padding: 6px;
+}
+.slash-head {
+  padding: 8px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.slash-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.slash-row.on {
+  background: var(--wash);
+}
+.slash-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--text);
+}
+.slash-row.on .slash-icon {
+  border-color: transparent;
+  color: var(--accent);
+}
+.slash-glyph {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+.slash-glyph.g-title,
+.slash-glyph.g-heading,
+.slash-glyph.g-subheading,
+.slash-glyph.g-quote {
+  font-family: var(--serif);
+  font-size: 16px;
+}
+.slash-glyph.g-subheading {
+  font-size: 12px;
+}
+.slash-glyph.g-mono {
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.slash-title {
+  flex: 1;
+  min-width: 0;
+}
+.slash-row kbd,
+.item-menu kbd {
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (pointer: coarse) {
+  .slash-row {
+    padding: 8px;
+  }
+}
+
+.note-link-menu {
+  width: 300px;
+}
+.slash-hint {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--muted);
+}
+.note-link-menu .slash-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Picking a due date (DuePicker in EditorPopovers.tsx). */
+.due-picker {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  width: 264px;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: var(--shadow-2);
+  padding: 8px;
+}
+.due-picker form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--muted);
+}
+.due-picker form:focus-within {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.due-picker input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  padding: 7px 0;
+  outline: none;
+}
+.due-preview {
+  margin: 6px 8px 6px;
+  font-size: 12.5px;
+  color: var(--accent);
+  font-weight: 600;
+  min-height: 1.3em;
+}
+.due-preview.unknown {
+  color: var(--muted);
+  font-weight: 500;
+}
+.due-presets {
+  display: flex;
+  flex-direction: column;
+}
+.due-preset,
+.due-remove {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.due-preset:hover,
+.due-remove:hover {
+  background: var(--hover);
+}
+.due-preset.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+.due-preset-day {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.due-remove {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 8px 8px;
+  color: var(--danger);
+}
+@media (pointer: coarse) {
+  .due-preset,
+  .due-remove {
+    padding: 10px 8px;
+  }
+  .due-picker input {
+    font-size: 16px; /* iOS zooms in on smaller fields */
+  }
+}
+
+.link-popover {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: min(440px, calc(100vw - 16px));
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.link-popover.editing {
+  flex-wrap: wrap;
+  padding: 6px;
+  gap: 6px;
+}
+.link-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 300px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.link-open:hover {
+  background: var(--hover);
+}
+.link-open span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-popover input {
+  width: min(280px, calc(100vw - 110px));
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.link-popover input:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.link-popover input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.link-error {
+  flex-basis: 100%;
+  margin: 0 4px 2px;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.sel-toolbar.held {
+  display: none !important;
+}
+.sel-toolbar {
+  z-index: var(--z-dropdown);
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.sel-toolbar .cap-btn {
+  border-radius: 8px;
+}
+.sel-turn-open {
+  gap: 3px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  display: inline-flex;
+}
+.sel-turn-open svg {
+  width: 12px;
+  height: 12px;
+}
+.sel-turn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 380px;
+}
+.sel-turn-btn {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.sel-turn-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.sel-turn-btn.active {
+  color: var(--accent);
+  background: var(--wash);
+}
+
+/* Turn Into in the block menu: nine kinds over two rows. */
+.kind-row.wrap {
+  flex-wrap: wrap;
+}
+.kind-row.wrap .kind-btn {
+  flex: 1 0 18%;
+}
+
+/* ---------- The Aa panel ------------------------------------------------------ */
+.format-panel {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: calc(18px + 48px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(480px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  animation: panel-in 0.16s ease-out;
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .format-panel {
+    animation: none;
+  }
+}
+.fp-styles {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fp-style {
+  flex: none;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.fp-style:hover {
+  background: var(--hover);
+}
+.fp-style.active {
+  border-color: var(--accent);
+  background: var(--wash);
+  color: var(--accent);
+}
+.fp-style.s-title {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 18px;
+}
+.fp-style.s-heading {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 16px;
+}
+.fp-style.s-subheading {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 14px;
+}
+.fp-style.s-mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.fp-row {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.fp-row .cap-btn {
+  flex: 1;
+  border-radius: 8px;
+}
+.fp-row .cap-btn.active {
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+@media (max-width: 767px) {
+  /* A sheet just above the format bar, which sits above the keyboard. */
+  .format-panel {
+    position: fixed;
+    width: calc(100% - 16px);
+    bottom: calc(10px + 52px + max(var(--kb), env(safe-area-inset-bottom)));
+  }
+}
+
+/* ---------- Phase 5: iPhone feel and motion -------------------------------------- */
+
+/* The list's bottom bar: on wide screens it only holds the search field, under the header. */
+.list-bottom {
+  display: block;
+}
+.compose-btn {
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-1);
+}
+.compose-btn svg {
+  width: 22px;
+  height: 22px;
+}
+/* The big title that scrolls with the list (phones only), and the icon that pulls down above it. */
+.large-title {
+  display: none;
+}
+.pull-sync {
+  position: absolute;
+  top: -40px;
+  left: calc(50% - 15px);
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  opacity: var(--pull, 0);
+  pointer-events: none;
+}
+.pull-sync svg {
+  width: 20px;
+  height: 20px;
+  transform: rotate(calc(var(--pull, 0) * 270deg));
+}
+.pull-sync[data-armed],
+.pull-sync[data-state="syncing"] {
+  color: var(--accent);
+}
+.pull-sync[data-state="syncing"] {
+  top: 10px;
+  opacity: 1;
+}
+.pull-sync[data-state="syncing"] svg {
+  animation: quill-spin 0.9s linear infinite;
+}
+.list-scroll.pull-syncing {
+  padding-top: 48px;
+}
+@keyframes quill-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 767px) {
+  /* A bar with Back and •••; the list's name shows in it, small, once the big title has scrolled up. */
+  .list-header {
+    position: relative;
+    min-height: 48px;
+    padding: 4px 8px 4px 6px;
+    transition: box-shadow var(--dur-base) var(--ease-out);
+  }
+  .list-header .toolbar-group {
+    margin-left: auto;
+  }
+  .list-header .list-title {
+    position: absolute;
+    inset: 0 88px;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-base) var(--ease-out);
+  }
+  .list-header .list-title h1 {
+    font-size: 17px;
+    max-width: 100%;
+  }
+  .list-header .list-title > span {
+    display: none;
+  }
+  .list-pane[data-scrolled] .list-header {
+    box-shadow: 0 1px 0 var(--line);
+  }
+  .list-pane[data-scrolled] .list-title {
+    opacity: 1;
+  }
+  /* Renaming the folder: the field takes the bar, and the big title steps aside. */
+  .list-header .list-title:has(.title-input) {
+    opacity: 1;
+    pointer-events: auto;
+    inset: 0 48px 0 96px;
+  }
+  .list-pane:has(.title-input) .large-title-text {
+    visibility: hidden;
+  }
+  .large-title {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px 18px 6px;
+  }
+  .large-title-text {
+    font-family: var(--serif);
+    font-weight: 600;
+    font-size: 32px;
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+  }
+  .large-title .muted {
+    font-size: 13px;
+  }
+  .list-bottom {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    background: var(--desk);
+    box-shadow: 0 -1px 0 var(--line);
+  }
+  .list-bottom .search {
+    flex: 1;
+    margin: 0;
+    min-height: 44px;
+  }
+  .search-suggest {
+    top: auto;
+    bottom: calc(100% + 8px);
+  }
+  .suggest-row {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .search-scope {
+    order: 3;
+    margin: 6px 12px;
+  }
+}
+
+/* ---- Swipe actions on note rows (rowSwipe.tsx) ---- */
+li.swiping {
+  position: relative;
+}
+/* The row covers its buttons; square corners, so their colour doesn't show at its edge. */
+li.swiping .note-item:not(.selected) {
+  background: var(--desk);
+  border-radius: 0;
+}
+.row-actions {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% - 8px);
+  display: flex;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.row-actions.lead {
+  justify-content: flex-start;
+  background: var(--swipe-pin);
+}
+.row-actions.trail {
+  justify-content: flex-end;
+  background: var(--swipe-delete);
+}
+.row-act {
+  width: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--on-swipe);
+  font-size: 12px;
+  font-weight: 600;
+}
+.row-act.pin {
+  background: var(--swipe-pin);
+}
+.row-act.move {
+  background: var(--swipe-move);
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.row-act.delete {
+  background: var(--swipe-delete);
+}
+/* Swiped far enough that letting go deletes: Delete takes the whole row. */
+li[data-armed] .row-act.move {
+  opacity: 0;
+}
+
+/* The note a long-press menu is open for lifts a little (it isn't opened, as on iOS). */
+.note-item.pressed,
+.note-card.pressed {
+  background: var(--paper);
+  box-shadow: var(--shadow-2);
+  transform: scale(0.98);
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+
+/* Buttons give a little when pressed (§4.4). */
+:where(.icon-btn, .text-btn, .primary-btn, .compose-btn, .move-btn, .cap-btn, .row-act) {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+:where(.icon-btn, .text-btn, .primary-btn, .compose-btn, .move-btn, .cap-btn):active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* ---- Wide screens: hiding or showing the sidebar slides the panes (a view transition) ---- */
+@media (min-width: 768px) {
+  .sidebar {
+    view-transition-name: sidebar;
+  }
+  .list-pane {
+    view-transition-name: list-pane;
+  }
+  .editor-pane {
+    view-transition-name: editor-pane;
+  }
+}
+::view-transition-group(*) {
+  animation-duration: var(--dur-slow);
+  animation-timing-function: var(--ease-in-out);
+}
+/*
+ * The panes move and resize. What's in them shows at its new size straight away, uncovered as the
+ * pane grows (a cross-fade of two widths would show the toolbar twice).
+ */
+::view-transition-group(list-pane),
+::view-transition-group(editor-pane) {
+  overflow: clip;
+}
+::view-transition-group(list-pane) {
+  background: var(--desk);
+}
+::view-transition-group(editor-pane) {
+  background: var(--paper);
+}
+::view-transition-old(list-pane),
+::view-transition-old(editor-pane) {
+  display: none;
+}
+::view-transition-new(list-pane),
+::view-transition-new(editor-pane) {
+  animation: none;
+  width: auto;
+  height: auto;
+}
+::view-transition-old(sidebar):only-child {
+  animation: var(--dur-slow) var(--ease-in-out) both sidebar-out;
+}
+::view-transition-new(sidebar):only-child {
+  animation: var(--dur-slow) var(--ease-in-out) both sidebar-in;
+}
+@keyframes sidebar-out {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes sidebar-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .list-scroll,
+  .list-header,
+  .list-header .list-title,
+  .note-item.pressed,
+  .note-card.pressed {
+    transition: none;
+  }
+  .note-item.pressed,
+  .note-card.pressed {
+    transform: none;
+  }
+  :where(.icon-btn, .text-btn, .primary-btn, .compose-btn, .move-btn, .cap-btn):active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* ---------- Reminders (from main, #4) ---------------------------------------------- */
+/* A menu row's note on the right, e.g. when a reminder preset is for. */
 .menu-meta {
   flex: none;
   font-size: 12.5px;
@@ -2238,9 +4149,558 @@ i.glyph {
   padding: 6px 8px;
 }
 
+/* ---------- Tags and Smart Folders (docs/ux-plan.md, Phase 7b) ---------- */
+
+/* A #tag in a note: plain text, drawn as a tag (tagMarks.ts). */
+.ProseMirror .tag {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-radius: 5px;
+  padding: 0 2px;
+  margin: 0 -2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+/* Where the note can't be edited, a click opens the tag (⌘-click where it can). */
+.ProseMirror[contenteditable="false"] .tag {
+  cursor: pointer;
+}
+.tag-menu {
+  width: 240px;
+}
+.tag-menu .slash-hint {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The sidebar's Tags: a caption that folds them away, and nested tags indented under their parents. */
+.tags-caption {
+  padding: 12px 4px 2px;
+}
+.caption-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+}
+@media (hover: hover) {
+  .caption-toggle:hover {
+    color: var(--text);
+  }
+}
+.caption-chevron {
+  transition: transform var(--dur-fast, 0.15s) var(--ease-out, ease);
+}
+.caption-toggle[aria-expanded="false"] .caption-chevron {
+  transform: rotate(-90deg);
+}
+.folder-item[data-tag] {
+  padding-left: calc(10px + var(--depth, 0) * 16px);
+}
+.folder-item[data-tag] .folder-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Saving a search as a Smart Folder: a button in the field, while there's a search. */
+.search .search-save {
+  min-width: 28px;
+  height: 28px;
+  margin-right: -6px;
+  padding: 0 4px;
+}
+@media (hover: hover) {
+  .search .search-save:hover {
+    color: var(--accent);
+    background: var(--hover);
+  }
+}
+
+/* A Smart Folder's search, under the field; and the bar while it's being changed. */
+.smart-query,
+.smart-editing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -2px 12px 8px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--hover);
+}
+.smart-query svg,
+.smart-editing svg {
+  flex: none;
+}
+.smart-query code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  color: var(--text);
+}
+.smart-editing span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.smart-editing b {
+  color: var(--text);
+  font-weight: 600;
+}
+.smart-query .text-btn,
+.smart-editing .text-btn {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.smart-editing .text-btn:not(.accent) {
+  color: var(--muted);
+}
+
 /* Bullets under a checkbox are the first level of bullets there: solid dots, not hollow ones. */
 .tiptap ul[data-type="taskList"] > li > div > ul:not([data-type]) {
   list-style-type: disc;
+}
+
+/* ---------- Tables (docs/ux-plan.md, Phase 7c; tables.ts) ---------- */
+
+/* The table scrolls sideways when it's wider than the note. */
+.tiptap .tableWrapper {
+  margin: 12px 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.tiptap table {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  width: 100%;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.tiptap td,
+.tiptap th {
+  position: relative;
+  min-width: 64px;
+  padding: 6px 10px;
+  vertical-align: top;
+  text-align: left;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.tiptap tr > :last-child {
+  border-right: 0;
+}
+.tiptap tr:last-child > * {
+  border-bottom: 0;
+}
+.tiptap tr:first-child > :first-child {
+  border-top-left-radius: 8px;
+}
+.tiptap tr:first-child > :last-child {
+  border-top-right-radius: 8px;
+}
+.tiptap tr:last-child > :first-child {
+  border-bottom-left-radius: 8px;
+}
+.tiptap tr:last-child > :last-child {
+  border-bottom-right-radius: 8px;
+}
+.tiptap th {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.tiptap td > p,
+.tiptap th > p {
+  margin: 0;
+}
+.tiptap td > p + p,
+.tiptap th > p + p {
+  margin-top: 4px;
+}
+/* Cells picked by dragging across them. */
+.tiptap .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+/* Drag a column's right edge to change its width. */
+.tiptap .column-resize-handle {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  right: -2px;
+  width: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.tiptap.resize-cursor,
+.tiptap.resize-cursor * {
+  cursor: col-resize;
+}
+.table-menu {
+  width: 232px;
+}
+.item-menu > button[role="menuitemcheckbox"] .check-mark {
+  color: var(--accent);
+  visibility: hidden;
+}
+.item-menu > button[aria-checked="true"] .check-mark {
+  visibility: visible;
+}
+
+/* ---------- Gallery view (docs/ux-plan.md §6.5, Phase 7c; NoteList.tsx, notePreview.tsx) ---------- */
+
+/* On wide screens the cards take the room of the list and the note; a card opens its note in that room,
+   with a Back button to the cards (App.tsx: data-gallery is "grid" or "note"). */
+@media (min-width: 768px) {
+  .app[data-gallery] {
+    grid-template-columns: var(--sidebar-w, 240px) 1fr;
+  }
+  .app[data-gallery][data-sidebar="hidden"] {
+    grid-template-columns: 1fr;
+  }
+  .app[data-gallery="grid"] > .editor-pane,
+  .app[data-gallery="note"] > .list-pane,
+  .app[data-gallery] .list-pane > .pane-resizer {
+    display: none;
+  }
+  .app[data-gallery="note"] .editor-pane .back.mobile-only {
+    display: inline-flex !important;
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app[data-gallery] {
+    grid-template-columns: var(--sidebar-w, 210px) 1fr;
+  }
+}
+.note-list.gallery-list {
+  padding: 0 14px 16px;
+}
+.note-group ul.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
+  gap: 18px 14px;
+}
+.gallery-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border-radius: 12px;
+  text-align: left;
+}
+/* The note's first page, in miniature. */
+.gc-page {
+  display: block;
+  height: 172px;
+  padding: 12px 13px 0;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-1, 0 1px 2px rgba(30, 27, 22, 0.06));
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text);
+  transition: box-shadow var(--dur-fast, 0.15s) var(--ease-out, ease), transform var(--dur-fast, 0.15s) var(--ease-out, ease);
+}
+/* The lines fade out at the foot of the page. */
+.gc-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 74%, transparent 96%);
+  mask-image: linear-gradient(#000 74%, transparent 96%);
+}
+@media (hover: hover) {
+  .gallery-card:hover .gc-page {
+    box-shadow: 0 0 0 1px var(--line), var(--shadow-2);
+  }
+}
+.gallery-card.selected .gc-page {
+  box-shadow: 0 0 0 2px var(--accent), var(--shadow-1, 0 1px 2px rgba(30, 27, 22, 0.06));
+}
+.gallery-card.picked .gc-page {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--wash) 60%, var(--paper));
+}
+.gallery-card.pressed .gc-page {
+  transform: scale(0.97);
+}
+.gallery-card:focus-visible {
+  outline: none;
+}
+.gallery-card:focus-visible .gc-page {
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--focus-ring);
+}
+.gc-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 4px;
+  min-width: 0;
+}
+.gc-caption .note-title {
+  position: relative;
+  font-size: 14.5px;
+}
+.gc-caption .note-time {
+  font-size: 12.5px;
+}
+.gc-caption .note-facts {
+  margin-top: 2px;
+}
+.gc-caption .unread-dot {
+  position: static;
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 2px;
+}
+.gallery-card .unsynced {
+  top: 10px;
+  right: 10px;
+}
+/* The lines on the page. */
+.pv {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-height: 1.4em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pv-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pv-title {
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.2;
+  margin-bottom: 4px;
+  white-space: normal;
+}
+.pv-title .pv-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.pv-heading {
+  font-weight: 650;
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.pv-blank {
+  min-height: 0.6em;
+}
+.pv-box {
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--muted);
+  border-radius: 2.5px;
+}
+.pv-box.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.pv.done {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.pv-dot {
+  flex: none;
+  align-self: center;
+  width: 4px;
+  height: 4px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pv-num {
+  flex: none;
+  font-style: normal;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pv-quote {
+  padding-left: 6px;
+  box-shadow: inset 2px 0 var(--line);
+  color: var(--muted);
+}
+.pv-code {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.pv-rule {
+  min-height: 0;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+.pv-row {
+  display: grid;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-top-width: 0;
+}
+.pv-row.pv-th,
+.pv-row:first-child {
+  border-top-width: 1px;
+}
+.pv-row.pv-th {
+  font-weight: 650;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.pv-row > i {
+  min-height: 1.4em;
+  font-style: normal;
+  padding: 1px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-left: 1px solid var(--line);
+}
+.pv-row > i:first-child {
+  border-left: 0;
+}
+.pv-empty {
+  color: var(--muted);
+  font-style: italic;
+}
+@media (max-width: 767px) {
+  .note-list.gallery-list {
+    padding: 0 16px 16px;
+  }
+  .note-group ul.gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+  .gc-page {
+    height: 150px;
+  }
+}
+.list-empty-action {
+  margin: 10px 0 0 10px;
+}
+
+/* ---- Quick Note: the Mac app's small window over any app (QuickNote.tsx) ---- */
+.quick-note {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--text);
+}
+.qn-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 6px 16px;
+  /* Drag the window by its top. */
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.qn-name {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+.qn-folder select {
+  -webkit-app-region: no-drag;
+  font-size: 12.5px;
+  max-width: 180px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--desk);
+}
+.qn-editor {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 16px;
+}
+.qn-editor .tiptap {
+  min-height: 100%;
+  outline: none;
+  font-size: 15px;
+  line-height: 1.5;
+  padding-bottom: 12px;
+}
+/* The first line is the title. */
+.qn-editor .tiptap > :first-child {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 20px;
+  line-height: 1.25;
+  margin: 2px 0 6px;
+}
+.qn-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px 12px 16px;
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+}
+.qn-foot .primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.qn-foot kbd {
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  opacity: 0.75;
+}
+.qn-added {
+  color: var(--accent);
+  font-weight: 600;
+  animation: qn-in 0.2s ease-out;
+}
+@keyframes qn-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+.keys-select {
+  flex: none;
+  font-size: 14px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
 }
 
 /* ---------- Select Multiple ---------------------------------------------- */

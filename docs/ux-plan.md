@@ -4,13 +4,14 @@ _December 2026. Scope: the web app (`apps/web`), which is also the iPhone app (C
 
 ## Summary
 
-ProperNotes' foundations (offline-first sync, Apple Notes structure, list flags with auto-sort) are strong. What holds
-it back is interaction: there are **no app-level keyboard shortcuts**, several shortcuts collide or steal standard
-text keys, core flows use browser `prompt()`/`confirm()` popups, deletes can't be undone, nothing animates
-(checked items "teleport"), and on iPhone the formatting bar is probably hidden behind the keyboard.
+ProperNotes' foundations (offline-first sync, three-pane structure, list flags with auto-sort) are strong, and the
+redesign has given it its own look, its own dialogs and menus, Undo toasts and a ⌘K command bar. What still holds
+it back is interaction: **almost no app-level keyboard shortcuts**, several shortcuts that collide or steal standard
+text keys, no keyboard or touch power in the note list, list management that stops at check/flag/drag, and checked
+items that still "teleport" when the list re-sorts.
 
 The plan, in one paragraph: build a small design system (**"ProperNotes UI"**) on **Base UI** primitives,
-**Motion** for animation and **CSS design tokens** (with contrast fixed), drive everything from **one command
+**Motion** for animation and the redesign's **CSS design tokens**, drive everything from **one command
 registry** so every action has a button, a shortcut, a menu entry and a command-palette entry, adopt **Apple
 Notes' keyboard map** as the baseline (with browser-safe variants on the web), make **lists the fastest thing in
 the app** (check all, delete checked, collapse completed, progress counts, swipe-to-indent, animated sorting),
@@ -29,6 +30,34 @@ fix the worst problems immediately. See [§8](#8-roadmap).
 
 Where the plans differ, this one defers to the redesign on **visual values and wording** (palette, fonts,
 labels like "Everything" and "Trash", flag tabs instead of dots) and to the roadmap on **data and sync**.
+
+### Decisions (Dec 15, 2026)
+
+1. **Visual direction: the redesign** (Paper/Midnight, ultramarine, deep-ink cover, Fraunces titles). Since
+   the ProperNotes rebrand on main (merged Dec 16, 2026), the same tokens carry its colours instead: warm paper,
+   a deep-teal accent and a navy-leather cover (`apps/web/src/ui/tokens.css`).
+2. **Component library: Base UI.**
+3. **Flags stay on ⌥⌘1/2/3/0**; text styles move to Apple's ⇧⌘T/H/J/B.
+4. **Single-key shortcuts on by default** (list or sidebar focused only, with an off switch in Settings).
+
+### Status: what the redesign already shipped (commit `91b28e4`)
+
+The audit in §1 was written before the redesign merged. It has since closed several gaps:
+
+| Audit gap | Status |
+|---|---|
+| 4. Browser `prompt()`/`confirm()` and native selects | **Done.** `ui.tsx` has ProperNotes' own `confirmDialog()`, `Menu` and inline folder naming. |
+| 5. No undo for delete | **Done** for trash, move and folder delete (`toast(message, undo)`). |
+| 8. Format bar behind the iPhone keyboard | **Done in CSS** (`useKeyboardInset` + `--kb`); confirm on a device. Handle size/edge and haptics remain. |
+| 9. Contrast | **Done.** The redesign palette passes 4.5:1. |
+| 7. Motion | **Partly.** Some transitions and a `prefers-reduced-motion` block; no list re-sort or pane animation yet. |
+| 1. App-level shortcuts | **Partly.** ⌘K command bar and ⌥⌘N new note only. |
+| 3. Shortcuts in tooltips | **Partly.** Bold and Italic show them. |
+| 13. List progress | **Partly.** Rows show checklist progress and flags; there's a Flagged view. Check all / delete checked etc. remain. |
+| 2, 6, 10–12, 14, 15 | Still open. |
+
+So the work ahead is less "replace popups" and more **keyboard, lists, editor and iPhone feel**, plus moving the
+hand-built `ui.tsx` and `CommandBar.tsx` onto Base UI and one command registry without changing their call sites.
 
 ---
 
@@ -166,39 +195,21 @@ and drop and Motion's layout features load on first use).
 
 ### 4.3 Tokens
 
-All tokens live in `src/ui/tokens.css` as custom properties, with a dark-mode override block. Names describe
-**roles**, not colors, so dark mode and future themes only swap values.
+**Decided: the redesign's palette.** Its color tokens already exist at the top of `styles.css` (`--paper`,
+`--desk`, `--cover`, `--surface`, `--text`, `--muted`, `--line`, `--accent`, `--on-accent`, `--wash`, flag and
+folder inks, toast colors) in Paper and Midnight variants, and they pass contrast. **Keep those names**; they're
+ProperNotes' vocabulary now. Phase 1 moves the token blocks into `src/ui/tokens.css` and adds what's missing:
 
-**Color roles.** The roles are what matters; the values depend on the visual direction:
+| Add | Why |
+|---|---|
+| `--focus-ring` (a distinct, ≥ 3:1 color, e.g. the accent at full strength with a 2 px offset) | Keyboard focus must be visible everywhere once the app is keyboard-driven. |
+| `--selection-text-muted` | Secondary text on a selected row stays ≥ 4.5:1. |
+| Typography, spacing, radius, elevation, layer, motion tokens (below) | Today these are hard-coded per rule. |
 
-- **If the redesign is adopted** ([redesign/plan.md](redesign/plan.md)), map its palette onto these roles
-  (paper → `--surface-app` and `--surface-raised`, desk → `--surface-list`, cover → `--surface-sidebar`,
-  ink → `--text-primary`, muted → `--text-secondary`, ultramarine → `--accent-fill`/`--accent-text`,
-  wash → `--selection`) and keep the contrast test. Its values already pass 4.5:1.
-- **If the current Apple-style yellow look stays**, use the corrected values below, which fix every contrast
-  failure from the audit.
+A small test (`tokens.test.ts`) parses the token blocks and asserts every text/surface pair ≥ 4.5:1 and every
+UI/surface pair ≥ 3:1 in Paper and Midnight, so contrast can't regress.
 
-| Token | Light (current look, corrected) | Dark | Use | Contrast check |
-|---|---|---|---|---|
-| `--surface-app` | `#fbfaf7` | `#1e1e1e` | Editor background | — |
-| `--surface-list` | `#f7f6f2` | `#222222` | Note list | — |
-| `--surface-sidebar` | `#f1efea` | `#252525` | Sidebar (vibrancy on Mac) | — |
-| `--surface-raised` | `#ffffff` | `#2c2c2e` | Menus, sheets, popovers | — |
-| `--text-primary` | `#1d1d1f` | `#f2f2f7` | Body | ≥ 14:1 |
-| `--text-secondary` | **`#6b6b70`** (was `#86868b`) | `#98989d` | Dates, snippets, counts | ≥ 4.6:1 on every surface |
-| `--text-on-selection-secondary` | `#5c4a12` | `rgba(255,255,255,.7)` | Snippet in a selected row | ≥ 5.9:1 |
-| `--accent-fill` | `#ffcc00` | `#ffd60a` | Checked checkbox, selection, primary buttons (dark glyphs on it) | fill only |
-| `--accent-text` | **`#8a6500`** (was `#c99400`) | `#ffd60a` | Back buttons, text buttons, active icons | ≥ 4.6:1 on every surface |
-| `--selection` / `--selection-strong` | `#fbe9a6` / `#f5d36a` | `#5a4a14` / `#7a6312` | Selected folder / note | — |
-| `--flag-red/yellow/green` | `#e0281e` / **`#a67c00`** ring + `#ffcc00` tint / `#248a3d` | `#ff453a` / `#ffd60a` / `#32d74b` | Flags | rings ≥ 3:1 |
-| `--danger`, `--success`, `--warning` | `#d70015`, `#248a3d`, `#c93400` | `#ff453a`, `#32d74b`, `#ff9f0a` | Status | ≥ 4.5:1 |
-| `--focus-ring` | `#0a64d6` | `#4c9bff` | Keyboard focus (blue, distinct from yellow selection, like macOS) | ≥ 3:1 |
-
-A small test (`tokens.test.ts`) parses `tokens.css` and asserts every text/surface pair ≥ 4.5:1 and every
-UI/surface pair ≥ 3:1 in both modes, so contrast can't regress.
-
-**Typography** (system font for UI; sizes in px, matching Apple's text styles; the redesign swaps titles to
-Fraunces without changing the scale):
+**Typography** (system font for UI, Fraunces for titles as the redesign set; sizes in px, matching Apple's text styles):
 
 | Token | Size / line height / weight | Use |
 |---|---|---|
@@ -216,7 +227,8 @@ Fraunces without changing the scale):
 `--radius-xl` 14 (menus, popovers), `--radius-2xl` 20 (sheets, dialogs), `--radius-full`.
 **Elevation:** `--shadow-1` (hairline + 1 px, rows on drag), `--shadow-2` (menus, popovers),
 `--shadow-3` (sheets, dialogs, palette).
-**Layers:** `--z-sticky 10`, `--z-dropdown 50`, `--z-sheet 60`, `--z-dialog 70`, `--z-toast 80`, `--z-tooltip 90`.
+**Layers:** `--z-sticky 10`, `--z-sheet 40`, `--z-dropdown 50`, `--z-dialog 70`, `--z-toast 80`, `--z-tooltip 90`.
+Sheets sit below dropdowns (changed in Phase 1) so a menu opened inside a sheet shows above it.
 **Touch targets:** `@media (pointer: coarse)` raises every interactive element to ≥ 44 × 44 px (hit area can
 extend past the visual).
 
@@ -511,7 +523,7 @@ Priority: **P1** = needed for the redesign to feel right, **P2** = strong improv
 | Leave the editor (focus the list) | Esc | | | |
 | Start editing the selected note | Return | | Return | Apple |
 | Back / forward (notes visited) | ⌥⌘[ / ⌥⌘] | | | Apple linked-note nav |
-| Go to All Notes / Recently Deleted | | | g a / g d | Linear sequences |
+| Go to Everything / Flagged / Trash | | | g e / g f / g t | Linear sequences |
 | Undo / redo last app action | ⌘Z / ⇧⌘Z | | | |
 | Settings | ⌘, | palette | | macOS |
 
@@ -573,42 +585,172 @@ Priority: **P1** = needed for the redesign to feel right, **P2** = strong improv
 Each phase ends in a shippable state. Estimates assume one focused developer (with Claude); they're for
 ordering, not commitments.
 
-### Phase 0 — Quick wins (≈ 3–4 days)
+### Phase 0 — Quick wins (≈ 2–3 days) — done Dec 15, 2026
 
-Small, visible fixes that don't need the new architecture:
+Small, visible fixes that don't need the new architecture. (Contrast, own dialogs and the format capsule above the
+keyboard already shipped with the redesign.) The editor keys first lived in `apps/web/src/editorKeys.ts`; Phase 1
+moved them into the command registry (`apps/web/src/commands/editor.ts`). Checked in the iOS Simulator (Safari and the Capacitor app): the capsule sits above the keyboard
+without `@capacitor/keyboard`, so step 5 needed no plugin. Still worth a look on a physical iPhone.
 
-1. Fix the keyboard conflicts: remove TipTap's ⌥⌘0–3 heading keys, move item moves to ⌃⌘↑/↓ + ⌥⌘↑/↓ (restoring
-   ⇧⌘↑/↓ text selection), make ⌘↵ toggle a checkbox, add ⇧⌘L / ⇧⌘U / ⇧⌘T/H/J/B.
-2. Contrast fixes: `--accent-text`, `--text-secondary`, yellow flag ring (§4.3).
-3. **iPhone: put the format bar above the keyboard** using `@capacitor/keyboard@8` (`keyboardWillShow` height) and
-   `visualViewport` on the web; add numbered list, indent, outdent, undo and redo buttons to it. Verify on a device first.
-4. Bigger touch targets on coarse pointers; move the list handle away from the screen edge.
-5. Discard empty notes on launch and on `visibilitychange`.
-6. Show flags in snippets as colored dots, not emoji.
-7. Tooltips that include the shortcut.
+1. Fix the keyboard conflicts: remove TipTap's ⌥⌘0–3 heading/body keys (flags keep ⌥⌘1/2/3/0), move item moves to
+   ⌃⌘↑/↓ + ⌥⌘↑/↓ (restoring ⇧⌘↑/↓ text selection), make ⌘↵ toggle a checkbox, add ⇧⌘L / ⇧⌘U / ⇧⌘T/H/J/B /
+   ⇧⌘7 / ⇧⌘9, and move blockquote to ⌘'.
+2. Format capsule: add numbered list, indent, outdent, undo and redo (indent/outdent matter most on iPhone, which has
+   no Tab key); every button's tooltip shows its shortcut.
+3. Bigger touch targets on coarse pointers; move the list handle away from the screen edge (≥ 16 px).
+4. Discard empty notes on launch and on `visibilitychange`, not only when switching notes.
+5. Check the capsule on a physical iPhone with the keyboard open; if `visualViewport` isn't enough inside the
+   app, add `@capacitor/keyboard@8` and drive `--kb` from `keyboardWillShow`.
 
-### Phase 1 — Foundations (≈ 1.5 weeks)
+### Phase 1 — Foundations (≈ 1.5 weeks) — done Dec 15, 2026
 
-- `src/ui/tokens.css` and the token contrast test; restyle existing components onto tokens.
-- Install Base UI, Motion (LazyMotion), tinykeys, lucide-react; build `src/ui/` components (§4.5).
-- Command registry (`src/commands/`) with the existing actions moved into it; `CommandButton`.
-- Replace every `prompt()`/`confirm()`: inline folder create/rename, menus instead of the `<select>`,
-  `AlertDialog` for the four irreversible actions.
-- App undo stack + Undo toasts for trash, move, pin, folder delete.
-- **Done when:** no browser dialogs remain; deleting a note can be undone by toast and ⌘Z; all tokens pass the
-  contrast test in both modes.
+What shipped, and where it differs from the list below:
 
-### Phase 2 — Keyboard and navigation (≈ 1.5 weeks)
+- `src/ui/tokens.css` holds every token; `npm test` runs `src/ui/tokens.test.ts`, which checks text pairs at
+  4.5:1 and UI pairs at 3:1 in Paper, Midnight, the sidebar cover and the iPhone's light folders screen. It caught
+  one failure: `--ok-text` on `--desk` (4.2:1), now `#1c7a4e` (4.8:1). One `--focus-ring` replaces the per-element
+  accent rings (accents vary by folder ink; the ring doesn't).
+- `src/ui/` is Base UI underneath with the same API: `toast()` (Toast; Undo also goes on the app undo stack),
+  `confirmDialog()` (AlertDialog; focus starts on Cancel for destructive actions), `Menu` (Menu, with `MenuItem`,
+  `MenuGroup`, `MenuRadioGroup` for folder inks, `MenuSeparator`) and a new `Tip` tooltip that shows a command's
+  shortcut. Popups scale and fade from their anchor; reduced motion keeps only the fade.
+- `src/commands/`: one registry (43 commands) that the keys, ⌘K bar, format bar (`CommandButton`), toolbar and
+  menus read. Editor commands are bound in the editor's keymap ahead of TipTap's; app commands through tinykeys.
+  ⌘K now also lists editing commands once you type, and New Folder is a command.
+- `src/undo.ts`: ⌘Z outside the editor undoes the last move, trash, folder delete or pin, after its toast has
+  gone. An undo whose note was since deleted says so instead of claiming success.
+- **Deferred to the phase that first uses them:** Motion (Phase 5), lucide-react (as icons are needed),
+  `ContextMenu` (Phase 2, note list), `Popover` and `Sheet` (Phase 4/5).
+- **Kept custom:** the list item menu. Base UI menus take focus, which would close the iPhone keyboard while
+  you're editing a list.
+- **Checked in the iPhone app (simulator), with three touch fixes Base UI needed:** a tap outside a menu now
+  closes it (iOS only sends the `mousedown` Base UI waits for to elements that look clickable, so its backdrop,
+  `[data-base-ui-inert]`, gets `cursor: pointer` on touch screens; recheck when upgrading Base UI); the toast's
+  Undo works on the first tap (the hover a tap fakes no longer expands the toasts, which made iOS drop the
+  click); tooltips are left out on touch screens. Button hover colours no longer stick after a tap.
+
+The original list:
+
+- Move the redesign's token blocks into `src/ui/tokens.css`; add focus, typography, spacing, radius, elevation,
+  layer and motion tokens (§4.3–4.4) and the contrast test.
+- Install Base UI, Motion (LazyMotion), tinykeys, lucide-react.
+- **Rebuild `ui.tsx` on Base UI without changing its API**: `toast()` on Base UI Toast, `confirmDialog()` on
+  AlertDialog, `Menu` on Base UI Menu (adds submenus, checkbox items, typeahead, correct focus return). Call sites
+  stay as they are. Add `ContextMenu`, `Popover`, `Tooltip`, `Sheet` (Drawer) (§4.5).
+- Command registry (`src/commands/`): move the `commands` list and the ad-hoc `keydown` handler out of `App.tsx`;
+  `CommandBar.tsx` reads the registry; `CommandButton` for toolbars.
+- App undo stack: ⌘Z (outside the editor) undoes the last app action, so Undo isn't only in the toast; add pin to
+  the undoable actions.
+- **Done when:** every existing action is a registry command; menus, dialogs and toasts are Base UI underneath;
+  all tokens pass the contrast test in Paper and Midnight.
+
+### Phase 2 — Keyboard and navigation (≈ 1.5 weeks) — done Dec 16, 2026
+
+What shipped, and where it differs from the list below:
+
+- **Keys:** 55 commands. In a browser tab, keys the browser keeps (⌘N, ⇧⌘N, ⌘D, ⌘, and others) aren't bound
+  and the next binding shows instead (⌥⌘N for New Note). Single keys (N, P, M, ⌫, /, ?, G then E/F/T) are on by
+  default with a Settings switch (Settings ▸ Keyboard). P, M and ⌫ act only in the note list, so ⌫ in the
+  sidebar can't trash a note. With single keys off, typing in the list jumps to a title instead.
+- **Panes:** the sidebar is a tree and the list a listbox, each with one tab stop. ↑↓ (and J/K) move and open,
+  ← → move between panes, Return goes into the note and Escape comes back. ⌃⌘S hides the sidebar on wide
+  screens. ⌥⌘[ and ⌥⌘] go back and forward through the notes opened.
+- **Multi-select** (wide screens): ⇧-arrows, ⇧-click, ⌘-click, X, ⌘A. The editor pane becomes a summary with
+  Move to, Pin, Copy as Markdown and Move to Trash (Recover and Delete in the Trash). Each action has one Undo.
+  Escape deselects and leaves open the note the keyboard is on.
+- **Menus:** right-click (long-press on touch) on notes and folders; a ••• menu on the note and on the list
+  (folder actions, Sort by Date Edited / Date Created / Title, Group by Date, saved per folder). New note commands:
+  Duplicate, Copy Link (signed in), Copy as Markdown (`htmlToMarkdown` in `packages/shared`).
+- **⌘K:** recent commands first, then "This list" commands and recent notes; `>` for commands only. ⌘P (or ⌘O)
+  is Go to Note: recent notes first, and a name that matches nothing makes a note (⌘↵ always does). M and
+  "Sort by…" open the bar on that command's choices.
+- **Shortcut sheet** (? or ⌘/), generated from the registry, with a filter.
+- **Mac app:** the web app sends its menus (`src/desktopMenu.ts`) to the shell over IPC (`apps/desktop/
+  preload.cjs`); File, Edit, Format, Note, View, Go and Help hold the registry's commands with their shortcuts,
+  enabled and ticked to match the window. Edit ▸ Undo also undoes app actions (Move to Trash), not only typing.
+  New Window lost ⇧⌘N to New Folder.
+- **Tests:** `npm run e2e` (in `apps/web`; uses the installed Chrome) opens the app on a desktop and a phone,
+  goes through its screens and menus, and checks every command has a shortcut or ⌘K entry and a control that
+  runs it. A command without a control is listed in the test with the reason (e.g. Back and Forward: the Mac Go
+  menu). A second test walks the note list by keyboard. It found that ? needed Shift to be optional.
+- **Checked in the Mac app** (Electron, driven by Playwright): menus build, update and run commands; Edit ▸ Undo.
+  **Not checked:** whether a real key press can reach both the page and the menu. Chromium on the Mac gives the
+  page the key first, so a shortcut should run once; in case not, a menu shortcut for a command the page ran in
+  the last 300 ms is ignored. Try ⌘B in a note and ⌘N in the list once in the built app.
+- **Deferred:** Add Link (⌘K in the editor; links come in Phase 4), a way to pick Subheading, Body and Quote
+  with the mouse (the Aa panel, Phase 4; until then they're in ⌘K, the Mac Format menu and the keys),
+  multi-select on phones (needs a Select mode; not in a phase yet), ⇧⌘Z for app actions, and Export… and Note
+  Info in the note's ••• menu (§6.2; not in a phase yet).
+- **Pulled in from Phase 6:** sort and group per folder, and ⌃⌘S for the sidebar.
+
+The original list:
 
 - Full keymap (§7) with web/PWA/Mac profiles; single-key shortcuts with the Settings toggle.
 - Pane focus model, note list keyboard navigation, multi-select with bulk actions and selection summary.
-- Command palette (⌘K) and Go to note (⌘P); shortcut help sheet (? and ⌘/).
+- Extend the existing ⌘K command bar: contextual commands, shortcuts shown on every row, recent commands first,
+  `>` for commands only; ⌘P "Go to note" mode with create-on-no-match; shortcut help sheet (? and ⌘/).
 - Context menus on notes and folders; note "•••", folder, view menus.
 - Mac app: menu bar generated from the registry over IPC.
 - **Done when:** every action in the app can be done by mouse, keyboard and palette (a Playwright test walks
   the registry and checks each command has a visible path).
 
-### Phase 3 — Lists (≈ 2 weeks)
+### Phase 3 — Lists (≈ 2 weeks) — done Dec 16, 2026
+
+What shipped, and where it differs from the list below:
+
+- **Typing:** `- `, `* `, `1. `, `[ ] `, `[x] ` and `!!! ` / `!! ` / `! `. In a list's only item, another list's
+  marker turns the list into that kind (`[ ] ` in a lone bullet makes a checklist). Return on an empty item
+  leaves the list and Backspace at an item's start outdents, then makes a paragraph: TipTap already did both;
+  they're now tested.
+- **Paste:** lines pasted into a list become items of that list, whatever they started with (`- [ ]`, `[x]`,
+  ☐ ☑ ✅, `•`, `-`, `1.`, `1)`, 🔴 🟡 🟢). Markdown pasted outside a list becomes rich text. Copying within
+  ProperNotes and rich HTML (lists, tables, headings) paste as before.
+- **Turn Into:** ⌘K "Turn List Into…", the Mac Format menu, and four buttons in the item menu. It turns the
+  whole list, or with several items selected only those (the list splits; numbering carries on). Flags stay;
+  checks stay only from checklist to checklist. A list button on its own kind still turns the items back into
+  paragraphs.
+- **Checking:** click, ⇧⌘U or ⌘↵, on every item the selection touches. ⌘-click a checkbox (Ctrl-click off the
+  Mac) checks or unchecks the whole list. Check All, Uncheck All and Delete Checked Items are in the item menu,
+  ⌘K and Format ▸ Checklist on the Mac, each one undo step. Delete Checked keeps an item that has an unchecked
+  sub-item, and moves the cursor to the line above when its item goes.
+- **Selection-wide:** flag, check, move (⌥⌘↑/↓ moves the selected run together, within its flag group) and
+  delete.
+- **Animated sorting:** the note sorts at once, in the same undo step as the check or flag; only the screen
+  waits. Items hold for 700 ms, then slide for 320 ms (Web Animations; inline styles would be read back by
+  ProseMirror as edits). A check during the hold restarts it, so items checked in a row move together.
+  Keyboard and drag moves are instant. With Reduce Motion they wait, then jump.
+- **`reorderList`** keeps the longest run of items already in order and moves only the others. Sorting now
+  runs after every local change, not only when the number of flagged or checked items changes, so an indent,
+  outdent or paste can't leave a flagged item below unflagged ones (where it also couldn't be dragged). It
+  skips remote changes (sync sets a `quill:remote` flag on the transaction) and doesn't animate undo.
+- **Collapse completed:** a "✓ N completed" row under a checklist's checked items folds them away, per list
+  and per device. Hide/Show Completed is also in the item menu, ⌘K and the Mac menu. It shows only when
+  "Move checked items to bottom" is on. An item checked in a folded list slides down first, then folds; the
+  cursor never stays in a hidden item.
+- **Progress:** "3 of 7 done" with a ring in the note header while the cursor is in a checklist ("3/7" on
+  phones, where the header is full).
+- **Keyboard pick-up:** "Move Item with Arrow Keys" (⌘K, the item menu, the Mac List Item menu) focuses the
+  item's grip. Space picks up and drops, ↑/↓ move the drop line, Return drops, Escape puts it back; a screen
+  reader hears each step. It's a command, not a Tab stop, because Tab indents inside lists.
+- **iPhone:** swipe an item right to indent and left to outdent, with a haptic tick as the swipe passes the
+  point where it acts. At the top level a left swipe springs back instead of turning the item into a
+  paragraph. Long-press a checkbox (450 ms) to drag; the grip sits over the bullet, at least 16 px from the
+  screen edge. The keyboard toolbar gains Move Up and Move Down. Haptics (`@capacitor/haptics` 8): lift, a tick
+  per slot, success on a check, warning on a delete.
+- **Fixed on the way:** a new note opened on a phone threw "Applying a mismatched transaction" and its cursor
+  didn't go to the end (TipTap's autofocus focuses the page part-way through its own transaction).
+- **Tests:** `npm run e2e` grows from 2 tests to 7. New: the 20-item shopping list by keyboard (paste, flag,
+  move, check, Delete Checked with Undo, Check All, Turn Into); typing and pasting; a checked item's hold and
+  slide; pick-up, fold, ⌘-click and partial Turn Into; and on a phone, swipes and a long-press drag (real touch
+  events through Chrome's DevTools protocol). They found the long-press drag dropping nothing and folded items
+  still showing.
+- **Checked on the iPhone simulator** (iOS 27.2): typing `[ ] `, swipes both ways, long-press drag, checking
+  (hold, slide, fold row), the "1/4" chip, and a new note opening with the cursor in it. One swipe of four,
+  the first after opening a note, did nothing; not reproduced since. **Not checked:** haptics (the simulator
+  has none) and a real device.
+- **Deferred:** Turn Into from the slash menu and the Aa panel (both Phase 4).
+
+The original list:
 
 - Everything in §6.3 P1: typed shortcuts, paste-lines-as-items, Turn into, check/uncheck all, ⌘-click toggle all,
   Delete Checked, selection-wide commands, animated sorting with settle delay.
@@ -619,7 +761,63 @@ Small, visible fixes that don't need the new architecture:
 - **Done when:** a 20-item shopping list can be pasted, flagged, reordered, checked off and cleaned up entirely by
   keyboard on Mac and entirely by touch on iPhone, with no item ever teleporting.
 
-### Phase 4 — Editor (≈ 2 weeks)
+### Phase 4 — Editor (≈ 2 weeks) — done Dec 16, 2026
+
+What shipped, and where it differs from the list below:
+
+- **Aa panel:** the Aa button at the start of the format bar opens Title, Heading, Subheading, Body and
+  Monostyled; B I U S, highlight and inline code; bullets, numbers, checklist, quote, outdent and indent. A
+  popover over the bar on a Mac, a sheet above it on a phone (the styles scroll sideways). It stays open while
+  you use it; Escape or a click elsewhere closes it without leaving the note.
+- **Slash menu:** `/` at the start of a line or after a space, not in code. Text Styles, Lists, Insert (divider,
+  today's date, link, link to note) and Actions (duplicate, move up/down, move note to…, delete), with Recent
+  first. Filters by name and alias (`/todo`, `/task`, `/hr`, `/h2`…), ↑↓ Tab Return, Escape. In a list it offers
+  the other list kinds and the actions, not paragraph styles.
+- **Selection toolbar** (Macs and PCs only; phones have the Aa panel): B I U S, highlight, code, link and a Turn
+  Into list. It hides under a grip menu and while a link is being edited.
+- **Grip for every block:** paragraphs, headings, quotes, code blocks and dividers get the list grip with a mouse.
+  Drag to move; click for Turn Into, Duplicate, Move Up/Down, Move with Arrow Keys, Collapse/Expand Section (on
+  a heading) and Delete. ⌥⌘↑/↓, ⇧⌘K and the arrow-key pick-up work on blocks as well as items.
+- **New formats:** numbered lists (keep their start number), quote, divider, code block (keeps its language),
+  underline, highlight, inline code, links. Keys: ⌘U, ⇧⌘E highlight, ⌘E code, ⇧⌘M Monostyled, ⌘L divider
+  (typing `---` works everywhere), ⇧⌘K delete a block.
+- **Links:** ⌘K adds or edits a link when text inside one paragraph is selected or the cursor is in a link;
+  otherwise ⌘K is still the command bar (a selection across blocks, like two list items, opens the bar). Pasting
+  a URL over a selection links it; typed URLs link themselves. With the cursor in a link a small card shows its
+  address with Open, Edit and Remove. ⌘-click opens a link; in a read-only note (the Trash) a plain click does.
+  Only http(s), mailto and tel are kept.
+- **Link to Note** (slash menu, ⌘K, Format menu) inserts the other note's title linked to its address
+  (`…/#/note/<id>`), which opens in ProperNotes. This is a first part of §6.4's note links: there's no `[[`
+  autocomplete or "Linked from" yet, and links are stored as ordinary links, not `data-note-id` (§10).
+- **Smart punctuation:** curly quotes and apostrophes, `--` → —, `...` → …, `->` → →. ©, ™, fractions and the
+  like stay off.
+- **Collapsible sections:** a chevron beside every Title, Heading and Subheading with something under it. Also
+  ⌥⌘← / ⌥⌘→ (in the Mac app; Chrome keeps those keys for its tabs), the heading's grip menu, Collapse/Expand All
+  Sections in the note's ••• menu, and Format ▸ Sections on the Mac. Per note and per device, kept across sync
+  updates by matching headings by their text. Moving the cursor into a folded section opens it.
+- **Find in note:** ⌘F (selected text is what it looks for), ⌘G / ⇧⌘G or Return / ⇧Return, all matches
+  highlighted with the current one stronger, "2 of 9". Replace and Replace All in a second row. Escape closes it
+  and leaves the match selected. Matches don't span paragraphs. Also in the note's ••• menu and Edit ▸ Find on
+  the Mac.
+- **Markdown, one converter for everything** (`packages/shared/src/markdown.ts`), used by the MCP tools, Copy
+  as Markdown and paste:
+  - `get_note` now returns Markdown, not plain text, so an assistant can edit and send it back with `replace`
+    without losing formatting. `update_note` returns Markdown too; `append` joins new list items onto a list of
+    the same kind at the end of the note. `create_note` with a `# Title` line doesn't add the title twice.
+  - Output escapes only what would read back wrong: `snake_case` and `5 * 3` stay as they are; `1\. not a
+    list`, `\[ ] not a box` and a flag emoji that isn't a flag are escaped.
+  - Copying more than one block puts Markdown on the clipboard as its plain text (rich apps still get HTML);
+    copying within one paragraph gives plain text. Paste recognises Markdown headings, quotes, fences, rules,
+    `**bold**`, `` `code` ``, links, `==highlight==` and `~~strike~~`.
+- **Tests:** a round trip of every format in `apps/server/test/shared.test.ts` (and that the Markdown doesn't
+  change on a second trip), plus the same in the real editor in `npm run e2e` (now 8 tests). The command tour
+  visits the Aa panel, slash menu, find bar, link card, selection toolbar, block and heading menus and the
+  chevrons; Subheading, Body and Quote now have mouse paths, so their exceptions are gone.
+- **Checked in the browser:** each feature above by hand, the phone layout of the Aa sheet, no console errors.
+  **Not checked:** the iPhone simulator or a device (Aa sheet above the keyboard, slash menu and link card on
+  touch), and the Mac app's new Find and Sections menus.
+
+The original list:
 
 - Aa format panel, slash menu, selection toolbar, block handle for all blocks.
 - Numbered lists, quote, divider, code block, highlight, links, smart punctuation; collapsible sections; find in
@@ -627,7 +825,76 @@ Small, visible fixes that don't need the new architecture:
 - Extend `markdownToHtml`/`htmlToText` in `packages/shared` and their tests for every new node and mark (§10).
 - **Done when:** every new format survives a round trip through the MCP tools (Claude edits a note and nothing is lost).
 
-### Phase 5 — iPhone feel and motion pass (≈ 2 weeks)
+### Phase 5 — iPhone feel and motion pass (≈ 2 weeks) — done Dec 16, 2026 (simulator; not yet on a device)
+
+What shipped, and where it differs from the list below:
+
+- **Screens slide like a navigation stack** (`stack.ts`): opening a folder or a note slides the new screen in
+  from the right over 450 ms on iOS's curve, the one under it moving back 30% under a light shade; going back
+  reverses it. Back (the button, a swipe, a note that was moved or deleted) slides first and changes screens
+  when the slide ends, so the note stays drawn while it leaves.
+- **Swipe back from the left edge** (20 px, as in UIKit) on every screen, following the finger. Let go past a
+  third of the way, or flick, and it goes back; otherwise it springs back. The iOS web view's own back swipe is
+  off, so it doesn't fight with this. A swipe from anywhere else (a list item's indent swipe, a row's swipe
+  actions) is left alone.
+- **Large titles:** on a phone the folder's name is a 32 pt title at the top of the list that scrolls away with
+  it; a small one fades into the bar once it's gone, over a hairline. Renaming a folder still happens in the bar.
+- **Bottom bar:** search and a round compose button sit at the bottom of the list, in reach of a thumb; the
+  folders screen has a compose button beside Settings too (the note goes in the folder highlighted there). The compose button at
+  the top is for wide screens only now. The note count stays under the large title rather than in the bottom
+  bar, where Apple Notes puts it: the bar already holds search.
+- **Swipe actions on note rows** (`rowSwipe.tsx`): right shows Pin (Unpin), left shows Move and Delete. Let go
+  past half the buttons and they stay open; swipe most of the way across (55%) to pin or delete at once, with a
+  haptic tick where that starts (Delete then takes the whole row). A tap elsewhere or scrolling closes an open
+  row, and that tap doesn't open a note. Touch only, and not in the Trash. Pinned notes on the shelf have no
+  swipe actions; their long-press menu has Unpin.
+- **Long-press menus no longer open the note on a phone:** the row lifts while its menu is open, and the menu
+  acts on that note. (The menu used to be told about every touch, which also opened notes on a long press;
+  `ContextMenu` now asks what's under the finger without side effects and reports when it really opens.)
+- **Pull to sync** (`pullToSync.ts`, when signed in): the sync icon turns as you pull, ticks at 64 px, and
+  spins while it syncs (at least 0.7 s, so you can see it ran). On iOS the list's own bounce does the stretching.
+- **Sheets** (`ui/sheet.tsx`, Base UI Drawer): **Move to Folder** (new: from a row's swipe, the long-press
+  menu, the note's folder pill and the M key, on a phone or by touch; with a mouse or keyboard M still lists the
+  folders in the ⌘K bar) and **Settings**. On a phone they rise from the bottom with a grabber, follow the finger
+  and flick away; on wide screens they're a panel in the middle. The **Aa panel stays its own non-modal panel**:
+  a modal sheet would take focus from the note and close the keyboard.
+- **Haptics (§6.8):** lift when a long-press menu opens, a tick at the swipe and pull thresholds, warning when
+  notes go to the Trash or are deleted for good (and on Empty Trash). The list grip's lift and ticks, success
+  and the editor's warnings were already in.
+- **Status bar follows the screen** (`@capacitor/status-bar`): light text over the dark folders screen and in
+  dark mode, dark text over paper. The light-mode workaround that kept the folders screen pale on iPhone is gone;
+  it now has the same dark cover as everywhere else, running up under the status bar.
+- **Motion (§4.4)** in `motion.ts`:
+  - Note list rows slide to their new places when the order changes (pin, sort, a note edited to the top) and
+    new rows fade in (`rowMotion.ts`, FLIP over 340 ms); only rows on or near the screen move.
+  - Hiding or showing the sidebar on a Mac or PC slides it, and the panes move with it (a View Transition).
+  - Buttons give a little when pressed (scale 0.97, 120 ms).
+  - Changes the keyboard makes (j/k, a key that pins) happen at once.
+  - Menus, dialogs, toasts and tooltips were already animated in Phase 1.
+- **Reduce Motion:** screens fade instead of sliding, sheets fade, rows and the sidebar change at once, presses
+  don't scale; list re-sorts in a note pause and then swap without sliding (as before).
+- **Slow motion for review:** `localStorage["quill.slowMotion"] = "5"` plays every animation five times slower,
+  CSS transitions and View Transitions included. Hidden on purpose.
+- **Not done:** the Capacitor Keyboard plugin (it would change how the editor follows the keyboard; the sheets
+  use Base UI's keyboard inset instead). View Transitions only for the sidebar; other desktop pane changes are
+  instant, which suits keyboard use.
+- **Tests:** `npm run e2e` is now 11 tests. New phone tests: a note slides in over the list and the edge swipe
+  goes back (and a short or off-edge swipe doesn't); swipe to pin, to Move (the sheet) and all the way to delete;
+  a tap closes an open row; long-press opens the menu without opening the note and Move to… acts on that note;
+  pull to sync against a stand-in server. The command tour waits for the Settings sheet and collects the phone's
+  compose button. A contrast test covers the swipe colours.
+- **Fixes found in the simulator:** row hover styles now apply only where there's a pointer (iOS kept the last
+  tapped row grey), and iOS 26's soft edge under the status bar is off (`MainViewController.swift`): it took its
+  tint from the web view's light background and showed as a grey band in dark mode.
+- **Checked in the browser** (desktop and 375 × 812, with slow motion): the push and pop mid-flight, large and
+  small titles, a swiped row, both sheets, the sidebar slide, no console errors. **In the iOS simulator**
+  (iPhone 17, iOS 27.2, light and dark): opening a note, the edge swipe back, a row's swipe actions, the Move
+  sheet and flicking it away, and the status bar's text over the folders screen, the list and dark mode.
+  **Not checked:** a physical iPhone, so the "done when" below (keyboard open and closed, one-handed use, swipe
+  back mid-animation, 60 fps in Safari's timeline during re-sorts) is still to do; pull to sync against the real
+  server; haptics (the simulator has none).
+
+The original list:
 
 - Push/pop transitions with interactive swipe back; large titles that collapse on scroll; bottom toolbar with
   note count and compose button (one-handed reach), as in Apple Notes.
@@ -638,10 +905,89 @@ Small, visible fixes that don't need the new architecture:
 - **Done when:** checked on a physical iPhone (keyboard open/closed, one-handed, swipe back mid-animation),
   with 60 fps in Safari's timeline during list re-sorts.
 
-### Phase 6 — Organization and search (≈ 2 weeks)
+### Phase 6 — Organization and search (≈ 2 weeks) — done Dec 16, 2026 (Mac app parts not yet run)
+
+What shipped:
+
+- **Folder order and icons** (server migration): folders get `sort_order` and `icon` columns. Colour was
+  already the ink from Phase 1, so there's no `color` column.
+  - Folders nobody has moved sort by name, as before.
+  - The first move numbers every folder. After that only the moved folder changes: it takes the midpoint
+    between its neighbours, and the list is renumbered when a gap gets too small.
+  - A device from before this keeps both values when it saves a folder. An unknown icon is dropped.
+  - The MCP `list_folders` tool returns folders in the order the apps show them.
+  - Twelve icons (Book, Fork and Knife, Plane, …), or the ink dot as before, chosen in the folder's menu.
+    The icon takes the folder's ink.
+- **Dragging** (mouse or trackpad):
+  - Drag notes onto a folder, Unfiled or the Trash. If the note you drag is one of several selected, they
+    all go.
+  - Drag a folder above or below another to put it there. A line shows where it will land.
+  - Without dragging: ⌥⌘↑ / ⌥⌘↓ while in the sidebar, or Move Folder Up/Down in the folder's menu. In a
+    note, the same keys still move list items.
+  - Touch drag (iPad) is left for later; on iPhone, Move to… and the swipe actions cover it.
+- **Smart views**, with g d / g o:
+  - **Today:** notes edited since midnight, or with a reminder today.
+  - **Open To-dos:** notes with unchecked items.
+- **The note list:**
+  - **Compact Rows** (View options): one line per note, title and time, kept per view and per device. The
+    plan's two-line middle setting was dropped: the normal row already is that.
+  - **Pinned:** the Pinned heading folds the pinned notes away and shows their count; in compact rows,
+    pinned notes are rows rather than cards.
+- **Resizable panes:**
+  - Drag the edge of the sidebar or the note list. Arrow keys move it 16 px (48 px with Shift), Home and End
+    go to the limits, and double-click resets it.
+  - Kept per device. The note always keeps at least 380 px.
+- **Search** (§6.7):
+  - Each note's text is cached until its body changes, so typing doesn't re-parse every note.
+  - Matches are highlighted in titles and previews, and the preview starts just before the first match.
+  - **Operators:** `in:Folder` (quotes around names with spaces, `in:unfiled`), `is:pinned`,
+    `has:checklist|link|reminder`, `todo:open|done`, `flag:red|yellow|green|any`.
+    - Operators show as tokens in the field. An unknown one (a folder that doesn't exist) is underlined
+      once you've typed past it, and filters nothing.
+    - Suggestions complete the operator you're typing: ↓/↑ choose, Return or Tab puts one in. On a phone
+      the list opens above the field.
+    - With operators, Return opens the first result instead of starting a note.
+  - **Opening a result** opens the note's find bar on the first word, with every match marked and ⌘G to
+    step through them. The focus stays in the list. Clearing the search closes the bar unless you've used it.
+  - **Recent searches:** the last six searches that led to a note, shown when the field is empty and
+    focused, with Clear Recent Searches.
+  - **Scope:** searching in a folder or a smart view shows a "this view / All Notes" toggle.
+  - The parser is in `search.ts`, with unit tests.
+- **Mac app** (decision 5, native):
+  - **Right-click menus:** notes and folders get real macOS context menus, built from the same commands
+    as the HTML menus. Ink and Icon are submenus, and shortcuts are left out, as Apple's guidelines say.
+    The page runs what you choose while the right-clicked note is still the target.
+  - **No title bar:** `hiddenInset`, with the traffic lights over the sidebar. The sidebar's cover is 84%
+    opaque over the window's `sidebar` vibrancy; the list and the note stay opaque. Header rows move the
+    window, and their buttons and fields don't. When the sidebar is hidden, or the window is narrow, the
+    header under the lights moves over to make room.
+- **Fixes found on the way:**
+  - The pane resizer's class name picked up the `.sidebar` styles and covered the phone's folders screen.
+    The phone e2e test caught it.
+  - Accepting a suggestion placed the caret a frame late, so quick typing landed before it.
+  - The find bar opened on an open note that didn't match the search.
+  - Escape on an empty search field brought up the recent searches instead of going back to the list.
+- **Tests:** `npm run e2e` is now 14 tests.
+  - New: folders (drag a note in, drag-reorder, ⌥⌘↓, an icon, Today, Open To-dos, compact rows, folding
+    pinned notes, widening the sidebar, all kept after a reload).
+  - New: search (a suggestion by Tab, the token, a word narrowing it with its highlight, an unknown folder,
+    opening a result with the find bar showing "1 of 1" and the focus kept, clearing it, recent searches,
+    widening to All Notes).
+  - The command tour covers the new commands, and ⌥⌘↑/↓ don't conflict with list moves.
+  - Unit tests: `search.test.ts`, `sortFolders`, and a server test for order and icons, an old client's
+    saves, and MCP.
+- **Checked in the browser** at 1280 × 800 and 375 × 812: icons, the smart views, an operator token with its
+  suggestion, highlights, a result's find bar, the scope toggle, recent searches, compact rows, the phone's
+  suggestions above the field. No console errors other than the dev proxy's (no server running).
+- **Not checked:**
+  - The Mac app running: the native menus, the title bar, the vibrancy and the drag areas. Its scripts parse,
+    and the page side of the bridge type-checks.
+  - The iOS simulator for this phase.
+
+The original list:
 
 - Drag notes into folders; reorder folders; folder colors/icons (**server migration**: `sortOrder`, `color`, `icon`).
-- Note list sort/group/density per folder; pinned section collapse; resizable panes; ⌃⌘S sidebar.
+- Note list density per folder (sort and group shipped in Phase 2); pinned section collapse; resizable panes.
 - Search: cached text, highlights, jump to match, operators with suggestions, recent searches, scope toggle.
 - Smart views: Open To-dos, Today.
 - Mac app: native context menus, `hiddenInset` title bar with sidebar vibrancy.
@@ -652,6 +998,181 @@ Nested folders; tags and Smart Folders; note links with "Linked from"; dates on 
 natural-language entry, then reminders; gallery view; images and attachments; tables; templates; quick capture
 (Electron global hotkey window, iOS share extension and widget); version history; rebindable shortcuts;
 virtualized note list if profiling asks for it.
+
+**Picked Dec 16, 2026, in this order:** (a) links and dates, (b) tags and Smart Folders, (c) templates, tables and
+gallery view, (d) quick capture. Images, attachments and version history wait for the sharing plan's Yjs decision
+(docs/sharing-plan.md); nested folders stay deferred.
+
+#### 7a — Links and dates — done Dec 16, 2026
+
+What shipped:
+
+- **Note links as you type.** `[[` or `>>` opens a list of notes by title (starts-with first, then word starts,
+  then anywhere; most recently edited first), with each note's folder beside it. ↑↓ and Return or Tab pick one;
+  its title goes in as a link and a space after it. The last row, **New Note “…”**, makes a note with that title
+  in the same folder and links to it, without leaving the note being written. Typing a whole `[[Exact title]]`
+  links it as soon as the `]]` is typed. Not in code, and not inside a link. Links are still the ordinary
+  `<a href="…/#/note/<id>">` from Phase 4 (§10), now drawn as a tinted, underline-on-hover chip
+  (`apps/web/src/noteLinks.ts`, the list in `EditorPopovers.tsx`).
+- **Linked from.** Under a note, a row of the notes that link to it, most recently edited first; each opens that
+  note.
+- **Due dates on checklist items.** ⇧⌘D, **Due Date…** in the item's menu, `/due`, or a click on the chip opens a
+  picker: type the day in words and Return, or choose Today, Tomorrow, This Weekend or Next Week; Remove Due Date
+  takes it away. With several items selected, they all get it. The picker previews the full date as you type
+  ("Friday, December 18") or says it isn't a date. The date shows as a chip after the item's text: Today,
+  Tomorrow, a weekday within the week, or "Dec 20"; in the accent colour on the day, red once it's passed, struck
+  through once the item is checked. It rewords itself at midnight. A new item made with Return doesn't inherit
+  it (`apps/web/src/dueDates.ts`).
+- **Words it reads** (`packages/shared/src/dates.ts` `parseDue`): today, tomorrow, the day after tomorrow,
+  yesterday; "in 3 days", "2 weeks", "+3d", "in a month"; weekdays ("fri" is the coming Friday, today if it's
+  Friday; "next fri" is next week's); next week (Monday), this weekend, next weekend, end of week, next month,
+  end of month, next year; "dec 20", "20 dec", "December 20th 2027", "the 20th"; "12/20" (or "20/12" where the
+  day comes first, and whenever the first number is over 12); ISO dates. A day that has passed this year means
+  next year's.
+- **Where dated items show up.** Today lists notes with unchecked items due today or before, as well as notes
+  edited or reminded today. Note rows show the next due date (accent today, red overdue). Search has
+  `due:today` (includes overdue), `due:overdue`, `due:week` (the next 7 days) and `due:any`, with suggestions.
+- **Assistants.** Due dates are `📅 2026-12-20` at the end of a checklist item's line, as Obsidian's Tasks plugin
+  writes them, both ways. `create_note` and `update_note` turn `[[Note title]]` into a link to the note with that
+  title (case-insensitive; left as typed when there isn't one). The tool descriptions say both.
+- **Tests.** Shared: the date words, labels, the 📅 round trip, `noteStats().due`, `[[…]]` resolution. Server: an
+  assistant links notes and dates items over MCP. Web: `due:` search. End-to-end: note links (both triggers, a new
+  note, the typed-out form, Linked from) and due dates (typing, the chip, presets, Return not copying the date,
+  search, Today, removing).
+
+Not done: reminders on dated items (a notification on the day) — they need the reminder scheduling to work per
+item rather than per note; later, if wanted.
+
+#### 7b — Tags and Smart Folders — done Dec 16, 2026
+
+What shipped:
+
+- **Tags are words in the note.** `#word` anywhere in a note's text tags it (a letter first, then letters,
+  digits, `_ - /`; any case; `#work/clients` is under `#work`). Not in code or links, and not `C#` or a URL's
+  `#anchor` (it must follow a space or punctuation). Nothing new is stored or synced: the tag is text, so it
+  reaches every device and every assistant as it is (`packages/shared/src/tags.ts`).
+- **In the editor.** Tags are drawn in the accent colour; ⌘-click (Ctrl-click) one shows its notes. Typing `#`
+  and a letter offers the tags already in use (most used first; ↑↓, Tab or Return); it doesn't open when the
+  cursor is merely put in a tag, and `# ` at the start of a line is still a heading (`apps/web/src/tagMarks.ts`).
+- **In the sidebar.** A **Tags** section under the folders, which folds away: every tag with its note count,
+  nested tags indented under their parents (a parent shows even when only its children are used). Selecting one
+  lists its notes and its children's. A new note there (⌘N, or Return in the search field) starts tagged.
+  Dropping notes on a tag tags them. Right-click (or the list's ••• menu): **Rename Tag** (in place, in every
+  note, children too: `#work/clients` becomes `#job/clients`; `#workshop` is left alone) and **Delete Tag** (out
+  of the notes' text; the notes stay). Both say how many notes changed and can be undone (`apps/web/src/tags.ts`,
+  `tagEdits.ts`).
+- **On notes.** **Tag** ▸ in a note's ••• and right-click menus (and the Mac app's Note menu) lists the tags in
+  use, ticked where the note has it; ⌘K has **Tag Note #…** for each. The tag goes on a last line of tags, or a
+  new line.
+- **Search.** `#work` and `tag:work` find the tag and the tags under it, with suggestions and the usual
+  underline for one that isn't in use. Go to… in ⌘K lists the tags.
+- **Smart Folders.** While there's a search, a button at the end of the field saves it as a Smart Folder (⌘K:
+  **Save Search as Smart Folder**), named in place. Searching inside a folder, Unfiled, a tag, Open To-dos or
+  Flagged saves that too (`in:Recipes flour`). It sits with the folders, with its own symbol and a count; its
+  search shows under the field with **Edit**, which puts it back in the field (Return or Save keeps the change,
+  Cancel or Escape doesn't). Notes aren't put in it: it isn't in Move to or the Move sheet, notes can't be
+  dropped on it, and deleting it moves nothing. A new note in one goes to the folder its search names, tagged
+  with the tags it names. It's a folder record with a `query` (§10), so it syncs and is renamed, coloured,
+  ordered and deleted like a folder.
+- **While you work in one.** In a tag or a Smart Folder, the open note stays in the list until you leave the
+  view, even if an edit makes it stop matching (a tag being retyped).
+- **Assistants.** `list_tags` lists the tags with how many notes have each. `search_notes` reads `#tag` as a tag
+  (children included; not `#workshop` or code), as the app does. `list_folders` and `create_note` leave Smart
+  Folders out (one named as the folder is refused, saying it's a saved search); `create_folder` makes a real
+  folder even when a Smart Folder has the name.
+- **Two fixes found on the way.** The open note no longer puts back its old text when you leave it after its
+  text changed from outside (sync, an assistant, Flagged, now a tag rename): its last save was still holding the
+  earlier version. And anything that edits notes' text from outside saves what was just typed in the open note
+  first, so the last few keystrokes aren't lost or undone. A new note now starts with the cursor in its title
+  (the editor's trailing empty line had been taking it).
+- **Tests.** Shared: where tags start and end (formatting, code, links, punctuation), renaming and removing whole
+  tags. Server: Smart Folders sync (and an older app's save keeps the search), aren't places for notes over MCP;
+  `list_tags`; `#tag` search. Web: `#`/`tag:` search and suggestions; the tag list (counts, nesting, the Trash).
+  End-to-end: typing and completing a tag, the sidebar, ⌘-click, search, a drop, rename and delete with Undo
+  (and that leaving the note keeps the rename); saving, renaming and editing a Smart Folder, Move to without it,
+  a new note in it, deleting it. The every-command tour covers the new commands.
+
+Not done: a tag colour or icon, and pinning tags; a Smart Folder's search can't yet say "edited this week" (no
+`edited:` operator) — later, if wanted.
+
+#### 7c — Templates, tables and gallery view — done Dec 16, 2026
+
+What shipped:
+
+- **Tables.** ⌥⌘T, `/table`, or the format bar's table button puts a 3×3 table with a header row where the
+  cursor is (not in a list item or code). Tab moves to the next cell and adds a row in the last one; Shift-Tab
+  goes back (Tab no longer nests list items while in a table). In a table, the format bar's button turns into
+  **Table Options**; it and the table's grip open its menu: Add Row Above/Below, Add Column Left/Right, Header
+  Row and Header Column (ticked when on), Delete Row/Column/Table, then the grip's own Duplicate and Move. The
+  same commands are in ⌘K's new Table group and the Mac app's Format ▸ Table. Columns can be widened by dragging
+  their edge; a wide table scrolls sideways (TipTap's table extension, `apps/web/src/tables.ts`).
+- **Tables in Markdown.** They travel as GitHub pipe tables: a header row, then `| --- |` (`:---:` and `---:` for
+  centred and right-aligned columns), a `|` in a cell written `\|`, and a cell's second paragraph after `<br>`. A
+  table without a header row gets an empty one, as GFM needs. Text that only looks like a table row isn't taken
+  for one (`packages/shared/src/markdown.ts`). The MCP tools' descriptions say so.
+- **Gallery view.** View options ▸ **View as Gallery** (⌘2 in the Mac app; ⌘1 for the list) shows a view's
+  notes as cards: the note's first lines drawn small (title, headings, text, checklists with their boxes,
+  bullets, numbers, quotes, code, a table's first rows), then its title, when and the row's facts. Each view keeps
+  its own choice, like its sort. On a wide screen the cards take the room of the list and the note; a card opens
+  its note there, with a Back button (and Escape) to the cards. Arrow keys move across the grid (← from the first
+  card in a row goes to the sidebar); Return opens; ⌘-click, Shift-click, right-click and dragging to a folder
+  work as in the list. Two columns on a phone. The preview reads the note in an inert document and draws it
+  again from text, so the note's own markup never reaches the page (`apps/web/src/notePreview.tsx`).
+- **Templates.** A note can be a template (`template` on the note, §10). Templates live in a **Templates** view
+  at the bottom of the sidebar, by name, and in no other view, count, search, tag list or Smart Folder. Its empty
+  state offers **Add Starter Templates**: Meeting Notes, Daily Journal, To-do List and Project Plan (with a
+  table). A new note there is a template. An open template says so, without the folder and reminder buttons, and
+  has **Use Template**.
+- **Starting from one.** **New Note from Template** ▸ in the list's ••• menu, **New Note from …** for each
+  template in ⌘K, File ▸ New Note from Template… in the Mac app, or Use Template. The note goes where a new note
+  would, with `{{date}}` and `{{time}}` filled in (in the device's own format) and the cursor where `{{cursor}}`
+  was. **Save as Template** in a note's menus copies it as a template (with Undo).
+- **Assistants.** `list_templates` gives each template's Markdown, to fill in and pass to `create_note`;
+  `list_notes`, `search_notes`, `list_tags` and note links leave templates out.
+- **Tests.** Shared/web: pipe tables both ways, and text with pipes that isn't one. Server: templates sync and
+  survive an older app's save, `list_templates`, kept out of lists, searches and tags; a table through
+  `create_note` and `get_note`. End-to-end: a table by keyboard and its menu (columns, header row, deleting a row
+  and the table) with the Markdown it saves; the gallery's cards, arrow keys, opening and coming back; templates
+  from the starters to a note with the date and cursor in place, Save as Template and Use Template. The Markdown
+  round trip includes a table; the every-command tour covers the new commands.
+
+Not done: merged cells, and sorting a table by a column; a cover image on gallery cards (waits for images);
+placeholders beyond `{{date}}`, `{{time}}` and `{{cursor}}`.
+
+#### 7d — Quick capture — done Dec 16, 2026
+
+What shipped:
+
+- **Quick Note on the Mac.** ⌃⌥⌘N in any app, File ▸ Quick Note or the Dock menu opens a small window over
+  whatever you're doing (on every Space, full-screen apps too), near the top of the screen the pointer is on. The
+  first line is the note's title; `[ ] ` starts a checklist; a folder menu picks where it goes (remembered; Unfiled
+  by default). **⌘↩ / Add Note** adds it, says so, and hides the window; **Esc** hides it and keeps what was typed
+  for next time. The note appears in the main window at once (`apps/web/src/QuickNote.tsx`, `#quick-note`).
+- **Choosing the shortcut.** Settings ▸ **Quick Note** (Mac app only): ⌃⌥⌘N, ⌃⌥N, ⌃⌘N, ⌃⌥Space or Off. If another
+  app holds the one picked, it says so. Kept in the app's own settings file, not synced.
+- **Share sheet on iPhone.** ProperNotes is in the share sheet for a web page, a link or text. It shows Title, Note,
+  the link's site and a Folder picker; **Save** puts it in an inbox the app and its extensions share, and the
+  app turns it into a note when it next opens or comes forward ("Added … from the share sheet", with Undo). A
+  page's title becomes the note's title, then the link (`ios/App/ShareExtension`, `apps/web/src/capture.ts`).
+- **Widgets.** **New Note** (small, and a round Lock Screen widget) opens a new note. **Recent Notes** (medium and
+  large) has Note and Checklist buttons and the latest 3 or 6 notes, pinned first, with checklist progress;
+  tapping one opens it. The app writes what the widget shows a second after notes change, and asks iOS to
+  redraw it (`ios/App/Widgets`).
+- **Links into the app.** `propernotes://new`, `propernotes://new?checklist=1`, `propernotes://note/<id>` and
+  `propernotes://search`, for widgets, Shortcuts and other apps (`parseAppLink` in `apps/web/src/captureText.ts`).
+- **Smaller fixes it needed.** A note that is only an empty checklist counts as empty, so it's dropped like a
+  blank note and is titled "New Note", not "[ ]" (`isBlankBody` and `noteTitle` in `packages/shared`). Sync runs
+  in one window at a time (Web Locks), since the Mac app can have several windows saving notes.
+- **Tests.** Unit: a shared page, shared text, the `propernotes://` links, a Quick Note's title, an empty
+  checklist. iPhone simulator: Safari ▸ Share ▸ ProperNotes ▸ Save, then the note in the app; both widgets in the
+  gallery and on the Home Screen; a widget's note opening it; `propernotes://new?checklist=1`. Mac app, scripted
+  with its own data folder: the shortcut and menu item, the window over the main one, ⌘↩ adding a note the main
+  window lists, Esc keeping the draft, and changing or turning off the shortcut.
+
+Not done: the web app as a share target (Web Share Target API); images and files from the share sheet (wait for
+attachments); widget settings (choose a folder) and ticking checklist items from a widget; recording any key
+combination for Quick Note (four choices for now); the share extension and widgets on a real iPhone (simulator
+only), and Quick Note on Windows and Linux.
 
 ---
 
@@ -681,7 +1202,8 @@ virtualized note list if profiling asks for it.
 - **Native context menus** via `webContents` `context-menu` + `Menu.popup({ frame })` (also brings macOS Writing
   Tools and Services); HTML menus on web and iPhone. Both come from the same command lists.
 - **Window chrome:** `titleBarStyle: "hiddenInset"`, traffic lights over the sidebar, `vibrancy: "sidebar"`.
-- **Quick Note (P3):** a global hotkey opens a small capture window.
+- **Quick Note (Phase 7d):** ⌃⌥⌘N in any app opens a small floating capture window; the shortcut is chosen in
+  Settings.
 
 ### 9.3 Web / PWA
 
@@ -704,9 +1226,14 @@ edits will silently strip them:
 | Links | `<a href>` (StarterKit Link) | `[text](url)` | none |
 | Collapsible sections | collapse state is per-device UI state, not synced | — | none |
 | Search text cache | new local Dexie field `text` (lowercased plain text) | — | none (Dexie schema v3) |
-| Note links | `<a data-note-id="…">` | `[[Note title]]` (resolved by title on write) | none |
-| Tags | parsed from `#tag` text | `#tag` as-is | none; optional tag index for an MCP `list_tags` |
-| Dates on checklist items | `data-due="2026-12-20"` on `<li>` | `📅 2026-12-20` suffix | none |
+| Note links | An ordinary `<a href="…/#/note/<id>">` (Phase 4; kept in Phase 7, as every link survives sync and Markdown as it is) | `[Title](…/#/note/<id>)` out; `[[Note title]]` in, resolved by title on write (Phase 7) | none |
+| Tags | parsed from `#tag` text (Phase 7: `noteTags` in `packages/shared/src/tags.ts`; not in code or links) | `#tag` as-is | none stored; MCP `list_tags`, and `#tag` in `search_notes` (Phase 7) |
+| Smart Folders | a `Folder` with `query` (the search text), synced like `color` (Phase 7) | — | `folders.query` column; MCP folder tools leave them out (Phase 7) |
+| Dates on checklist items | `data-due="2026-12-20"` on `<li>` (Phase 7) | `📅 2026-12-20` suffix (Phase 7) | none |
+| Tables | `<table>` with `<th>`/`<td>` cells holding paragraphs (TipTap Table, Phase 7) | GFM pipe table; `\|` in a cell, `<br>` between its paragraphs (Phase 7) | none |
+| Templates | `template: true` on the note, synced like `remindAt` (Phase 7) | — | `notes.template` column; MCP `list_templates`, and templates left out of the other note tools (Phase 7) |
+| Gallery view | per-view setting on the device, like the sort | — | none |
+| Quick capture | ordinary notes; on iPhone the share-sheet inbox and the widget's note list live in the App Group `group.com.meggerling.notes`, on the device only (Phase 7) | — | none |
 | Folder order, color, icon, nesting | new `Folder` fields `sortOrder`, `color`, `icon`, `parentId` | `list_folders` returns them | DB migration + sync fields |
 | Note list sort/grouping, density, shortcut settings | local settings per device | — | none |
 
@@ -728,15 +1255,18 @@ Every new node or mark gets a round-trip test in `apps/server/test/shared.test.t
 
 ## 12. Risks and decisions
 
-**Decisions to confirm before Phase 1** (recommendations in bold):
+**Decided (Dec 15, 2026)**
 
-0. Visual direction: the redesign's ink look or the current Apple-style yellow. **This plan works with either**
-   (§4.3); decide before Phase 1 so tokens are only restyled once.
-1. Primitive library: **Base UI** (vs Radix or React Aria).
-2. Flags keep **⌥⌘1/2/3/0**; text styles move to Apple's **⇧⌘T/H/J/B**. (The alternative is moving flags to ⌃⌘1–3.)
-3. Single-key shortcuts (N, /, j/k, g-sequences) **on by default**, list-focused only, with an off switch.
-4. Mac app context menus: **native** (vs the same HTML menus as web).
-5. Organization scope for 2027: **folder colors/order first**; tags and nested folders later (they change sync and MCP).
+1. Visual direction: the redesign. ✔
+2. Component library: Base UI. ✔
+3. Flags keep ⌥⌘1/2/3/0; text styles move to Apple's ⇧⌘T/H/J/B. ✔
+4. Single-key shortcuts (N, /, j/k, g-sequences) on by default, list or sidebar focused only, with an off switch. ✔
+
+**Taken as recommended when Phase 6 started (Dec 16, 2026)**: say if either should change.
+
+5. Mac app context menus: **native** (vs the same HTML menus as web). ✔
+6. Organization scope for 2027: **folder order and the redesign's ink picker first** (plus icons); tags and
+   nested folders later (they change sync and MCP). ✔
 
 **Risks**
 

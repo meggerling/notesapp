@@ -148,13 +148,17 @@ export function syncNow(): Promise<void> {
     again = true;
     return running;
   }
-  running = (async () => {
+  const rounds = async () => {
     do {
       again = false;
       await syncOnce();
     } while (again);
-  })().finally(() => (running = null));
-  return running;
+  };
+  // One window at a time: the Mac app can have several, and its Quick Note window saves notes too.
+  const locked: Promise<void> = navigator.locks ? navigator.locks.request("propernotes-sync", rounds).then(() => {}) : rounds();
+  const run = locked.finally(() => (running = null));
+  running = run;
+  return run;
 }
 
 // After a failure, try again soon, then less often: 2s, 5s, 15s, 30s, then every minute.

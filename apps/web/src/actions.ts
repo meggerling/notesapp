@@ -1,4 +1,4 @@
-import { escapeHtml, htmlToText, newId, type FolderInk } from "@quill/shared";
+import { escapeHtml, htmlToText, isBlankBody, newId, sortFolders, type FolderIcon, type FolderInk } from "@quill/shared";
 import { db, type LocalNote } from "./db";
 import { RANK } from "./listTools";
 import { settings } from "./settings";
@@ -13,8 +13,8 @@ function now() {
   return last;
 }
 
-/** Reverses an action, for the Undo button on a toast. */
-export type Undo = () => Promise<void>;
+/** Reverses an action, for ⌘Z and the Undo button on a toast (see undo.ts). False: nothing left to undo. */
+export type Undo = () => Promise<boolean | void>;
 
 async function patchNote(id: string, patch: Partial<LocalNote>) {
   await db.notes.update(id, { ...patch, updatedAt: now(), dirty: 1 });
@@ -25,11 +25,13 @@ async function patchNote(id: string, patch: Partial<LocalNote>) {
 async function undoablePatch(id: string, patch: Partial<LocalNote>): Promise<Undo> {
   const before = await db.notes.get(id);
   await patchNote(id, patch);
-  if (!before) return async () => {};
+  if (!before) return async () => false;
   const restore = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof LocalNote]])) as Partial<LocalNote>;
   return async () => {
     const cur = await db.notes.get(id);
-    if (cur && !cur.deleted) await patchNote(id, restore);
+    // Deleted for good since (Empty Trash, or on another device): there's nothing to put back.
+    if (!cur || cur.deleted) return false;
+    await patchNote(id, restore);
   };
 }
 
@@ -38,7 +40,11 @@ export const justCreated = new Set<string>();
 
 export const EMPTY_BODY = "<h1></h1>";
 
-export async function createNote(folderId: string | null, body = EMPTY_BODY): Promise<string> {
+/**
+ * Adds a note. `template` makes it a template; `open: false` is for one that isn't about to open (the
+ * cursor goes to the end of a note that is).
+ */
+export async function createNote(folderId: string | null, body = EMPTY_BODY, opts: { template?: boolean; open?: boolean } = {}): Promise<string> {
   const t = now();
   const id = newId();
   await db.notes.add({
@@ -51,10 +57,11 @@ export async function createNote(folderId: string | null, body = EMPTY_BODY): Pr
     trashedAt: null,
     deleted: false,
     editedBy: null,
+    ...(opts.template ? { template: true } : {}),
     dirty: 1,
     baseUpdatedAt: null,
   });
-  justCreated.add(id);
+  if (opts.open !== false) justCreated.add(id);
   scheduleSync();
   return id;
 }
@@ -75,26 +82,120 @@ export function bodyFromSearch(text: string): string {
 
 /** The user edited the text on this device: it's theirs now, not an assistant's. */
 export const saveNoteBody = (id: string, body: string) => patchNote(id, { body, editedBy: null });
-export const setPinned = (id: string, pinned: boolean) => patchNote(id, { pinned });
+
+/** The open note's editor, while it has edits waiting to be saved (Editor.tsx). */
+let openNoteSaver: (() => Promise<void>) | null = null;
+export function setOpenNoteSaver(save: () => Promise<void>): () => void {
+  openNoteSaver = save;
+  return () => {
+    if (openNoteSaver === save) openNoteSaver = null;
+  };
+}
+/**
+ * Saves what's just been typed in the open note now, rather than in a moment. Anything that changes
+ * notes' text from outside the editor (renaming a tag, checking an item in Flagged) does this first,
+ * so it works on the latest text and the editor's own save doesn't put the old text back after.
+ */
+export const saveOpenNote = async () => {
+  await openNoteSaver?.();
+};
+export const setPinned = (id: string, pinned: boolean) => undoablePatch(id, { pinned });
 /** Reminder time in ms, or null to remove it. Each iPhone schedules it locally (see notifications.ts). */
 export const setReminder = (id: string, remindAt: number | null) => patchNote(id, { remindAt });
 export const moveNote = (id: string, folderId: string | null) => undoablePatch(id, { folderId });
 export const trashNote = (id: string) => undoablePatch(id, { trashedAt: Date.now(), pinned: false });
-export const restoreNote = (id: string) => patchNote(id, { trashedAt: null });
+export const restoreNote = (id: string) => undoablePatch(id, { trashedAt: null });
+
+/** Does `action` to each note, and returns one Undo that reverses them all. */
+export async function forEach(ids: string[], action: (id: string) => Promise<Undo>): Promise<Undo> {
+  const undos = await Promise.all(ids.map(action));
+  return async () => (await Promise.all(undos.map((u) => u()))).some((r) => r !== false);
+}
 /** Permanent delete: leaves a tombstone so the deletion reaches other devices. */
 export const deleteForever = (id: string) => patchNote(id, { deleted: true, body: "" });
+
+const isBlank = (n: LocalNote) => isBlankBody(n.body);
+
+/** Notes started here with tags in them (a new note in a tag's view): only those tags is still blank. */
+export const startedWithTags = new Set<string>();
+const onlyTags = (n: LocalNote) => htmlToText(n.body).replace(/(^|\s)#\p{L}[\p{L}\p{N}_\-/]*/gu, "").trim() === "";
 
 /** Notes you created and left blank are dropped when you leave them. */
 export async function discardIfEmpty(id: string) {
   const n = await db.notes.get(id);
-  if (n && !n.deleted && htmlToText(n.body).trim() === "") await deleteForever(id);
+  if (n && !n.deleted && (isBlank(n) || (startedWithTags.has(id) && onlyTags(n)))) await deleteForever(id);
 }
 
-export async function createFolder(name: string): Promise<string> {
+/**
+ * Drops blank notes left behind when the app was closed (or killed in the background) with a new note
+ * still empty. Leaves `keep` (the open note) alone, and anything changed in the last 10 minutes, which
+ * another device may still have open.
+ */
+export async function discardEmptyNotes(keep: string | null) {
+  const cutoff = Date.now() - 10 * 60_000;
+  const blank = await db.notes
+    .filter((n) => !n.deleted && n.trashedAt === null && !n.pinned && !n.editedBy && n.id !== keep && n.updatedAt < cutoff && isBlank(n))
+    .toArray();
+  for (const n of blank) await deleteForever(n.id);
+}
+
+/**
+ * A new folder goes at the end of the sidebar (once folders have been put in order; until then they go
+ * by name). With a `query`, it's a Smart Folder: that search, saved.
+ */
+export async function createFolder(name: string, query: string | null = null): Promise<string> {
   const id = newId();
-  await db.folders.add({ id, name: name.trim() || "New Folder", color: null, updatedAt: now(), deleted: false, dirty: 1 });
+  const orders = (await db.folders.filter((f) => !f.deleted).toArray()).map((f) => f.sortOrder).filter((o) => typeof o === "number");
+  const sortOrder = orders.length ? Math.max(...orders) + 1 : null;
+  await db.folders.add({
+    id,
+    name: name.trim() || (query ? "Smart Folder" : "New Folder"),
+    color: null,
+    sortOrder,
+    icon: null,
+    query: query?.trim() || null,
+    updatedAt: now(),
+    deleted: false,
+    dirty: 1,
+  });
   scheduleSync();
   return id;
+}
+
+/** Changes a Smart Folder's search. */
+export async function setFolderQuery(id: string, query: string) {
+  await db.folders.update(id, { query: query.trim(), updatedAt: now(), dirty: 1 });
+  scheduleSync();
+}
+
+/**
+ * Puts a folder at `index` among the others (as they are without it). The first time, every folder
+ * gets a place, in the order the sidebar shows; after that only the moved one changes, to halfway
+ * between its new neighbours, so two devices moving different folders don't undo each other.
+ */
+export async function moveFolder(id: string, index: number) {
+  const all = sortFolders(await db.folders.filter((f) => !f.deleted).toArray());
+  const moving = all.find((f) => f.id === id);
+  if (!moving) return;
+  const rest = all.filter((f) => f.id !== id);
+  const at = Math.max(0, Math.min(index, rest.length));
+  const before = rest[at - 1]?.sortOrder;
+  const after = rest[at]?.sortOrder;
+  const placed = rest.every((f) => typeof f.sortOrder === "number");
+  // No room left between two neighbours (after very many moves): number them all again.
+  const cramped = typeof before === "number" && typeof after === "number" && after - before < 1e-6;
+  await db.transaction("rw", db.folders, async () => {
+    if (!placed || cramped) {
+      const order = [...rest];
+      order.splice(at, 0, moving);
+      for (const [i, f] of order.entries()) if (f.sortOrder !== i) await db.folders.update(f.id, { sortOrder: i, updatedAt: now(), dirty: 1 });
+      return;
+    }
+    const sortOrder =
+      typeof before === "number" && typeof after === "number" ? (before + after) / 2 : typeof before === "number" ? before + 1 : (after ?? 0) - 1;
+    await db.folders.update(id, { sortOrder, updatedAt: now(), dirty: 1 });
+  });
+  scheduleSync();
 }
 
 export async function renameFolder(id: string, name: string) {
@@ -105,6 +206,12 @@ export async function renameFolder(id: string, name: string) {
 /** null goes back to the ink picked from the folder's id. */
 export async function setFolderColor(id: string, color: FolderInk | null) {
   await db.folders.update(id, { color, updatedAt: now(), dirty: 1 });
+  scheduleSync();
+}
+
+/** null goes back to a plain ink dot. */
+export async function setFolderIcon(id: string, icon: FolderIcon | null) {
+  await db.folders.update(id, { icon, updatedAt: now(), dirty: 1 });
   scheduleSync();
 }
 
@@ -184,6 +291,7 @@ export function flaggedItems(note: Pick<LocalNote, "id" | "body">): FlaggedItem[
 
 /** Ticks a flagged checklist item (or unticks it) without opening the note. Returns how to undo it. */
 export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean): Promise<Undo | null> {
+  await saveOpenNote();
   const n = await db.notes.get(item.noteId);
   if (!n) return null;
   const doc = new DOMParser().parseFromString(n.body, "text/html");

@@ -4,6 +4,8 @@ import { dirname } from "node:path";
 import {
   ASSISTANT_NAMES,
   FOLDER_INKS,
+  isFolderIcon,
+  sortFolders,
   type Assistant,
   type Folder,
   type FolderInk,
@@ -13,7 +15,10 @@ import {
   type SyncPushRequest,
   type SyncPushResponse,
   htmlToText,
+  noteTags,
   noteTitle,
+  tagKey,
+  tagWithin,
 } from "@quill/shared";
 
 /** A device registered for push notifications, tied to the session that registered it. */
@@ -156,6 +161,11 @@ export class NotesDB {
     addColumn("users", "email", "TEXT");
     addColumn("users", "email_verified", "INTEGER NOT NULL DEFAULT 0");
     addColumn("notes", "remind_at", "INTEGER");
+    addColumn("notes", "template", "INTEGER NOT NULL DEFAULT 0");
+    // Where a folder goes in the sidebar, and its symbol.
+    addColumn("folders", "sort_order", "REAL");
+    addColumn("folders", "icon", "TEXT");
+    addColumn("folders", "query", "TEXT");
     this.db.exec(`
       -- A verified address belongs to one account; unverified claims can overlap until one is verified.
       CREATE UNIQUE INDEX IF NOT EXISTS users_verified_email ON users(email) WHERE email_verified = 1;
@@ -442,7 +452,16 @@ export class NotesDB {
   // ---- rows <-> objects ---------------------------------------------------
 
   private static folder(r: any): Folder {
-    return { id: r.id, name: r.name, color: inkOrNull(r.color), updatedAt: r.updated_at, deleted: !!r.deleted };
+    return {
+      id: r.id,
+      name: r.name,
+      color: inkOrNull(r.color),
+      sortOrder: typeof r.sort_order === "number" ? r.sort_order : null,
+      icon: isFolderIcon(r.icon) ? r.icon : null,
+      query: queryOrNull(r.query),
+      updatedAt: r.updated_at,
+      deleted: !!r.deleted,
+    };
   }
 
   private static note(r: any): Note {
@@ -457,6 +476,7 @@ export class NotesDB {
       deleted: !!r.deleted,
       remindAt: r.remind_at ?? null,
       editedBy: assistantOrNull(r.edited_by),
+      template: !!r.template,
     };
   }
 
@@ -470,15 +490,20 @@ export class NotesDB {
     const existing = this.db.prepare("SELECT * FROM folders WHERE id = ?").get(f.id) as any;
     if (existing && existing.user_id !== userId) return null;
     if (existing && existing.updated_at > f.updatedAt) return NotesDB.folder(existing);
-    // Clients from before folder colours leave `color` out: keep the stored one.
+    // Clients from before folder colours, order or icons leave those out: keep the stored ones.
     const color = f.color === undefined ? inkOrNull(existing?.color) : inkOrNull(f.color);
+    const order = f.sortOrder === undefined ? (existing?.sort_order ?? null) : f.sortOrder;
+    const sortOrder = typeof order === "number" && Number.isFinite(order) ? order : null;
+    const icon = f.icon === undefined ? (isFolderIcon(existing?.icon) ? existing.icon : null) : isFolderIcon(f.icon) ? f.icon : null;
+    // A Smart Folder's search. Clients from before Smart Folders leave it out: it stays one.
+    const query = f.query === undefined ? queryOrNull(existing?.query) : queryOrNull(f.query);
     this.db
       .prepare(
-        `INSERT INTO folders (id, user_id, name, color, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, updated_at=excluded.updated_at,
-           deleted=excluded.deleted, seq=excluded.seq`,
+        `INSERT INTO folders (id, user_id, name, color, sort_order, icon, query, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order,
+           icon=excluded.icon, query=excluded.query, updated_at=excluded.updated_at, deleted=excluded.deleted, seq=excluded.seq`,
       )
-      .run(f.id, userId, f.name, color, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
+      .run(f.id, userId, f.name, color, sortOrder, icon, query, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
     this.onChange?.(userId, origin, []);
     return null;
   }
@@ -506,6 +531,8 @@ export class NotesDB {
     // Clients from before reminders existed don't send the field: keep the stored reminder.
     if (n.remindAt === undefined) n = { ...n, remindAt: existing?.remind_at ?? null };
     const remindAt = n.deleted || typeof n.remindAt !== "number" || !Number.isFinite(n.remindAt) ? null : n.remindAt;
+    // Clients from before templates leave it out: a template stays one.
+    const template = n.template === undefined ? !!existing?.template : n.template === true;
     // Clients from before `editedBy` leave it out: the assistant stays credited unless the text changed.
     const editedBy =
       n.editedBy !== undefined
@@ -515,12 +542,12 @@ export class NotesDB {
           : null;
     this.db
       .prepare(
-        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, edited_by, remind_at, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, edited_by, remind_at, template, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id, body=excluded.body, title=excluded.title,
            plain=excluded.plain, pinned=excluded.pinned, updated_at=excluded.updated_at,
            trashed_at=excluded.trashed_at, deleted=excluded.deleted, edited_by=excluded.edited_by,
-           remind_at=excluded.remind_at, seq=excluded.seq`,
+           remind_at=excluded.remind_at, template=excluded.template, seq=excluded.seq`,
       )
       .run(
         n.id,
@@ -536,10 +563,11 @@ export class NotesDB {
         n.deleted ? 1 : 0,
         editedBy,
         remindAt,
+        template ? 1 : 0,
         this.nextSeq(),
       );
     this.onChange?.(userId, origin, [n.id]);
-    return adjusted ? { ...n, body, editedBy, remindAt } : null;
+    return adjusted ? { ...n, body, editedBy, remindAt, template } : null;
   }
 
   // ---- sync -----------------------------------------------------------------
@@ -576,17 +604,18 @@ export class NotesDB {
 
   // ---- queries used by the MCP tools ---------------------------------------
 
+  /** In sidebar order. */
   listFolders(userId: string): Folder[] {
-    return this.db
-      .prepare("SELECT * FROM folders WHERE user_id = ? AND deleted = 0 ORDER BY name COLLATE NOCASE")
-      .all(userId)
-      .map(NotesDB.folder);
+    return sortFolders(this.db.prepare("SELECT * FROM folders WHERE user_id = ? AND deleted = 0").all(userId).map(NotesDB.folder));
   }
 
   findFolder(userId: string, idOrName: string): Folder | undefined {
     const r = this.db
-      .prepare("SELECT * FROM folders WHERE user_id = ? AND deleted = 0 AND (id = ? OR name = ? COLLATE NOCASE) LIMIT 1")
-      .get(userId, idOrName, idOrName);
+      // The id first; then a folder before a Smart Folder of the same name (a name usually means a place).
+      .prepare(
+        "SELECT * FROM folders WHERE user_id = ? AND deleted = 0 AND (id = ? OR name = ? COLLATE NOCASE) ORDER BY id = ? DESC, (query IS NOT NULL) LIMIT 1",
+      )
+      .get(userId, idOrName, idOrName, idOrName);
     return r ? NotesDB.folder(r) : undefined;
   }
 
@@ -595,8 +624,9 @@ export class NotesDB {
     return r ? NotesDB.note(r) : undefined;
   }
 
-  listNotes(userId: string, opts: { folderId?: string | null; limit?: number; includeTrashed?: boolean } = {}): Note[] {
-    const where = ["user_id = ?", "deleted = 0"];
+  /** Notes, newest first; templates only with `templates` (and then nothing else). */
+  listNotes(userId: string, opts: { folderId?: string | null; limit?: number; includeTrashed?: boolean; templates?: boolean } = {}): Note[] {
+    const where = ["user_id = ?", "deleted = 0", opts.templates ? "template = 1" : "template = 0"];
     const args: (string | number)[] = [userId];
     if (!opts.includeTrashed) where.push("trashed_at IS NULL");
     if (opts.folderId !== undefined) {
@@ -613,19 +643,37 @@ export class NotesDB {
       .map(NotesDB.note);
   }
 
+  /**
+   * Every word must be in the note's text. A "#tag" must be one of its tags (or under it: #work finds
+   * #work/clients, not #workshop, and not "#work" in code), as the apps' search reads it.
+   */
   searchNotes(userId: string, query: string, limit = 20): Note[] {
     const terms = query.trim().split(/\s+/).filter(Boolean);
     if (terms.length === 0) return this.listNotes(userId, { limit });
+    const tags = terms.filter((t) => /^#\p{L}/u.test(t)).map((t) => tagKey(t.slice(1)));
     const where = terms.map(() => "plain LIKE ? ESCAPE '\\'").join(" AND ");
     const args = terms.map((t) => `%${t.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
-    return this.db
+    const found = this.db
       .prepare(
-        `SELECT * FROM notes WHERE user_id = ? AND deleted = 0 AND trashed_at IS NULL AND ${where}
+        `SELECT * FROM notes WHERE user_id = ? AND deleted = 0 AND trashed_at IS NULL AND template = 0 AND ${where}
          ORDER BY (title LIKE ? ESCAPE '\\') DESC, updated_at DESC LIMIT ?`,
       )
-      .all(userId, ...args, args[0], limit)
+      // With tags, the text match only narrows it down: they're checked below, then it's cut to size.
+      .all(userId, ...args, args[0], tags.length ? -1 : limit)
       .map(NotesDB.note);
+    if (!tags.length) return found;
+    return found
+      .filter((n) => {
+        const has = noteTags(n.body).map(tagKey);
+        return tags.every((key) => has.some((t) => tagWithin(t, key)));
+      })
+      .slice(0, limit);
   }
+}
+
+/** A Smart Folder's search: some text, not too long. Anything else means an ordinary folder. */
+function queryOrNull(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : null;
 }
 
 function inkOrNull(v: unknown): FolderInk | null {

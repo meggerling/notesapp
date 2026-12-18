@@ -1,0 +1,240 @@
+/**
+ * The app's menus, built from registry commands so each item has the same name, shortcut and
+ * behaviour as everywhere else: a note's ••• and right-click menu, a folder's, and the list's view
+ * options. (docs/ux-plan.md §6.2)
+ */
+import { FOLDER_ICONS, FOLDER_INKS, folderInk, tagKey } from "@quill/shared";
+import { CommandItem } from "./CommandButton";
+import { ICON_NAMES, INK_NAMES, currentContext, isEnabled, command, places, run } from "./commands";
+import { statsOf } from "./stats";
+import { MenuCheckboxItem, MenuChoice, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSubmenu } from "./ui";
+import { SORT_NAMES, type SortBy } from "./viewPrefs";
+import { headings } from "./sections";
+import { isMobile } from "./panes";
+import * as I from "./icons";
+import { templateName } from "./templates";
+
+const icon = (Icon: typeof I.Pin) => <Icon width={16} height={16} />;
+
+/** Move to ▸ with every folder, the current one ticked. */
+function MoveSubmenu() {
+  const ctx = currentContext();
+  const enabled = isEnabled(command("note.moveTo"), ctx);
+  const here = ctx.targets.length === 1 ? ctx.targets[0].folderId : undefined;
+  return (
+    <MenuSubmenu label="Move to" icon={icon(I.FolderIcon)} disabled={!enabled}>
+      {[null, ...places(ctx.folders)].map((f) => {
+        const id = f?.id ?? null;
+        return (
+          <MenuItem
+            key={id ?? "unfiled"}
+            command="note.moveTo"
+            icon={<i className={"dot" + (f ? "" : " hollow")} data-ink={f ? folderInk(f) : undefined} />}
+            checked={id === here}
+            onClick={() => run("note.moveTo", id)}
+          >
+            {f?.name ?? "Unfiled"}
+          </MenuItem>
+        );
+      })}
+    </MenuSubmenu>
+  );
+}
+
+/**
+ * The list's ••• menu: New Note from Template ▸ with each template (a phone, or no templates yet: the
+ * command, which asks which or shows Templates). In Templates itself, the starter templates.
+ */
+export function TemplateMenuItems() {
+  const ctx = currentContext();
+  if (ctx.scope === "trash" || ctx.scope === "flagged") return null;
+  const items =
+    ctx.scope === "templates" ? (
+      <CommandItem id="templates.starters" />
+    ) : isMobile() || !ctx.templates.length ? (
+      <CommandItem id="note.fromTemplate" />
+    ) : (
+      <MenuSubmenu label="New Note from Template" icon={icon(I.Template)}>
+        {ctx.templates.map((t) => (
+          <MenuItem key={t.id} command="note.fromTemplate" onClick={() => run("note.fromTemplate", t.id)}>
+            {templateName(t)}
+          </MenuItem>
+        ))}
+        <MenuSeparator />
+        <MenuItem command="go.scope" onClick={() => run("go.scope", "templates")}>
+          Edit Templates
+        </MenuItem>
+      </MenuSubmenu>
+    );
+  return (
+    <>
+      {items}
+      <MenuSeparator />
+    </>
+  );
+}
+
+/** Tags in use, ticked where every selected note has it already (a new tag is typed in the note). */
+function TagSubmenu() {
+  const ctx = currentContext();
+  const tags = ctx.tags.filter((t) => !t.implied);
+  if (!tags.length) return null;
+  const enabled = isEnabled(command("note.tag"), ctx);
+  const has = (key: string) => ctx.targets.length > 0 && ctx.targets.every((n) => statsOf(n).tags.some((t) => tagKey(t) === key));
+  return (
+    <MenuSubmenu label="Tag" icon={icon(I.Hash)} disabled={!enabled}>
+      {tags.map((t) => (
+        <MenuItem key={t.key} command="note.tag" checked={has(t.key)} onClick={() => run("note.tag", t.tag)}>
+          #{t.tag}
+        </MenuItem>
+      ))}
+    </MenuSubmenu>
+  );
+}
+
+/** What you can do to a note (or the selected notes): the editor's ••• button and right-click on a note. */
+export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
+  const ctx = currentContext();
+  // In the note's own ••• menu (not a right-click in the list): Find, and folding when it has sections.
+  const sections = inEditor && !!ctx.editor && headings(ctx.editor.state.doc).some((h) => h.end > h.index + 1);
+  if (ctx.targets.length && ctx.targets.every((n) => n.trashedAt !== null)) {
+    return (
+      <>
+        <CommandItem id="note.restore" />
+        <CommandItem id="note.copyMarkdown" />
+        <MenuSeparator />
+        <CommandItem id="note.deleteForever" danger />
+      </>
+    );
+  }
+  // A template is in no folder and has no tags of its own: it's for starting notes.
+  const template = ctx.targets.length === 1 && !!ctx.targets[0].template;
+  return (
+    <>
+      {template && isEnabled(command("template.use"), ctx) && (
+        <>
+          <CommandItem id="template.use" />
+          <MenuSeparator />
+        </>
+      )}
+      <CommandItem id="note.pin" />
+      {/* A phone has no room for a menu beside a menu: Move to… opens a sheet of folders. */}
+      {template ? null : isMobile() ? <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} /> : <MoveSubmenu />}
+      {!isMobile() && !template && <TagSubmenu />}
+      <CommandItem id="note.duplicate" label={template ? "Duplicate Template" : undefined} />
+      {!template && <CommandItem id="note.saveAsTemplate" />}
+      {inEditor && (
+        <>
+          <MenuSeparator />
+          <CommandItem id="find.show" />
+          {sections && <CommandItem id="section.collapseAll" />}
+          {sections && <CommandItem id="section.expandAll" />}
+        </>
+      )}
+      <MenuSeparator />
+      {ctx.signedIn && <CommandItem id="note.copyLink" />}
+      <CommandItem id="note.copyMarkdown" />
+      <MenuSeparator />
+      <CommandItem id="note.trash" danger />
+    </>
+  );
+}
+
+/** A folder's menu: the list header's ••• in a folder, and right-click on a folder in the sidebar. */
+/** A tag's menu: in the sidebar (right-click) and its view's options. */
+export function TagMenuItems() {
+  const ctx = currentContext();
+  if (!ctx.tag) return null;
+  return (
+    <>
+      <CommandItem id="note.new" />
+      <CommandItem id="tag.rename" label="Rename Tag" />
+      <MenuSeparator />
+      <CommandItem id="tag.delete" label="Delete Tag" danger />
+    </>
+  );
+}
+
+export function FolderMenuItems() {
+  const ctx = currentContext();
+  const folder = ctx.folder;
+  if (!folder) return null;
+  const kind = folder.query ? "Smart Folder" : "Folder";
+  return (
+    <>
+      <CommandItem id="note.new" />
+      {folder.query && <CommandItem id="smart.edit" />}
+      <CommandItem id="folder.rename" label={`Rename ${kind}`} />
+      <MenuRadioGroup label="Ink" className="ink-row" value={folderInk(folder)} onChange={(ink) => run("folder.ink", ink)}>
+        {FOLDER_INKS.map((ink) => (
+          <MenuRadioItem key={ink} value={ink} label={INK_NAMES[ink]} className="ink-swatch" data-ink={ink} data-command="folder.ink" />
+        ))}
+      </MenuRadioGroup>
+      {/* A Smart Folder has its own symbol. */}
+      {!folder.query && (
+      <MenuRadioGroup label="Icon" className="icon-row" value={folder.icon ?? "none"} onChange={(icon) => run("folder.icon", icon)}>
+        <MenuRadioItem value="none" label="Dot" className="icon-swatch" data-ink={folderInk(folder)} data-command="folder.icon">
+          <i className="dot" data-ink={folderInk(folder)} />
+        </MenuRadioItem>
+        {FOLDER_ICONS.map((icon) => (
+          <MenuRadioItem key={icon} value={icon} label={ICON_NAMES[icon]} className="icon-swatch" data-ink={folderInk(folder)} data-command="folder.icon">
+            <I.FolderSymbol icon={icon} width={18} height={18} />
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+      )}
+      <MenuSeparator />
+      <CommandItem id="folder.moveUp" />
+      <CommandItem id="folder.moveDown" />
+      <MenuSeparator />
+      <CommandItem id="folder.delete" label={`Delete ${kind}`} danger />
+    </>
+  );
+}
+
+/** How the list is sorted and grouped (Apple Notes' View Options). */
+export function ViewMenuItems() {
+  const ctx = currentContext();
+  if (!isEnabled(command("view.sort"), ctx)) return null;
+  return (
+    <>
+      <MenuGroup label="View as">
+        <MenuRadioGroup value={ctx.view.gallery ? "gallery" : "list"} onChange={(v: string) => run(v === "gallery" ? "view.gallery" : "view.list")}>
+          <MenuChoice value="list" command="view.list">
+            List
+          </MenuChoice>
+          <MenuChoice value="gallery" command="view.gallery">
+            Gallery
+          </MenuChoice>
+        </MenuRadioGroup>
+      </MenuGroup>
+      <MenuSeparator />
+      <MenuGroup label="Sort by">
+        <MenuRadioGroup value={ctx.view.sort} onChange={(sort: SortBy) => run("view.sort", sort)}>
+          {(Object.keys(SORT_NAMES) as SortBy[]).map((s) => (
+            <MenuChoice key={s} value={s} command="view.sort">
+              {SORT_NAMES[s]}
+            </MenuChoice>
+          ))}
+        </MenuRadioGroup>
+      </MenuGroup>
+      <MenuSeparator />
+      <MenuCheckboxItem
+        command="view.groupByDate"
+        checked={ctx.view.groupByDate && ctx.view.sort !== "title"}
+        disabled={!isEnabled(command("view.groupByDate"), ctx)}
+        onChange={() => run("view.groupByDate")}
+      >
+        Group by Date
+      </MenuCheckboxItem>
+      {!ctx.view.gallery && (
+        <MenuCheckboxItem command="view.compact" checked={ctx.view.compact} onChange={() => run("view.compact")}>
+          Compact Rows
+        </MenuCheckboxItem>
+      )}
+      <MenuCheckboxItem command="view.pinned" checked={ctx.view.pinnedCollapsed} onChange={() => run("view.pinned")}>
+        Collapse Pinned Notes
+      </MenuCheckboxItem>
+    </>
+  );
+}
