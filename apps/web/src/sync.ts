@@ -1,6 +1,4 @@
 import {
-  newId,
-  noteTitle,
   type Folder,
   type PushNoteV2,
   type SharedNote,
@@ -10,6 +8,8 @@ import {
 import { db, getCursor, setCursor, type LocalFolder, type LocalNote } from "./db";
 import { settings } from "./settings";
 import { AuthError, ServerError, api } from "./api";
+import { CONFLICT_SUFFIX, UNSHARED_SUFFIX, keepCopy } from "./conflicts";
+import { dropLocalDoc, openDocIds, pendingDocIds } from "./localDocs";
 
 export type SyncState =
   | { kind: "local" } // using the app without an account
@@ -40,6 +40,12 @@ export const syncStatus = {
  * those edits with their base version, and the server decides (see resolveRejected).
  */
 async function applyRemote(folders: Folder[], notes: SharedNote[]) {
+  // Live notes edited here offline: their text here has changes the server hasn't got yet (they go
+  // through /collab, see localDocs.ts), so the list keeps showing it until they're sent. And a live
+  // note open here: its text follows its document, which is never older than the server's copy.
+  const unsent = await pendingDocIds();
+  for (const id of openDocIds()) unsent.add(id);
+  const removed: LocalNote[] = [];
   await db.transaction("rw", db.notes, db.folders, async () => {
     for (const f of folders) {
       const local = await db.folders.get(f.id);
@@ -53,20 +59,17 @@ async function applyRemote(folders: Folder[], notes: SharedNote[]) {
         // Unknown base (edited before versions were tracked): the old rule, newest edit wins.
         if (local.baseUpdatedAt !== undefined || local.updatedAt > n.updatedAt) continue;
       }
-      if (n.deleted) await db.notes.delete(n.id);
-      else await db.notes.put({ ...n, dirty: 0, bodyDirty: 0, baseUpdatedAt: n.updatedAt });
+      if (n.deleted) {
+        if (local) removed.push(local);
+        await db.notes.delete(n.id);
+      } else {
+        const body = local && unsent.has(n.id) ? local.body : n.body;
+        await db.notes.put({ ...n, body, dirty: 0, bodyDirty: 0, baseUpdatedAt: n.updatedAt });
+      }
     }
   });
-}
-
-/** Text that marks the copy of edits that couldn't be applied, in the note's title. */
-const CONFLICT_SUFFIX = " (conflicted copy)";
-/** For text kept from a shared note this account lost access to. */
-const UNSHARED_SUFFIX = " (no longer shared)";
-
-function markConflicted(body: string, suffix = CONFLICT_SUFFIX): string {
-  if (/^<h1>/i.test(body)) return body.replace(/<\/h1>/i, `${suffix}</h1>`);
-  return `<h1>${noteTitle(body) || "Untitled"}${suffix}</h1>` + body;
+  // Gone (deleted elsewhere, or no longer shared with this account): keep what never reached the server.
+  for (const n of removed) await dropLocalDoc(n.id, n.role && n.role !== "owner" ? UNSHARED_SUFFIX : CONFLICT_SUFFIX, n);
 }
 
 /**
@@ -75,9 +78,16 @@ function markConflicted(body: string, suffix = CONFLICT_SUFFIX): string {
  * this device's text as a new note next to it, so neither edit is lost.
  */
 async function resolveRejected(serverNotes: SharedNote[], sent: LocalNote[]) {
+  const unsent = await pendingDocIds();
+  const removed: string[] = [];
   await db.transaction("rw", db.notes, async () => {
     for (const r of serverNotes) {
       const local = await db.notes.get(r.id);
+      if (local && unsent.has(r.id) && !r.deleted) {
+        // A live note's text goes through /collab and merges there: not a conflict.
+        await db.notes.put({ ...r, body: local.body, dirty: 0, bodyDirty: 0, baseUpdatedAt: r.updatedAt });
+        continue;
+      }
       const serverBody = r.deleted ? "" : r.body;
       const uploaded = sent.find((s) => s.id === r.id);
       if (local?.dirty && local.body !== serverBody && uploaded?.body === serverBody && !r.deleted) {
@@ -87,27 +97,16 @@ async function resolveRejected(serverNotes: SharedNote[], sent: LocalNote[]) {
         continue;
       }
       if (local && !local.deleted && local.trashedAt === null && local.body !== serverBody) {
-        const t = Date.now();
         const lostAccess = r.deleted && !!local.role && local.role !== "owner";
-        // The copy is this account's own note, not shared with anyone.
-        const { role: _r, ownerId: _o, lastEditorId: _l, members: _m, ...own } = local;
-        await db.notes.add({
-          ...own,
-          id: newId(),
-          body: markConflicted(local.body, lostAccess ? UNSHARED_SUFFIX : CONFLICT_SUFFIX),
-          pinned: false,
-          remindAt: null, // the original keeps the reminder; don't fire it twice
-          createdAt: t,
-          updatedAt: t,
-          dirty: 1,
-          bodyDirty: 1,
-          baseUpdatedAt: null,
-        });
+        await keepCopy(local, local.body, lostAccess ? UNSHARED_SUFFIX : CONFLICT_SUFFIX);
       }
-      if (r.deleted) await db.notes.delete(r.id);
-      else await db.notes.put({ ...r, dirty: 0, bodyDirty: 0, baseUpdatedAt: r.updatedAt });
+      if (r.deleted) {
+        removed.push(r.id);
+        await db.notes.delete(r.id);
+      } else await db.notes.put({ ...r, dirty: 0, bodyDirty: 0, baseUpdatedAt: r.updatedAt });
     }
   });
+  for (const id of removed) await dropLocalDoc(id); // its text was kept above, if it differed
 }
 
 const SYNC_PROTOCOL = 2;
@@ -162,6 +161,7 @@ async function push(v2: boolean) {
       body: { folders: folders.map(stripFolder), notes: notes.map(toPush) },
     });
     const rejected = new Set(res.rejected.notes.map((n) => n.id));
+    const gone: string[] = [];
     // Mark what the server took as synced. A record edited again during the upload stays dirty, but
     // its base moves to the version just uploaded, so its next push isn't mistaken for a conflict.
     await db.transaction("rw", db.notes, db.folders, async () => {
@@ -170,7 +170,10 @@ async function push(v2: boolean) {
         const cur = await db.notes.get(s.id);
         if (!cur) continue;
         if (cur.updatedAt !== s.updatedAt) await db.notes.update(s.id, { baseUpdatedAt: s.updatedAt });
-        else if (cur.deleted) await db.notes.delete(s.id);
+        else if (cur.deleted) {
+          await db.notes.delete(s.id);
+          gone.push(s.id);
+        }
         else await db.notes.update(s.id, { dirty: 0, bodyDirty: 0, baseUpdatedAt: s.updatedAt });
       }
       for (const s of folders) {
@@ -180,6 +183,7 @@ async function push(v2: boolean) {
         else await db.folders.update(s.id, { dirty: 0 });
       }
     });
+    for (const id of gone) await dropLocalDoc(id);
     await applyRemote(res.rejected.folders, []);
     await resolveRejected(res.rejected.notes, notes);
   }

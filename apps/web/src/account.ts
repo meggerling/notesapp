@@ -2,6 +2,7 @@ import { db } from "./db";
 import { api, NetworkError } from "./api";
 import { settings } from "./settings";
 import { resetForNewServer, syncNow } from "./sync";
+import { forgetLocalDocIds } from "./localDocs";
 import { type AppleProof, authorizeWithApple } from "./appleSignIn";
 
 export interface AccountUser {
@@ -29,11 +30,13 @@ async function localAccount(): Promise<string | undefined> {
 }
 
 async function clearLocalData() {
-  await db.transaction("rw", db.notes, db.folders, db.meta, async () => {
+  await db.transaction("rw", [db.notes, db.folders, db.meta, db.ydocs], async () => {
     await db.notes.clear();
     await db.folders.clear();
     await db.meta.clear();
+    await db.ydocs.clear();
   });
+  forgetLocalDocIds();
 }
 
 const cleanBase = (serverUrl: string) => serverUrl.trim().replace(/\/$/, "");
@@ -95,7 +98,11 @@ export async function authConfig(serverUrl: string): Promise<{ allowSignups: boo
 /** Tries a last sync and returns how many local changes still haven't reached the server. */
 export async function unsyncedCount(): Promise<number> {
   await syncNow().catch(() => {});
-  return (await db.notes.where("dirty").equals(1).count()) + (await db.folders.where("dirty").equals(1).count());
+  return (
+    (await db.notes.where("dirty").equals(1).count()) +
+    (await db.folders.where("dirty").equals(1).count()) +
+    (await db.ydocs.where("pending").equals(1).count()) // live notes edited offline
+  );
 }
 
 /** Signs out and removes this account's notes from the device (they stay on the server). */

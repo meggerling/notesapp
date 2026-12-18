@@ -6,6 +6,7 @@ import { startSyncLoop, syncNow } from "./sync";
 import { purgeOldTrash } from "./actions";
 import { isNative } from "./settings";
 import { startNotifications } from "./notifications";
+import { startLiveDocs } from "./live";
 import "./styles.css";
 
 if (isNative) {
@@ -21,6 +22,7 @@ if (import.meta.env.VITE_DESKTOP) window.addEventListener("focus", () => void sy
 if (!isNative) void navigator.storage?.persist?.().catch(() => {});
 
 void purgeOldTrash();
+startLiveDocs();
 startSyncLoop();
 startNotifications();
 

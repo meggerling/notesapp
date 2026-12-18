@@ -127,14 +127,13 @@ Keep GC on (it is, by default). Compaction on store isn't needed at this size; s
 - Sharing again with a person who already has the note doesn't change their role. Phase A had only one
   role, so there was nothing to change; phase B needs a way to change someone's role (today it's
   remove, then share again).
-- The note list's preview of a live note can lag behind the editor until the next sync.
+- The note list's preview of a live note can lag behind the editor until the next sync. (Fixed in
+  phase B for open notes: their text follows the document.)
 
 ## Gaps before phase B can ship
 
-- **Offline editing of live notes.** The spike keeps the Yjs document in memory only; with no
-  connection the editor falls back to HTML editing, which still syncs and merges three-way on the
-  server. Phase B stores the Yjs document per note in IndexedDB (y-indexeddb or Dexie) so a live note
-  opens and edits offline and merges when back.
+- ~~**Offline editing of live notes.**~~ Done in phase B: each live note's document is kept on the
+  device and opens, edits and merges offline ([sharing-plan.md §9c](sharing-plan.md)).
 - **iOS and the Mac app** run the same web code, so the setting works there too, but this wasn't
   checked; nor were WebSockets through Render (Render supports them).
 - **One server process.** Hocuspocus keeps open documents in that process's memory, which fits the one
@@ -148,6 +147,6 @@ Keep GC on (it is, by default). Compaction on store isn't needed at this size; s
 
 The plan's 5–8 weeks for phase B still looks right. The spike covers roughly the first two of them:
 server Hocuspocus and storage, the shared schema, server-side conversion, connector writes through Yjs,
-carets, the editor role on the server, and sorting on screen. What remains is offline Yjs storage on
-devices, role changes and edit links in the UI, version history, migration of existing notes, and the
+carets, the editor role on the server, and sorting on screen. What remains (offline storage on devices is
+now done) is role changes and edit links in the UI, version history, migration of existing notes, and the
 tests above.

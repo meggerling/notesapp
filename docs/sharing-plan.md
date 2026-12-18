@@ -374,6 +374,40 @@ Live editing works end to end behind `LIVE_EDITING=1` on the server and
 SQLite with their HTML, older apps and the AI connector merging in three-way, viewers read-only, access
 changes applied to open connections. Next: phase B proper, starting with offline Yjs storage on devices.
 
+## 9c. Phase B: live notes offline
+
+Done. A note opened live once on a device keeps its Yjs document there (Dexie `ydocs`, version 4) and
+from then on stays live on that device: it opens at once from the device, edits with no connection, and
+sends what changed when the connection comes back, whether or not the note is open.
+
+- **What's stored:** per note, the whole document and one flag, `pending` (changes made here the server
+  hasn't confirmed). No queue of updates: on reconnect Yjs's handshake sends what the server lacks, and
+  Hocuspocus confirms it (SyncStatus), which clears the flag. `apps/web/src/liveDoc.ts`.
+- **First document from the server only.** A device never converts a note's HTML to Yjs itself (two
+  devices doing it would double the note), so opening a note live for the first time needs the server;
+  without it the editor edits HTML as before. It now falls back at once when the last sync couldn't
+  reach the server, instead of showing a blank note for five seconds.
+- **One document per note on the device** (`localDocs.ts`), shared by the editor, the Flagged view and
+  sending offline changes. While it's open, the note's text for the list, search and the Flagged view
+  follows the document; a pull over HTTP doesn't replace it with the server's older copy.
+- **Offline changes to notes that aren't open** are sent after each sync (`sendPendingDocs`).
+- **The Flagged view's tick** changes a live note's document, not its HTML: uploading the HTML as well
+  would add the device's offline edits a second time.
+- **Losing access:** a note deleted or unshared while it has unsent changes keeps them as a note of the
+  account's own, "(no longer shared)" or "(conflicted copy)", as phase A does for HTML. Made a viewer
+  with unsent changes: the same, and the device takes the server's document next time.
+- **Shown:** the note's footer says "Waiting to sync" and the sidebar counts live notes with unsent
+  changes; signing out warns about them too, and clears the documents.
+- **Tests:** `test/offline-docs.test.ts` (the app's LiveDoc against the real /collab: opening offline,
+  restart with unsent changes, two devices offline on the same checklist, an HTTP edit meanwhile, a
+  viewer's changes never confirmed) and section 6 of `test/yjs-spike.test.ts` (the Flagged-view tick
+  merging with typing). Checked in two browsers with the server stopped and restarted.
+- **Not done:** a live note stays live on a device even with `quill.liveEditing` turned off, so rolling
+  live editing back means keeping `/collab` running (or a client update that sends unsent documents
+  as HTML). Not checked on iOS or the Mac app.
+
+Next in phase B: role changes and edit links in the UI, version history, migrating existing notes.
+
 ## 10. Decisions for you
 
 1. **Is sharing free or Pro?** Recommended: sharing free (it's how the app spreads: every invite is a

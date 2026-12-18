@@ -375,6 +375,38 @@ describe("4. an AI update_note merging with an offline phone edit", () => {
 
 // ---- 5. document size after a month of grocery-list churn --------------------------------
 
+describe("6. the app changing a live note's document from HTML (phase B: the Flagged view's tick)", () => {
+  test("ticking an item through the device's copy changes only that item, and merges with typing elsewhere", async () => {
+    const { htmlOf, applyHtmlTo } = await import("../../web/src/docHtml.ts");
+    const server = htmlToYDoc(`<h1>Groceries</h1>${checklist("milk", "bread", "apples")}`);
+    const phone = decodeState(encodeState(server));
+    const laptop = decodeState(encodeState(server));
+    assert.equal(htmlOf(phone), yDocToHtml(phone), "the app's HTML matches the server's");
+
+    // The laptop types in the item at the same time as the phone ticks it from the Flagged view.
+    const laptopEd = client(laptop);
+    type(laptopEd, posOf(laptopEd, "bread") + 5, " (rye)");
+    const before = Y.encodeStateVector(phone);
+    // As actions.ts's tick does: the item's own <li>, found in the note's HTML.
+    const ticked = htmlOf(phone)
+      .split("<li ")
+      .map((li) => (li.includes("<p>bread</p>") ? li.replace('data-checked="false"', 'data-checked="true"') : li))
+      .join("<li ");
+    assert.notEqual(ticked, htmlOf(phone));
+    applyHtmlTo(phone, ticked);
+    const checkedOf = (html: string) => html.split("<li ").filter((li) => li.includes('data-checked="true"')).map((li) => li.match(/<p>([^<]*)/)![1]);
+    assert.deepEqual(checkedOf(htmlOf(phone)), ["bread"]);
+    assert.ok(Y.encodeStateAsUpdate(phone, before).length < 60, "a small change, not the note rewritten");
+
+    sync(phone, server);
+    sync(server, laptop);
+    sync(phone, server);
+    assert.equal(yDocToHtml(phone), yDocToHtml(laptop));
+    assert.deepEqual(items(laptopEd), ["milk", "✓ bread (rye)", "apples"]);
+    assert.deepEqual(checkedOf(yDocToHtml(laptop)), ["bread (rye)"], "the laptop's typing and the phone's tick, on the one item");
+  });
+});
+
 describe("5. document size after a month of grocery-list churn", () => {
   test("a month of adding, checking and clearing items", () => {
     const words = ["milk", "bread", "eggs", "butter", "coffee", "apples", "pasta", "rice", "onions", "tomatoes", "cheese", "yogurt"];

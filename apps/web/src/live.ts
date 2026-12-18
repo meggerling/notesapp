@@ -1,11 +1,18 @@
-// Live editing (phase B spike, docs/yjs-spike.md): a note's Yjs document, kept in step with everyone
-// else's through the server's /collab WebSocket. Off unless turned on for this device:
+// Live editing (phase B, docs/sharing-plan.md §5): a note's Yjs document, kept on this device
+// (localDocs.ts) and in step with everyone else's through the server's /collab WebSocket.
+//
+// A note opened live once on this device stays live here: it opens at once from what's stored, edits
+// offline, and sends its changes when the connection comes back. Opening a note live for the first time
+// needs the connection (the first document always comes from the server) and, for now, turning it on
+// for this device:
 //   localStorage.setItem("quill.liveEditing", "1")
-// Without a connection (offline, an older server) the editor falls back to editing HTML as before.
+// Without either, the editor edits the note's HTML as before.
 import { useEffect, useState } from "react";
-import { HocuspocusProvider } from "@hocuspocus/provider";
+import type { LiveDoc } from "./liveDoc";
+import { acquire, loadLocalDocIds, mayHaveLocalDoc, release, sendPendingDocs } from "./localDocs";
+import { db } from "./db";
 import { settings } from "./settings";
-import { syncNow } from "./sync";
+import { syncNow, syncStatus } from "./sync";
 
 export const liveEditingOn = () => {
   try {
@@ -15,9 +22,9 @@ export const liveEditingOn = () => {
   }
 };
 
-export type LiveState = { kind: "off" } | { kind: "connecting" } | { kind: "ready"; provider: HocuspocusProvider };
+export type LiveState = { kind: "off" } | { kind: "connecting" } | { kind: "ready"; doc: LiveDoc };
 
-/** How long to wait for the document before editing the note's HTML instead. */
+/** How long to wait for a note's first document from the server before editing its HTML instead. */
 const CONNECT_TIMEOUT = 5000;
 
 const COLORS = ["#2f49d1", "#c2410c", "#0f766e", "#a21caf", "#b45309", "#15803d", "#be123c", "#0369a1"];
@@ -28,50 +35,72 @@ export function colorFor(id: string) {
   return COLORS[h % COLORS.length];
 }
 
-/** Connects to the note's live document, if live editing is on. Once per mounted editor. */
+/** The note's live document, if it has one or can get one. Once per mounted editor. */
 export function useLiveDoc(noteId: string, wanted: boolean): LiveState {
-  const [state, setState] = useState<LiveState>(() => (wanted && liveEditingOn() && settings.get().token ? { kind: "connecting" } : { kind: "off" }));
+  const [state, setState] = useState<LiveState>(() =>
+    // Decided at once when this device has no document for the note and won't get one: no blank frame.
+    wanted && settings.get().token && (liveEditingOn() || mayHaveLocalDoc(noteId) !== false) ? { kind: "connecting" } : { kind: "off" },
+  );
 
   useEffect(() => {
     if (state.kind !== "connecting") return;
-    let provider: HocuspocusProvider | undefined;
-    let done = false;
-    const giveUp = (why: string) => {
-      if (done) return;
-      done = true;
-      console.warn(`Live editing unavailable for this note (${why}); editing it as before.`);
-      provider?.destroy();
-      provider = undefined;
+    let cancelled = false;
+    let held = false;
+    const off = (why?: string) => {
+      if (why) console.warn(`Live editing unavailable for this note (${why}); editing it as before.`);
+      if (held) release(noteId);
+      held = false;
       setState({ kind: "off" });
     };
-    const timer = setTimeout(() => giveUp("no connection"), CONNECT_TIMEOUT);
-    // The server only knows notes it has: upload one just written on this device first.
-    void syncNow().then(() => {
-      if (done) return;
-      const { serverUrl, token } = settings.get();
-      provider = new HocuspocusProvider({
-        url: `${serverUrl.replace(/\/$/, "").replace(/^http/, "ws")}/collab`,
-        name: noteId,
-        token,
-        onSynced: () => {
-          if (done || !provider) return;
-          done = true;
+    void (async () => {
+      const stored = await db.ydocs.get(noteId).catch(() => undefined);
+      if (cancelled) return;
+      if (!stored) {
+        if (!liveEditingOn()) return off();
+        if (!navigator.onLine) return off("offline");
+        // The server only knows notes it has: upload one just written on this device first.
+        await syncNow();
+        if (cancelled) return;
+        // Couldn't reach it (offline, or the server is down): don't keep the note blank waiting.
+        if (syncStatus.get().kind !== "synced") return off("server not reachable");
+      }
+      const ld = await acquire(noteId);
+      held = true;
+      if (cancelled) return;
+      if (ld.known) return setState({ kind: "ready", doc: ld });
+      // First time live on this device: wait for the server's document.
+      const why = await new Promise<string>((resolve) => {
+        const timer = setTimeout(() => resolve("no connection"), CONNECT_TIMEOUT);
+        const done = (r: string) => {
           clearTimeout(timer);
-          setState({ kind: "ready", provider });
-        },
-        onAuthenticationFailed: ({ reason }) => giveUp(reason || "not allowed"),
+          ld.provider.off("synced", onSynced);
+          ld.provider.off("authenticationFailed", onDenied);
+          resolve(r);
+        };
+        const onSynced = () => done("");
+        const onDenied = ({ reason }: { reason: string }) => done(reason || "not allowed");
+        ld.provider.on("synced", onSynced);
+        ld.provider.on("authenticationFailed", onDenied);
       });
-    });
+      if (cancelled) return;
+      if (why) off(why);
+      else setState({ kind: "ready", doc: ld });
+    })();
     return () => {
-      done = true;
-      clearTimeout(timer);
-      provider?.destroy();
+      cancelled = true;
+      if (held) release(noteId);
     };
     // Decided once per note: the editor is remounted for another note.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Leaving the note closes its connection.
-  useEffect(() => () => (state.kind === "ready" ? state.provider.destroy() : undefined), [state]);
   return state;
+}
+
+/** After each sync, send what live notes that aren't open got while offline. */
+export function startLiveDocs() {
+  void loadLocalDocIds().catch(() => {});
+  syncStatus.subscribe(() => {
+    if (syncStatus.get().kind === "synced") void sendPendingDocs();
+  });
 }

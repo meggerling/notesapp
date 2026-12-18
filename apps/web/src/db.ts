@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from "dexie";
 import type { Folder, Note, SharedNote } from "@quill/shared";
+import type { StoredDoc } from "./liveDoc";
 
 /**
  * `dirty` = 1 means changed locally and not yet accepted by the server.
@@ -32,6 +33,8 @@ export const db = new Dexie("quill-notes") as Dexie & {
   notes: EntityTable<LocalNote, "id">;
   folders: EntityTable<LocalFolder, "id">;
   meta: EntityTable<{ key: string; value: number | string }, "key">;
+  /** Live notes' Yjs documents (liveDoc.ts), for notes opened live on this device. */
+  ydocs: EntityTable<StoredDoc, "id">;
 };
 
 db.version(1).stores({
@@ -52,6 +55,9 @@ db.version(2)
         if (n.dirty === 0) n.baseUpdatedAt = n.updatedAt;
       }),
   );
+
+// Version 4, not 3: main's version 3 adds the fields table. Tables a version doesn't list are kept.
+db.version(4).stores({ ydocs: "id, pending" });
 
 export async function getCursor(): Promise<number> {
   return Number((await db.meta.get("cursor"))?.value ?? 0);

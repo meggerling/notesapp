@@ -1,6 +1,7 @@
 import { escapeHtml, htmlToText, newId, type FolderInk } from "@quill/shared";
 import { db, type LocalNote } from "./db";
 import { scheduleSync } from "./sync";
+import { acquire, applyHtmlTo, dropLocalDoc, hasLocalDoc, htmlOf, release, sendPendingDocs } from "./localDocs";
 
 const TRASH_DAYS = 30;
 
@@ -95,7 +96,10 @@ export const restoreNote = (id: string) => patchNote(id, { trashedAt: null });
  * Permanent delete: leaves a tombstone so the deletion reaches other devices. On a note someone else
  * shared, it removes it from this account only (the server treats it as leaving).
  */
-export const deleteForever = (id: string) => patchNote(id, { deleted: true, body: "", bodyDirty: 1 });
+export async function deleteForever(id: string) {
+  await dropLocalDoc(id);
+  await patchNote(id, { deleted: true, body: "", bodyDirty: 1 });
+}
 
 /** Notes you created and left blank are dropped when you leave them. */
 export async function discardIfEmpty(id: string) {
@@ -195,11 +199,9 @@ export function flaggedItems(note: Pick<LocalNote, "id" | "body">): FlaggedItem[
     .map(({ checked: _, ...i }) => i);
 }
 
-/** Ticks a flagged checklist item (or unticks it) without opening the note. Returns how to undo it. */
-export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean): Promise<Undo | null> {
-  const n = await db.notes.get(item.noteId);
-  if (!n || n.role === "viewer") return null;
-  const doc = new DOMParser().parseFromString(n.body, "text/html");
+/** `body` with the item ticked or unticked, or null if it isn't there. */
+function tick(body: string, item: FlaggedItem, checked: boolean): string | null {
+  const doc = new DOMParser().parseFromString(body, "text/html");
   const lis = flaggedLis(doc);
   // The note may have changed since the list was drawn: find the item by its text if it moved.
   const li = lis[item.index] && ownText(lis[item.index]) === item.text ? lis[item.index] : lis.find((l) => ownText(l) === item.text);
@@ -209,6 +211,31 @@ export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean)
   if (checked) box?.setAttribute("checked", "checked");
   else box?.removeAttribute("checked");
   // The item stays where it is in the note; the editor shows done items last (listTools.ts).
-  await saveNoteBody(n.id, doc.body.innerHTML);
+  return doc.body.innerHTML;
+}
+
+/** Ticks a flagged checklist item (or unticks it) without opening the note. Returns how to undo it. */
+export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean): Promise<Undo | null> {
+  const n = await db.notes.get(item.noteId);
+  if (!n || n.role === "viewer") return null;
+  if (await hasLocalDoc(n.id)) {
+    // A live note: change its Yjs document, which merges with everyone's edits. (Uploading the HTML
+    // as well would add this device's offline edits to the note a second time.)
+    const ld = await acquire(n.id);
+    try {
+      const body = tick(htmlOf(ld.doc), item, checked);
+      if (body === null) return null;
+      applyHtmlTo(ld.doc, body);
+      await ld.save();
+      await db.notes.update(n.id, { body });
+    } finally {
+      release(n.id);
+    }
+    void sendPendingDocs();
+  } else {
+    const body = tick(n.body, item, checked);
+    if (body === null) return null;
+    await saveNoteBody(n.id, body);
+  }
   return async () => void (await setFlaggedItemChecked(item, !checked));
 }

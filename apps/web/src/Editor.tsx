@@ -7,6 +7,7 @@ import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import type { HocuspocusProvider } from "@hocuspocus/provider";
 import { colorFor, useLiveDoc } from "./live";
+import type { LiveDoc } from "./liveDoc";
 import type { LocalFolder, LocalNote } from "./db";
 import { deleteForever, justCreated, moveNote, restoreNote, saveNoteBody, setLiveBody, setPinned, setReminder, trashNote } from "./actions";
 import * as I from "./icons";
@@ -47,16 +48,22 @@ const presetFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "
 const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /**
- * The note editor. With live editing on (live.ts), it first connects to the note's Yjs document and
- * edits that; otherwise, or if that fails, it edits the note's HTML as before.
+ * The note editor. A live note (live.ts) edits its Yjs document, from this device's copy or the server's;
+ * any other note, or one whose first document can't be had, edits the note's HTML as before.
  */
 export function Editor(props: Props) {
   const live = useLiveDoc(props.note.id, props.note.trashedAt === null && !props.note.deleted);
   if (live.kind === "connecting") return <div className="editor editor-connecting" aria-busy="true" />;
-  return <NoteEditor {...props} liveDoc={live.kind === "ready" ? live.provider : null} />;
+  return <NoteEditor {...props} live={live.kind === "ready" ? live.doc : null} />;
 }
 
-function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, liveDoc }: Props & { liveDoc: HocuspocusProvider | null }) {
+function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, live: liveNote }: Props & { live: LiveDoc | null }) {
+  const liveDoc: HocuspocusProvider | null = liveNote?.provider ?? null;
+  // Changes made here that the server hasn't confirmed (offline, live).
+  const unsent = useSyncExternalStore(
+    useCallback((l: () => void) => liveNote?.onPendingChange(l) ?? (() => {}), [liveNote]),
+    () => liveNote?.pending ?? false,
+  );
   const trashed = note.trashedAt !== null;
   // Live, the server says what this connection may do (it reconnects if that changes).
   const [liveReadOnly, setLiveReadOnly] = useState(liveDoc?.authorizedScope === "readonly");
@@ -323,7 +330,7 @@ function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, liveD
           </button>
         )}
         <EditorContent editor={editor} className={"note-editor" + (live ? " live" : "")} />
-        <NoteFooter note={note} />
+        <NoteFooter note={note} unsent={unsent} />
         {glow && (
           <div
             key={glow.at}
@@ -419,11 +426,11 @@ function edited(t: number): string {
 }
 
 /** When it was edited, how long it is and whether it has synced; and which assistant changed it. */
-function NoteFooter({ note }: { note: LocalNote }) {
+function NoteFooter({ note, unsent }: { note: LocalNote; unsent: boolean }) {
   const now = useNow(60_000);
   const { token } = useSyncExternalStore(settings.subscribe, settings.get);
   const words = statsOf(note).words;
-  const sync = !token ? "On this device" : note.dirty ? "Waiting to sync" : "Synced";
+  const sync = !token ? "On this device" : note.dirty || unsent ? "Waiting to sync" : "Synced";
   const { userId } = settings.get();
   // Someone else changed the text last (on a shared note).
   const editor = note.lastEditorId && note.lastEditorId !== userId ? note.members?.find((m) => m.userId === note.lastEditorId)?.name : undefined;
