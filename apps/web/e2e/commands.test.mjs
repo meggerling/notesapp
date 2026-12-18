@@ -1496,6 +1496,63 @@ test("Smart Folders: save a search, rename it, change its search; it holds no no
   await page.context().close();
 });
 
+test("fields: add one to a note, pick and add values, see them in the list and find them in search", async () => {
+  const { page, errors } = await openApp();
+  const chip = (name) => page.locator(".field-chip", { hasText: name });
+  const search = page.getByRole("combobox", { name: "Search or start a note" });
+  const titles = () => page.$$eval('[role="option"][data-title]', (els) => els.map((e) => e.dataset.title).sort());
+
+  // A new field from the note's menu; its first value typed in.
+  await row(page, "Ideas").click();
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Add Field…" }).click();
+  await page.getByRole("combobox", { name: "Field name" }).fill("Owner");
+  await page.keyboard.press("Enter");
+  await page.getByRole("combobox", { name: "Owner value" }).fill("Alice");
+  await page.keyboard.press("Enter");
+  await chip("Owner").locator(".field-pill", { hasText: "Alice" }).waitFor();
+  await row(page, "Ideas").locator(".field-pill", { hasText: "Alice" }).waitFor();
+
+  // Another note picks from the same list; one value replaces the other.
+  await row(page, "Pancakes").click();
+  await page.locator(".field-add").waitFor({ state: "detached" });
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Add Field…" }).click();
+  await page.locator(".field-popover").getByRole("option", { name: "Owner" }).click();
+  await page.getByRole("combobox", { name: "Owner value" }).fill("bo");
+  await page.keyboard.press("Enter");
+  await chip("Owner").locator(".field-pill", { hasText: "bo" }).waitFor();
+  await chip("Owner").click();
+  await page.locator(".field-popover").getByRole("option", { name: "Alice" }).click();
+  await chip("Owner").locator(".field-pill", { hasText: "Alice" }).waitFor();
+  assert.equal(await chip("Owner").locator(".field-pill").count(), 1, "one value at a time");
+
+  // Several values, once the field allows them.
+  await chip("Owner").click();
+  await page.getByLabel("Several values").check();
+  await page.locator(".field-popover").getByRole("option", { name: "bo" }).click();
+  await chip("Owner").locator(".field-pill", { hasText: "bo" }).waitFor();
+  assert.equal(await chip("Owner").locator(".field-pill").count(), 2);
+  await page.keyboard.press("Escape");
+
+  // Search: by value, any and none; suggested as it's typed.
+  await search.fill("owner:alice");
+  assert.deepEqual(await titles(), ["Ideas", "Pancakes"]);
+  await search.fill("owner:bo");
+  assert.deepEqual(await titles(), ["Pancakes"]);
+  await search.fill("owner:none");
+  assert.ok(!(await titles()).includes("Ideas"));
+  await search.fill("");
+
+  // Removed from a note: its chip goes, the field stays for other notes.
+  await chip("Owner").click();
+  await page.getByRole("button", { name: "Remove from Note" }).click();
+  await chip("Owner").waitFor({ state: "detached" });
+  await row(page, "Ideas").click();
+  await chip("Owner").waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test("tables: insert one, Tab through its cells, change it from its menu, and save it as Markdown", async () => {
   const { context, page, errors } = await openApp();
   await row(page, "Ideas").click();

@@ -121,6 +121,7 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
       {/* A phone has no room for a menu beside a menu: Move to… opens a sheet of folders. */}
       {template ? null : isMobile() ? <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} /> : <MoveSubmenu />}
       {!isMobile() && !template && <TagSubmenu />}
+      {inEditor && !template && <CommandItem id="note.addField" />}
       <CommandItem id="note.duplicate" label={template ? "Duplicate Template" : undefined} />
       {!template && <CommandItem id="note.saveAsTemplate" />}
       {inEditor && (

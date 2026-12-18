@@ -39,9 +39,10 @@ async function localAccount(): Promise<string | undefined> {
 }
 
 async function clearLocalData() {
-  await db.transaction("rw", db.notes, db.folders, db.meta, async () => {
+  await db.transaction("rw", db.notes, db.folders, db.fields, db.meta, async () => {
     await db.notes.clear();
     await db.folders.clear();
+    await db.fields.clear();
     await db.meta.clear();
   });
 }
@@ -105,7 +106,11 @@ export async function authConfig(
 /** Tries a last sync and returns how many local changes still haven't reached the server. */
 export async function unsyncedCount(): Promise<number> {
   await syncNow().catch(() => {});
-  return (await db.notes.where("dirty").equals(1).count()) + (await db.folders.where("dirty").equals(1).count());
+  return (
+    (await db.notes.where("dirty").equals(1).count()) +
+    (await db.folders.where("dirty").equals(1).count()) +
+    (await db.fields.where("dirty").equals(1).count())
+  );
 }
 
 /** Signs out and removes this account's notes from the device (they stay on the server). */

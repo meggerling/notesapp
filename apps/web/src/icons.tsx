@@ -45,6 +45,18 @@ export const Hash = (p: SVGProps<SVGSVGElement>) => (
     <path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16" />
   </svg>
 );
+/** Fields: a label tag. */
+export const Field = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M3 5v6.2a2 2 0 0 0 .6 1.4l7.8 7.8a2 2 0 0 0 2.8 0l6.2-6.2a2 2 0 0 0 0-2.8L12.6 3.6A2 2 0 0 0 11.2 3H5a2 2 0 0 0-2 2Z" />
+    <circle cx="7.5" cy="7.5" r="1.2" />
+  </svg>
+);
+export const Close = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M6 6l12 12M18 6 6 18" />
+  </svg>
+);
 export const Trash = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />

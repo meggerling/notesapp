@@ -27,6 +27,7 @@ import * as I from "../icons";
 import { places, type Command, type CommandContext } from "./registry";
 import { tagScope } from "../tags";
 import { addTag, renameTag } from "../tagEdits";
+import { editorUi } from "../editorUi";
 import { addStarterTemplates, saveAsTemplate, templateName } from "../templates";
 import type { Scope } from "../Sidebar";
 
@@ -401,6 +402,20 @@ export const appCommands: Command[] = [
       const { changed, undo } = await addTag(ids(ctx), arg);
       if (!changed) return toast(ctx.targets.length > 1 ? `They’re all tagged #${arg} already` : `Tagged #${arg} already`);
       toast(changed > 1 ? `Tagged ${changed} notes #${arg}` : `Tagged #${arg}`, undo);
+    },
+  },
+  {
+    id: "note.addField",
+    title: "Add Field…",
+    name: "Add Field…",
+    group: "Note",
+    icon: I.Field,
+    keywords: "property owner status attribute select dropdown",
+    when: (ctx) => !!ctx.note && ctx.note.trashedAt === null && one(ctx) && ctx.targets[0].id === ctx.note.id,
+    run: (ctx) => {
+      if (!ctx.note) return;
+      ctx.app.open(ctx.note.id);
+      editorUi.set({ fieldPicker: { noteId: ctx.note.id, fieldId: null } });
     },
   },
   {

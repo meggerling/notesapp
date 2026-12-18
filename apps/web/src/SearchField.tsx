@@ -8,6 +8,7 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, t
 import { flushSync } from "react-dom";
 import type { LocalFolder } from "./db";
 import type { TagInfo } from "./tags";
+import type { FieldDef } from "@quill/shared";
 import { applySuggestion, clearRecentSearches, recentSearches, suggest, tokenize, type Suggestion } from "./search";
 import * as I from "./icons";
 
@@ -19,6 +20,8 @@ export function SearchField(props: {
   folders: LocalFolder[];
   /** The tags in use (for #tag and tag:). */
   tags: TagInfo[];
+  /** Fields (for owner:alice). */
+  fields?: FieldDef[];
   placeholder: string;
   label: string;
   enterKeyHint: "go" | "search";
@@ -28,6 +31,7 @@ export function SearchField(props: {
   children?: ReactNode;
 }) {
   const { value, folders, tags } = props;
+  const fields = props.fields ?? NO_FIELDS;
   const tagKeys = useMemo(() => tags.map((t) => t.key), [tags]);
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
@@ -38,10 +42,10 @@ export function SearchField(props: {
   const mirror = useRef<HTMLDivElement>(null);
   const listId = useId();
 
-  const tokens = useMemo(() => tokenize(value, folders, tagKeys), [value, folders, tagKeys]);
-  const hasOps = tokens.some((t) => t.kind === "op");
+  const tokens = useMemo(() => tokenize(value, folders, tagKeys, fields), [value, folders, tagKeys, fields]);
+  const hasOps = tokens.some((t) => t.kind !== "word");
 
-  const completion = focused && value ? suggest(value, caret, folders, tags) : null;
+  const completion = focused && value ? suggest(value, caret, folders, tags, fields) : null;
   const items: Suggestion[] = completion
     ? completion.items
     : focused && !value
@@ -182,11 +186,13 @@ export function SearchField(props: {
  * The search with its operators marked, character for character, to draw under the (see-through) field.
  * One that isn't known (a folder that doesn't exist) is underlined, unless it's still being typed.
  */
+const NO_FIELDS: FieldDef[] = [];
+
 function renderTokens(value: string, tokens: ReturnType<typeof tokenize>, caret: number): ReactNode[] {
   const out: ReactNode[] = [];
   let at = 0;
   for (const t of tokens) {
-    if (t.kind !== "op") continue;
+    if (t.kind === "word") continue;
     if (t.start > at) out.push(value.slice(at, t.start));
     out.push(
       <span key={t.start} className={"tok" + (t.valid || t.end === caret ? "" : " bad")}>

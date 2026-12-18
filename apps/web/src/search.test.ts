@@ -145,3 +145,39 @@ test("tags are suggested as #tag and tag:tag", () => {
   );
   assert.deepEqual(suggest("tag:t", 5, [], tags)?.items.map((s) => [s.label, s.hint]), [["tag:travel", "Tag · 1 note"]]);
 });
+
+test("fields: owner:alice, quoted values, any and none, and suggestions", () => {
+  const owner = {
+    id: "fo",
+    name: "Owner",
+    multi: false,
+    options: [
+      { id: "a", name: "Alice", color: null },
+      { id: "b", name: "Ann Lee", color: null },
+    ],
+    sortOrder: 0,
+    updatedAt: 0,
+    deleted: false,
+  };
+  const tag = { ...owner, id: "ft", name: "Tag", options: [{ id: "x", name: "work", color: null }] };
+  const fields = [owner, tag];
+  const alice = note("<p>launch plan</p>", { fields: { fo: ["a"] } });
+  const ann = note("<p>hire</p>", { fields: { fo: ["b"] } });
+  const nobody = note("<p>launch party</p>");
+  const gone = note("<p>old</p>", { fields: { fo: ["deleted-option"] } });
+  const all = [alice, ann, nobody, gone];
+  const found = (q: string) => all.filter(compileSearch(q, folders, [], fields).test).map((n) => n.id);
+  assert.deepEqual(found("owner:alice"), [alice.id]);
+  assert.deepEqual(found('OWNER:"ann lee"'), [ann.id]);
+  assert.deepEqual(found("owner:any"), [alice.id, ann.id]);
+  assert.deepEqual(found("owner:none"), [nobody.id, gone.id], "a deleted option isn't a value");
+  assert.deepEqual(found("launch owner:none"), [nobody.id]);
+  const [bad] = tokenize("owner:zed", folders, [], fields);
+  assert.equal(bad.kind === "field" && bad.valid, false, "an unknown value is marked");
+  assert.equal(tokenize("10:30", folders, [], fields)[0].kind, "word");
+  assert.equal(tokenize("tag:work", folders, [], fields)[0].kind, "op", "a built-in operator wins over a field's name");
+  assert.deepEqual(
+    suggest("owner:a", 7, [], [], fields)?.items.map((s) => s.text),
+    ["owner:Alice", 'owner:"Ann Lee"', "owner:any"],
+  );
+});

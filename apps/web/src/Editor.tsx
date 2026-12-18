@@ -9,6 +9,8 @@ import Typography from "@tiptap/extension-typography";
 import type { Slice } from "@tiptap/pm/model";
 import { ASSISTANT_NAMES, folderInk, htmlToMarkdown } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
+import { FieldsBar } from "./FieldsBar";
+import { useFields } from "./noteFields";
 import { justCreated, saveNoteBody, setOpenNoteSaver, setReminder } from "./actions";
 import { CURSOR } from "./templates";
 import * as I from "./icons";
@@ -97,6 +99,7 @@ const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month
 
 export function Editor({ note, folders, backLabel, reveal, searchTerm = null, linkedFrom = [], onBack }: Props) {
   const trashed = note.trashedAt !== null;
+  const fields = useFields();
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
   const flush = useRef<() => Promise<void> | void>(() => {});
@@ -425,6 +428,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
             <I.Bell width={14} height={14} /> {reminderSet ? "Remind me" : "Reminded"} {reminderFmt.format(remindAt)}
           </button>
         )}
+        <FieldsBar note={note} fields={fields} readOnly={trashed} />
         <EditorContent editor={editor} className={"note-editor" + (live ? " live" : "")} />
         <NoteFooter note={note} linkedFrom={linkedFrom} />
         {glow && (

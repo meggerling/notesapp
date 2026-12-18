@@ -43,6 +43,7 @@ import { MoveSheet } from "./MoveSheet";
 import { PaneResizer, usePaneWidths } from "./PaneResizer";
 import { SearchField } from "./SearchField";
 import { compileSearch, rememberSearch } from "./search";
+import { useFields } from "./noteFields";
 import { back as slideBack, edgeSwipe, screenChanged } from "./stack";
 import { byTouch, viewTransition } from "./motion";
 import { usePullToSync } from "./pullToSync";
@@ -164,12 +165,13 @@ export function App() {
   const smart = folder?.query ? folder : undefined;
   const place = folder && !folder.query ? folder : undefined;
   const tags = useMemo(() => tagList(allNotes), [allNotes]);
+  const fieldDefs = useFields();
   const tagKeys = useMemo(() => tags.map((t) => t.key), [tags]);
   const openTagKey = scopeTag(scope);
   const openTag = openTagKey === null ? null : (tags.find((t) => t.key === openTagKey) ?? null);
   const smartSearches = useMemo(
-    () => new Map(folders.filter((f) => f.query).map((f) => [f.id, compileSearch(f.query!, placeList, tagKeys)])),
-    [folders, placeList, tagKeys],
+    () => new Map(folders.filter((f) => f.query).map((f) => [f.id, compileSearch(f.query!, placeList, tagKeys, fieldDefs)])),
+    [folders, placeList, tagKeys, fieldDefs],
   );
 
   // Back from adding Google in Settings (signed in): say how it went, in Settings.
@@ -225,7 +227,7 @@ export function App() {
   }
 
   const q = query.trim();
-  const search = useMemo(() => compileSearch(q, placeList, tagKeys), [q, placeList, tagKeys]);
+  const search = useMemo(() => compileSearch(q, placeList, tagKeys, fieldDefs), [q, placeList, tagKeys, fieldDefs]);
   const terms = search.terms;
   // The scope toggle shows while searching a folder or a view (not Everything, the Trash or Flagged).
   const canSearchAll = !!q && scope !== "all" && scope !== "trash" && scope !== "flagged" && scope !== "templates";
@@ -852,6 +854,7 @@ export function App() {
             onChange={setQuery}
             folders={placeList}
             tags={tags}
+            fields={fieldDefs}
             enterKeyHint={canStart ? "go" : "search"}
             placeholder={scope === "trash" ? "Search the Trash" : scope === "flagged" ? "Search flagged items" : "Search or start a note"}
             label={scope === "trash" ? "Search the Trash" : "Search or start a note"}
@@ -983,6 +986,7 @@ export function App() {
               onSwipeAction={swipeAction}
               showFolder={!folder && scope !== "notes"}
               folders={folders}
+              fields={fieldDefs}
               seen={seen}
             />
           ) : (
