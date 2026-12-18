@@ -807,6 +807,54 @@ test("nesting: Tab and Shift-Tab, bullets under checkboxes, and the item menu", 
   await context.close();
 });
 
+test("a new item, or a sub-item, doesn't take the flag or highlight of the one above", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(
+      null,
+      `<h1>Plan</h1><ul data-type="taskList"><li data-type="taskItem" data-checked="false" data-priority="red"><p><mark>Signups</mark></p></li></ul><p>Notes</p>`,
+    );
+  });
+  await row(page, "Plan").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  await editor.locator("li p", { hasText: "Signups" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+
+  // Return, then Tab: a sub-item under the red, highlighted item, with neither.
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Company setup");
+  // Return again: a sibling sub-item, also plain.
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("CSV import");
+  const items = await editor.evaluate((root) =>
+    [...root.querySelectorAll("li")].map((li) => ({
+      text: li.querySelector("p").textContent,
+      flag: li.dataset.priority ?? null,
+      marked: !!li.querySelector(":scope > div > p mark, :scope > p mark"),
+    })),
+  );
+  assert.deepEqual(items, [
+    { text: "Signups", flag: "red", marked: true },
+    { text: "Company setup", flag: null, marked: false },
+    { text: "CSV import", flag: null, marked: false },
+  ]);
+
+  // Return at the start of a flagged item makes a new, plain item; the flagged one keeps its flag
+  // (and, flagged, stays on top).
+  await editor.locator("li p", { hasText: "Signups" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+  await page.keyboard.press("Enter");
+  const top = await editor.evaluate((root) =>
+    [...root.querySelector("ul").children].map((li) => [li.querySelector("p").textContent, li.dataset.priority ?? null]),
+  );
+  assert.deepEqual(top, [["Signups", "red"], ["", null]]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("on a phone: swipe to indent and outdent, long-press a checkbox to drag", async () => {
   const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await page.evaluate(async () => {

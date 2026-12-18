@@ -126,8 +126,9 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
         // A click puts the cursor in a link (its popover has Open); ⌘-click opens it.
         link: { openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https" },
       }),
-      // Its own ⇧⌘H would be Heading: ⇧⌘E (commands/editor.ts) instead.
-      Highlight.extend({ addKeyboardShortcuts: () => ({}) }),
+      // Its own ⇧⌘H would be Heading: ⇧⌘E (commands/editor.ts) instead. Return after highlighted
+      // text starts the next line or item plain: only what you highlight is highlighted.
+      Highlight.extend({ addKeyboardShortcuts: () => ({}), keepOnSplit: false }),
       // Smart punctuation: curly quotes, — and …, arrows. Not (c) → © and the like.
       Typography.configure({
         copyright: false,

@@ -953,7 +953,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
         attributes: {
           priority: {
             default: null,
-            keepOnSplit: true, // Enter after a red item makes another red item
+            keepOnSplit: false, // a new item from Enter (or a sub-item under it) starts unflagged
             parseHTML: (el) => {
               const v = el.getAttribute("data-priority");
               return (PRIORITIES as readonly string[]).includes(v ?? "") ? v : null;
