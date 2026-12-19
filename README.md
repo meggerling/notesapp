@@ -225,7 +225,7 @@ Then open the site and create your account.
 | `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants |
 | `PUBLISH_URL` | `PUBLIC_URL` | Where published notes are served (`/p/<token>`). Point a domain of their own at the same server (e.g. `https://pages.example.com`): that domain then serves pages only, and page links on the app's domain redirect there |
 | `REPORT_EMAIL` | unset | Shown as "Report this page" on published notes |
-| `LIVE_EDITING` | unset | `1` turns on live editing (Yjs, at `/collab`) and sharing with edit access. Experimental: see docs/yjs-spike.md. Devices keep live notes offline, so once on, keep it on (docs/sharing-plan.md §9c) |
+| `LIVE_EDITING` | unset | `1` turns on live editing (Yjs, at `/collab`), sharing with edit access and edit links. Experimental: see docs/yjs-spike.md. Devices keep live notes offline, so once on, keep it on (docs/sharing-plan.md §9c) |
 | `APNS_*` | unset | Push notifications; see [Reminders & push notifications](#reminders--push-notifications) |
 
 ## Tests

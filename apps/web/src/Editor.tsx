@@ -18,7 +18,7 @@ import { ensureNotificationPermission } from "./notifications";
 import { statsOf } from "./NoteList";
 import { Menu, confirmDialog, keyLabel as key, toast } from "./ui";
 import { ShareSheet } from "./ShareSheet";
-import { ownerName, sharedByMe, sharedWithMe, viewOnly } from "./db";
+import { editedTogether, ownerName, sharedByMe, sharedWithMe, viewOnly } from "./db";
 
 interface MenuState {
   pos: number;
@@ -52,12 +52,49 @@ const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month
  * any other note, or one whose first document can't be had, edits the note's HTML as before.
  */
 export function Editor(props: Props) {
-  const live = useLiveDoc(props.note.id, props.note.trashedAt === null && !props.note.deleted);
+  // Shared for editing makes the note live: the editor starts afresh when it first is (its HTML editor
+  // saves as it goes). Once live it stays live, so no restart when the last editor goes.
+  const [together, setTogether] = useState(() => editedTogether(props.note));
+  const nowTogether = editedTogether(props.note);
+  useEffect(() => {
+    if (nowTogether) setTogether(true);
+  }, [nowTogether]);
+  // The share sheet lives out here, so it stays open while the editor restarts (someone joins with
+  // the link while the owner watches).
+  const [sharing, setSharing] = useState(false);
+  return (
+    <>
+      <EditorFor key={together ? "together" : "alone"} {...props} together={together} onShare={() => setSharing(true)} />
+      {sharing && (
+        <ShareSheet
+          note={props.note}
+          onClose={() => setSharing(false)}
+          onLeft={() => {
+            setSharing(false);
+            props.onDeleted();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function EditorFor({ together, ...props }: Props & { together: boolean; onShare: () => void }) {
+  const live = useLiveDoc(props.note.id, props.note.trashedAt === null && !props.note.deleted, together);
   if (live.kind === "connecting") return <div className="editor editor-connecting" aria-busy="true" />;
   return <NoteEditor {...props} live={live.kind === "ready" ? live.doc : null} />;
 }
 
-function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, live: liveNote }: Props & { live: LiveDoc | null }) {
+function NoteEditor({
+  note,
+  folders,
+  backLabel,
+  reveal,
+  onBack,
+  onDeleted,
+  onShare,
+  live: liveNote,
+}: Props & { live: LiveDoc | null; onShare: () => void }) {
   const liveDoc: HocuspocusProvider | null = liveNote?.provider ?? null;
   // Changes made here that the server hasn't confirmed (offline, live).
   const unsent = useSyncExternalStore(
@@ -79,7 +116,6 @@ function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, live:
     };
   }, [liveDoc]);
   const readOnly = viewOnly(note) || liveReadOnly;
-  const [sharing, setSharing] = useState(false);
   const { token, sinkChecked } = useSyncExternalStore(settings.subscribe, settings.get);
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -261,7 +297,7 @@ function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, live:
             {token && (
               <button
                 className={"icon-btn" + (sharedByMe(note) || sharedWithMe(note) ? " active" : "")}
-                onClick={() => setSharing(true)}
+                onClick={onShare}
                 aria-haspopup="dialog"
                 aria-label={sharedWithMe(note) ? `Shared by ${ownerName(note)}` : sharedByMe(note) ? "Shared. Manage sharing" : "Share"}
                 title="Share"
@@ -316,9 +352,9 @@ function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, live:
       <div className="editor-scroll" ref={scrollRef}>
         {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}
         {!trashed && sharedWithMe(note) && (
-          <button className="shared-banner" onClick={() => setSharing(true)}>
+          <button className="shared-banner" onClick={onShare}>
             <I.People width={15} height={15} /> Shared with you by {ownerName(note)}
-            {readOnly ? " · View only" : ""}
+            {readOnly ? " · View only" : note.role === "editor" ? " · You can edit" : ""}
           </button>
         )}
         {remindAt && !trashed && (
@@ -340,16 +376,6 @@ function NoteEditor({ note, folders, backLabel, reveal, onBack, onDeleted, live:
           />
         )}
       </div>
-      {sharing && (
-        <ShareSheet
-          note={note}
-          onClose={() => setSharing(false)}
-          onLeft={() => {
-            setSharing(false);
-            onDeleted();
-          }}
-        />
-      )}
       {editor && !trashed && !readOnly && <FormatCapsule editor={editor} faded={typing} onFlagMenu={setMenu} />}
       {editor &&
         menu &&

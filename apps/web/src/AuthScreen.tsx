@@ -68,7 +68,7 @@ export function AuthScreen({ signedOut, onClose, invite }: Props) {
         return;
       }
       if (mode === "reset") await resetPassword(server, email, code, password);
-      else await signIn(mode, server, username, password, email, invite?.token);
+      else await signIn(mode, server, username, password, email, invite?.kind === "invite" ? invite.token : undefined);
       onClose?.();
     } catch (err) {
       setError(describeError(err));
@@ -134,9 +134,11 @@ export function AuthScreen({ signedOut, onClose, invite }: Props) {
             : mode === "reset"
               ? notice
               : invite && (mode === "login" || signup)
-                ? signup
-                  ? `${invite.from} shared a note with you. Create an account with ${invite.email} to open it, or sign in if you have one.`
-                  : `${invite.from} shared a note with you. Sign in to open it.`
+                ? invite.kind === "join"
+                  ? `${invite.from} invited you to edit a note with them. ${signup ? "Create a free account to open it, or sign in if you have one." : "Sign in to open it."}`
+                  : signup
+                    ? `${invite.from} shared a note with you. Create an account with ${invite.email} to open it, or sign in if you have one.`
+                    : `${invite.from} shared a note with you. Sign in to open it.`
                 : signedOut
                 ? "You've been signed out. Sign in again to keep syncing. Notes on this device are safe."
                 : signup

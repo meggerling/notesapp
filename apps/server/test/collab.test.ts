@@ -214,6 +214,38 @@ describe("live editing", () => {
     jos.close();
   });
 
+  test("the role menu and the edit link: someone who joins with the link edits live; made a viewer while open, their edits stop", async () => {
+    const kay = await person("kay.live");
+    const lou = await person("lou.live");
+    const n = await newNote(kay);
+    const token = (await call("POST", `/api/notes/${n.id}/edit-link`, {}, kay.token)).body.editLink.url.split("/join/")[1];
+    assert.equal((await call("POST", `/api/links/${token}/join`, {}, lou.token)).status, 200);
+
+    const owner = await connect(n.id, kay.token);
+    const lous = await connect(n.id, lou.token);
+    assert.equal(lous.provider.authorizedScope, "read-write");
+    typeAfter(lous.doc, "milk", " (lou)");
+    await until("lou's edit", () => owner.html().includes("(lou)"));
+
+    // The owner's role menu: Lou's connection closes and comes back read-only.
+    assert.equal((await call("PATCH", `/api/notes/${n.id}/members/${lou.id}`, { role: "viewer" }, kay.token)).status, 200);
+    typeAfter(lous.doc, "bread", " STALE");
+    await until("reconnected read-only", () => lous.provider.authorizedScope === "readonly");
+    typeAfter(owner.doc, "bread", " (kay)");
+    await until("the owner's edit reaches Lou", () => lous.html().includes("(kay)"));
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(!owner.html().includes("STALE"), owner.html());
+
+    // And back: editing again.
+    await call("PATCH", `/api/notes/${n.id}/members/${lou.id}`, { role: "editor" }, kay.token);
+    // A viewer's editor sends nothing: the server closes the connection itself when the role changes.
+    await until("reconnected read-write", () => lous.provider.authorizedScope === "read-write");
+    typeAfter(lous.doc, "kay)", " (lou again)");
+    await until("lou's edit again", () => owner.html().includes("(lou again)"));
+    owner.close();
+    lous.close();
+  });
+
   test("the server converts a note once, however many people open it at the same moment", async () => {
     const hal = await person("hal.live");
     const n = await newNote(hal);

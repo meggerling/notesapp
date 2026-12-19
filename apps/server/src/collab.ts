@@ -100,6 +100,16 @@ export function createCollab({ db, sessionTtlMs, debounce = 1500, maxDebounce = 
     const live = hocuspocus.documents.get(noteId);
     if (live) Y.applyUpdate(live, change, { source: "local" });
   }
+  // The owner changed someone's role or removed them: close that person's connections to the note now,
+  // rather than when they next send something (a viewer sends nothing). They reconnect with what they
+  // have now, and the app syncs on this close code to pick up the new role.
+  db.onAccessChanged = (noteId, userId) => {
+    setTimeout(() => {
+      for (const c of hocuspocus.documents.get(noteId)?.getConnections() ?? []) {
+        if (c.context?.userId === userId && db.roleOf(noteId, userId) !== c.context.role) c.webSocket.close(4403, "access changed");
+      }
+    }, 0); // after the change is committed
+  };
   db.onBodyWritten = (noteId, html) => {
     void applyBody(noteId, html).catch((e) => console.error(`Live editing: couldn't merge a synced edit into ${noteId}:`, e));
   };

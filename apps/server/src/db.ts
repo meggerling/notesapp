@@ -96,6 +96,8 @@ export class NotesDB {
    * (Yjs, collab.ts) takes the change into its document too.
    */
   onBodyWritten?: (noteId: string, body: string, userId: string) => void;
+  /** Someone's access to a note changed (role changed, removed, left): live editing closes their connection. */
+  onAccessChanged?: (noteId: string, userId: string) => void;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -769,6 +771,7 @@ export class NotesDB {
     this.db.prepare("UPDATE note_members SET removed = 1, seq = ? WHERE note_id = ? AND user_id = ?").run(this.nextSeq(), noteId, userId);
     this.db.prepare("DELETE FROM note_user_state WHERE note_id = ? AND user_id = ?").run(noteId, userId);
     this.touchNote(noteId);
+    this.onAccessChanged?.(noteId, userId);
     this.onChange?.(userId, origin, []);
     this.notify(this.activeMembers(noteId), null, []); // the member list changed
   }
@@ -795,7 +798,7 @@ export class NotesDB {
     this.tx(() => this.addMemberInTx(noteId, userId, role, addedBy));
   }
 
-  private addMemberInTx(noteId: string, userId: string, role: Exclude<NoteRole, "owner">, addedBy: string | null) {
+  private addMemberInTx(noteId: string, userId: string, role: Exclude<NoteRole, "owner">, addedBy: string | null, viaLink = false) {
     {
       const note = this.db.prepare("SELECT deleted FROM notes WHERE id = ?").get(noteId) as any;
       if (!note || note.deleted) throw new Error("No such note");
@@ -805,9 +808,11 @@ export class NotesDB {
       this.db
         .prepare(
           `INSERT INTO note_members (note_id, user_id, role, added_by, created_at, removed, seq) VALUES (?, ?, ?, ?, ?, 0, ?)
-           ON CONFLICT(note_id, user_id) DO UPDATE SET role = excluded.role, removed = 0, seq = excluded.seq`,
+           ON CONFLICT(note_id, user_id) DO UPDATE SET role = excluded.role, removed = 0, kicked = 0, seq = excluded.seq`,
         )
         .run(noteId, userId, role, addedBy, Date.now(), this.nextSeq());
+      if (viaLink) this.db.prepare("UPDATE note_members SET joined_by_link = 1 WHERE note_id = ? AND user_id = ?").run(noteId, userId);
+      if (cur && cur.role !== role) this.onAccessChanged?.(noteId, userId);
       this.db
         .prepare(
           `INSERT OR IGNORE INTO note_user_state (note_id, user_id, folder_id, pinned, trashed_at, updated_at, seq)
@@ -819,13 +824,77 @@ export class NotesDB {
     }
   }
 
-  /** Takes a member's access away. The owner can't be removed. */
-  removeMember(noteId: string, userId: string) {
+  /**
+   * Takes a member's access away. The owner can't be removed. `kicked` (the owner removed them, rather
+   * than they left) keeps them from joining again with the note's edit link.
+   */
+  removeMember(noteId: string, userId: string, kicked = false) {
     this.tx(() => {
       const cur = this.db.prepare("SELECT role FROM note_members WHERE note_id = ? AND user_id = ? AND removed = 0").get(noteId, userId) as any;
       if (!cur) return;
       if (cur.role === "owner") throw new Error("The owner can't be removed");
+      if (kicked) this.db.prepare("UPDATE note_members SET kicked = 1 WHERE note_id = ? AND user_id = ?").run(noteId, userId);
       this.leave(noteId, userId);
+    });
+  }
+
+  /** Members who joined with the note's edit link (the share sheet says so). */
+  joinedByLink(noteId: string): Set<string> {
+    return new Set(
+      (this.db.prepare("SELECT user_id FROM note_members WHERE note_id = ? AND removed = 0 AND joined_by_link = 1").all(noteId) as any[]).map(
+        (r) => r.user_id as string,
+      ),
+    );
+  }
+
+  // ---- edit links -------------------------------------------------------------
+
+  /** The note's edit link, if it has one turned on. */
+  editLink(noteId: string): { token: string; createdAt: number } | undefined {
+    const r = this.db.prepare("SELECT token, created_at FROM share_links WHERE note_id = ? AND kind = 'edit' AND revoked_at IS NULL").get(noteId) as any;
+    return r ? { token: r.token, createdAt: r.created_at } : undefined;
+  }
+
+  /** Turns on an edit link at `token`, unless the note has one already (then that one is kept). */
+  makeEditLink(noteId: string, userId: string, token: string): { token: string; createdAt: number } {
+    return this.tx(() => {
+      const live = this.editLink(noteId);
+      if (live) return live;
+      const now = Date.now();
+      this.db
+        .prepare("INSERT INTO share_links (token, note_id, kind, created_by, created_at) VALUES (?, ?, 'edit', ?, ?)")
+        .run(token, noteId, userId, now);
+      return { token, createdAt: now };
+    });
+  }
+
+  /** Turns the edit link off for good; a new one has a new token. People who joined keep access. */
+  revokeEditLink(noteId: string) {
+    this.db.prepare("UPDATE share_links SET revoked_at = ? WHERE note_id = ? AND kind = 'edit' AND revoked_at IS NULL").run(Date.now(), noteId);
+  }
+
+  /** The note a live edit link opens, and who made it. Nothing for a deleted note or a revoked link. */
+  editLinkByToken(token: string): { noteId: string; createdBy: string | null } | undefined {
+    const r = this.db
+      .prepare(
+        `SELECT l.note_id, l.created_by FROM share_links l JOIN notes n ON n.id = l.note_id
+         WHERE l.token = ? AND l.kind = 'edit' AND l.revoked_at IS NULL AND n.deleted = 0`,
+      )
+      .get(token) as any;
+    return r ? { noteId: r.note_id, createdBy: r.created_by ?? null } : undefined;
+  }
+
+  /**
+   * Joins a note with its edit link: added as an editor, or a viewer made one. The owner and editors
+   * stay as they are. Refused (false) for someone the owner removed.
+   */
+  joinWithLink(noteId: string, userId: string, addedBy: string | null): boolean {
+    return this.tx(() => {
+      const row = this.db.prepare("SELECT role, removed, kicked FROM note_members WHERE note_id = ? AND user_id = ?").get(noteId, userId) as any;
+      if (row && !row.removed && row.role !== "viewer") return true;
+      if (row?.kicked) return false;
+      this.addMemberInTx(noteId, userId, "editor", addedBy, !row || row.removed);
+      return true;
     });
   }
 

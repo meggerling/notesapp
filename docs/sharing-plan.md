@@ -406,7 +406,46 @@ sends what changed when the connection comes back, whether or not the note is op
   live editing back means keeping `/collab` running (or a client update that sends unsent documents
   as HTML). Not checked on iOS or the Mac app.
 
-Next in phase B: role changes and edit links in the UI, version history, migrating existing notes.
+## 9d. Phase B: editors, role changes and edit links
+
+Done, behind `LIVE_EDITING=1` like the rest of phase B (the server's `editSharing`).
+
+| Route | Who | What |
+|---|---|---|
+| `PATCH /api/notes/:id/members/:userId` `{ role }` | owner | Make someone an editor or a viewer |
+| `POST` / `DELETE /api/notes/:id/edit-link` | owner | Turn the note's edit link on (keeping the one it has) or off |
+| `GET /api/links/:token` | anyone with the link | Who made it (not the note: a link can be passed on) |
+| `POST /api/links/:token/join` | signed in | Join as an editor; a viewer becomes one; owner and editors unchanged |
+
+- **Share sheet:** "Can view" / "Can edit" when adding people and on each person (owner only); an
+  "Edit link" section to create, copy and turn off the link; people who came in with it are marked
+  "joined with the link". The sheet updates when someone joins or leaves while it's open.
+- **Opening `#/join/<token>`** works like an invite link: signed out, the sign-in screen says who
+  invited you to edit, and the link waits through sign-up or sign-in.
+- **Removed means removed:** someone the owner removes can't simply come back with the same link
+  (migration 5, `note_members.kicked`); sharing with them directly lets them back. Leaving isn't removal.
+  Turning the link off keeps everyone who joined; a new link is a new token.
+- **A note anyone besides the owner can edit is always live**, on every device, whatever the device's
+  `quill.liveEditing` setting (db.ts `editedTogether`): editing its HTML from two accounts would make
+  conflicted copies. Only a server with live editing lets the owner give edit access, so that's safe.
+  An open note switches to live the moment it becomes shared for editing, and stays live.
+- **Role changes reach open notes at once:** the server closes that person's live connection (4403)
+  when their access changes, rather than when they next send something (a viewer sends nothing), and
+  the app syncs on that close, so read-only and the banner ("· You can edit" / "· View only") follow
+  in a second or two instead of at the next 30-second sync.
+- **The token is stored as is**, like publish links, so the owner can copy it again. It grants edit
+  access to anyone signed in; turning it off is the remedy. Joining is limited to 50 notes a day per
+  account, and a note's 50-person limit applies.
+- **Tests:** `sharing-api.test.ts` (roles, links, removal, turned off, deleted note, edit sharing off)
+  and `collab.test.ts` (someone who joined with the link edits live; made a viewer while connected,
+  their edits stop; made an editor again, they edit). Checked in two browsers: link sign-up, both
+  sides live without the device setting, role menu both ways with the note open, removal and the
+  link refusing them.
+- **Not done:** pending email invites keep the role they were sent with (withdraw and invite again);
+  "can editors re-share" (§10 decision 6) stays owner-only; the iOS and Mac apps weren't checked
+  (they don't open `#/join` links yet, §6.4, so people join on the web first).
+
+Next in phase B: version history, migrating existing notes, presence (avatars of who's in the note).
 
 ## 10. Decisions for you
 

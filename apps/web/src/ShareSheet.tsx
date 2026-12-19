@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { noteTitle } from "@quill/shared";
+import type { NoteRole } from "@quill/shared";
 import type { LocalNote } from "./db";
 import { describeError } from "./account";
 import { settings } from "./settings";
@@ -11,16 +12,19 @@ import {
   leaveNote,
   loadPublish,
   loadSharing,
+  makeEditLink,
   publishNote,
   removeMember,
+  setMemberRole,
   shareNote,
+  stopEditLink,
   unpublishNote,
   withdrawInvite,
 } from "./sharing";
 
 /**
- * Who a note is shared with. The owner invites people by email or username and removes them;
- * anyone else sees the members and can leave.
+ * Who a note is shared with. The owner invites people by email or username, chooses whether each can
+ * edit, removes them, and turns on an edit link; anyone else sees the members and can leave.
  */
 export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose: () => void; onLeft: () => void }) {
   const me = useSyncExternalStore(settings.subscribe, settings.get).userId;
@@ -28,10 +32,13 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
   const [pub, setPub] = useState<PublishInfo | null>(null);
   const [loadError, setLoadError] = useState("");
   const [to, setTo] = useState("");
+  const [role, setRole] = useState<NoteRole>("viewer");
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const title = noteTitle(note.body);
 
+  // Loaded again when sync brings a change to who has access (someone joined with the link, left).
+  const membersKey = note.members?.map((m) => `${m.userId}:${m.role}`).join() ?? "";
   useEffect(() => {
     loadSharing(note.id).then(
       (i) => {
@@ -40,7 +47,7 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
       },
       (e) => setLoadError(describeError(e)),
     );
-  }, [note.id]);
+  }, [note.id, membersKey]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -61,6 +68,8 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
   };
 
   const owner = info?.role === "owner";
+  /** The server offers edit access (live editing is on there). */
+  const canShareEdit = !!info?.shareRoles.includes("editor");
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
@@ -82,7 +91,7 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
             onSubmit={(e) => {
               e.preventDefault();
               void run(async () => {
-                const res = await shareNote(note.id, to.trim());
+                const res = await shareNote(note.id, to.trim(), canShareEdit ? role : "viewer");
                 setInfo(res);
                 setTo("");
                 setStatus({
@@ -108,12 +117,15 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
                   onChange={(e) => setTo(e.target.value)}
                   autoFocus
                 />
+                {canShareEdit && (
+                  <RoleSelect value={role} onChange={setRole} label="Access for the people you add" disabled={busy} />
+                )}
                 <button className="primary-btn small" disabled={busy || !to.trim()}>
                   {busy ? "Sharing…" : "Share"}
                 </button>
               </div>
             </label>
-            <p className="notice">People you add can read this note. Shared editing is coming.</p>
+            {!canShareEdit && <p className="notice">People you add can read this note. Shared editing is coming.</p>}
           </form>
         )}
         {status && <p className={status.ok ? "success" : "error"}>{status.text}</p>}
@@ -130,14 +142,36 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
                   <span className="member-name">
                     {m.name}
                     {m.userId === me && <span className="muted"> (you)</span>}
+                    {m.joinedByLink && <span className="muted member-via"> · joined with the link</span>}
                   </span>
-                  <span className="muted member-role">{ROLE_LABEL[m.role]}</span>
+                  {owner && m.role !== "owner" && (canShareEdit || m.role === "editor") ? (
+                    <RoleSelect
+                      value={m.role}
+                      label={`What ${m.name} can do`}
+                      disabled={busy}
+                      onChange={(r) => void run(async () => setInfo(await setMemberRole(note.id, m.userId, r)))}
+                    />
+                  ) : (
+                    <span className="muted member-role">{ROLE_LABEL[m.role]}</span>
+                  )}
                   {owner && m.role !== "owner" && (
                     <button
                       className="text-btn danger"
                       disabled={busy}
                       aria-label={`Remove ${m.name}`}
-                      onClick={() => void run(async () => setInfo(await removeMember(note.id, m.userId)))}
+                      onClick={async () => {
+                        // With the edit link on they can't simply come back with it: say so.
+                        if (info.editLink && m.joinedByLink) {
+                          const ok = await confirmDialog({
+                            title: `Remove ${m.name}?`,
+                            message: "The note will be removed from their devices. They won't be able to join again with the edit link; you can still share with them directly.",
+                            confirmLabel: "Remove",
+                            destructive: true,
+                          });
+                          if (!ok) return;
+                        }
+                        void run(async () => setInfo(await removeMember(note.id, m.userId)));
+                      }}
                     >
                       Remove
                     </button>
@@ -162,8 +196,14 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
                 </li>
               ))}
             </ul>
-            {info.members.length < 2 && !info.invites.length && !pub?.published && <p className="muted">Only you can see this note.</p>}
+            {info.members.length < 2 && !info.invites.length && !pub?.published && !info.editLink && (
+              <p className="muted">Only you can see this note.</p>
+            )}
           </section>
+        )}
+
+        {info && owner && info.editLink !== undefined && (
+          <EditLinkSection noteId={note.id} link={info.editLink} setInfo={setInfo} busy={busy} run={run} />
         )}
 
         {info && owner && pub && <PublishSection noteId={note.id} pub={pub} setPub={setPub} busy={busy} run={run} />}
@@ -197,6 +237,87 @@ export function ShareSheet({ note, onClose, onLeft }: { note: LocalNote; onClose
   );
 }
 
+/** "Can view" / "Can edit", as a small menu. */
+function RoleSelect({ value, onChange, label, disabled }: { value: NoteRole; onChange: (r: NoteRole) => void; label: string; disabled?: boolean }) {
+  return (
+    <select className="role-select" value={value} aria-label={label} disabled={disabled} onChange={(e) => onChange(e.target.value as NoteRole)}>
+      <option value="viewer">{ROLE_LABEL.viewer}</option>
+      <option value="editor">{ROLE_LABEL.editor}</option>
+    </select>
+  );
+}
+
+/** Copies a link, or leaves it selected in its field when the clipboard isn't available. */
+function useCopy() {
+  const input = useRef<HTMLInputElement>(null);
+  const copy = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("Link copied");
+    } catch {
+      input.current?.select(); // no clipboard access: leave it selected to copy by hand
+    }
+  };
+  return { input, copy };
+}
+
+/** The owner's edit link: anyone who opens it and signs in can edit the note. */
+function EditLinkSection({
+  noteId,
+  link,
+  setInfo,
+  busy,
+  run,
+}: {
+  noteId: string;
+  link: SharingInfo["editLink"];
+  setInfo: (i: SharingInfo) => void;
+  busy: boolean;
+  run: (fn: () => Promise<void>) => Promise<void>;
+}) {
+  const { input, copy } = useCopy();
+  return (
+    <section className="sheet-section publish-section">
+      <h3>Edit link</h3>
+      {link ? (
+        <>
+          <p>Anyone with this link can sign in and edit the note. They'll appear under People with access.</p>
+          <div className="code-row publish-link">
+            <input readOnly value={link.url} aria-label="Edit link" ref={input} onFocus={(e) => e.currentTarget.select()} />
+            <button className="primary-btn small" onClick={() => void copy(link.url)}>
+              Copy
+            </button>
+          </div>
+          <p className="muted publish-meta">
+            <button
+              className="text-btn danger"
+              disabled={busy}
+              onClick={async () => {
+                const ok = await confirmDialog({
+                  title: "Turn off the edit link?",
+                  message: "No one new can join with it. People who already joined keep access until you remove them. A new link would be a different one.",
+                  confirmLabel: "Turn Off",
+                  destructive: true,
+                });
+                if (ok) void run(async () => setInfo(await stopEditLink(noteId)));
+              }}
+            >
+              Turn off link
+            </button>
+          </p>
+        </>
+      ) : (
+        <>
+          <p>Make a link that lets anyone who has it edit this note, once they sign in. Handy for a group chat.</p>
+          <button className="primary-btn small" disabled={busy} onClick={() => void run(async () => setInfo(await makeEditLink(noteId)))}>
+            Create edit link
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** The owner's "Publish to web": a read-only page anyone with the link can open. */
 function PublishSection({
   noteId,
@@ -212,15 +333,7 @@ function PublishSection({
   run: (fn: () => Promise<void>) => Promise<void>;
 }) {
   const page = pub.published;
-  const input = useRef<HTMLInputElement>(null);
-  const copy = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      toast("Link copied");
-    } catch {
-      input.current?.select(); // no clipboard access: leave it selected to copy by hand
-    }
-  };
+  const { input, copy } = useCopy();
 
   return (
     <section className="sheet-section publish-section">

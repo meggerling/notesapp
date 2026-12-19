@@ -120,6 +120,19 @@ export const MIGRATIONS: Migration[] = [
       db.exec("ALTER TABLE notes ADD COLUMN ydoc BLOB");
     },
   },
+  {
+    version: 5,
+    name: "edit links: who joined with one, and who the owner removed",
+    up(db) {
+      // An edit link (share_links kind 'edit') lets anyone signed in join as an editor. joined_by_link
+      // tells the owner who came in that way; kicked stops someone the owner removed from simply
+      // joining again with the same link (sharing with them directly clears it).
+      db.exec(`
+        ALTER TABLE note_members ADD COLUMN joined_by_link INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE note_members ADD COLUMN kicked INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
 ];
 
 /** Applies the migrations this database hasn't had yet. */

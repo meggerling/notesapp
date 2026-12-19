@@ -80,15 +80,16 @@ export function App() {
     return () => window.removeEventListener("hashchange", open);
   }, []);
 
-  // Invite emails link to  https://server/#/invite/<token>. Signed in, the note opens; otherwise the
-  // sign-in screen says who shared it, and the token waits through sign-up or sign-in.
+  // Invite emails link to  https://server/#/invite/<token>, and edit links to  #/join/<token>. Signed in,
+  // the note opens; otherwise the sign-in screen says who shared it, and the token waits through
+  // sign-up or sign-in.
   const [invite, setInvite] = useState<InvitePreview | null>(null);
   const [inviteLinks, setInviteLinks] = useState(0);
   useEffect(() => {
     const take = () => {
-      const m = location.hash.match(/^#\/invite\/([\w-]+)/);
+      const m = location.hash.match(/^#\/(invite|join)\/([\w-]+)/);
       if (!m) return;
-      pendingInvite.set(m[1]);
+      pendingInvite.set(m[1] as "invite" | "join", m[2]);
       history.replaceState(null, "", location.pathname);
       setInviteLinks((n) => n + 1);
     };
@@ -97,8 +98,8 @@ export function App() {
     return () => window.removeEventListener("hashchange", take);
   }, []);
   useEffect(() => {
-    const token = pendingInvite.get();
-    if (!token) return;
+    const link = pendingInvite.get();
+    if (!link) return;
     let alive = true;
     const failed = (e: unknown) => {
       if (!alive || e instanceof NetworkError) return; // offline: try again next time
@@ -108,17 +109,17 @@ export function App() {
     };
     if (account.token) {
       setInvite(null);
-      acceptInvite(token).then((noteId) => {
+      acceptInvite(link.kind, link.token).then((noteId) => {
         pendingInvite.clear();
         if (!alive) return;
         setScope("all");
         setQuery("");
         setSelectedId(noteId);
         setView("note");
-        toast("The shared note is in your notes now");
+        toast(link.kind === "join" ? "You can edit this note now" : "The shared note is in your notes now");
       }, failed);
     } else {
-      previewInvite(token, settings.get().serverUrl).then((p) => {
+      previewInvite(link.kind, link.token, settings.get().serverUrl).then((p) => {
         if (!alive) return;
         setInvite(p);
         setShowAuth(true);

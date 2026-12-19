@@ -3,13 +3,14 @@
 //
 // A note opened live once on this device stays live here: it opens at once from what's stored, edits
 // offline, and sends its changes when the connection comes back. Opening a note live for the first time
-// needs the connection (the first document always comes from the server) and, for now, turning it on
-// for this device:
+// needs the connection (the first document always comes from the server), and either a note someone
+// besides the owner can edit (db.ts editedTogether) or, for any other note, turning it on for this
+// device:
 //   localStorage.setItem("quill.liveEditing", "1")
-// Without either, the editor edits the note's HTML as before.
+// Otherwise the editor edits the note's HTML as before.
 import { useEffect, useState } from "react";
 import type { LiveDoc } from "./liveDoc";
-import { acquire, loadLocalDocIds, mayHaveLocalDoc, release, sendPendingDocs } from "./localDocs";
+import { acquire, loadLocalDocIds, mayHaveLocalDoc, onAccessChanged, release, sendPendingDocs } from "./localDocs";
 import { db } from "./db";
 import { settings } from "./settings";
 import { syncNow, syncStatus } from "./sync";
@@ -35,11 +36,15 @@ export function colorFor(id: string) {
   return COLORS[h % COLORS.length];
 }
 
-/** The note's live document, if it has one or can get one. Once per mounted editor. */
-export function useLiveDoc(noteId: string, wanted: boolean): LiveState {
+/**
+ * The note's live document, if it has one or can get one. Once per mounted editor. `together`: the note
+ * is shared for editing, so it goes live whether or not this device has live editing turned on.
+ */
+export function useLiveDoc(noteId: string, wanted: boolean, together = false): LiveState {
+  const allowed = () => together || liveEditingOn();
   const [state, setState] = useState<LiveState>(() =>
     // Decided at once when this device has no document for the note and won't get one: no blank frame.
-    wanted && settings.get().token && (liveEditingOn() || mayHaveLocalDoc(noteId) !== false) ? { kind: "connecting" } : { kind: "off" },
+    wanted && settings.get().token && (allowed() || mayHaveLocalDoc(noteId) !== false) ? { kind: "connecting" } : { kind: "off" },
   );
 
   useEffect(() => {
@@ -56,7 +61,7 @@ export function useLiveDoc(noteId: string, wanted: boolean): LiveState {
       const stored = await db.ydocs.get(noteId).catch(() => undefined);
       if (cancelled) return;
       if (!stored) {
-        if (!liveEditingOn()) return off();
+        if (!allowed()) return off();
         if (!navigator.onLine) return off("offline");
         // The server only knows notes it has: upload one just written on this device first.
         await syncNow();
@@ -100,6 +105,7 @@ export function useLiveDoc(noteId: string, wanted: boolean): LiveState {
 /** After each sync, send what live notes that aren't open got while offline. */
 export function startLiveDocs() {
   void loadLocalDocIds().catch(() => {});
+  onAccessChanged(() => void syncNow());
   syncStatus.subscribe(() => {
     if (syncStatus.get().kind === "synced") void sendPendingDocs();
   });

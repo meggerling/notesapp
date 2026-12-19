@@ -108,6 +108,8 @@ export interface NoteMember {
   /** Display name, or the username when none is set. */
   name: string;
   role: NoteRole;
+  /** Joined with the note's edit link (only in what the owner's share sheet gets). */
+  joinedByLink?: boolean;
 }
 
 /**

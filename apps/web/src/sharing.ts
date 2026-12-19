@@ -11,6 +11,8 @@ export interface SharingInfo {
   invites: { id: string; email: string; role: NoteRole; expiresAt: number }[];
   /** Roles the owner can share with; empty for everyone else. */
   shareRoles: NoteRole[];
+  /** The owner's edit link (null when off). Absent where the server doesn't offer edit sharing. */
+  editLink?: { url: string; createdAt: number } | null;
 }
 
 /** Uploads the note first, so a note just written on this device can be shared straight away. */
@@ -32,6 +34,16 @@ export async function removeMember(noteId: string, userId: string): Promise<Shar
   return res;
 }
 
+/** The owner makes someone an editor or a viewer. */
+export async function setMemberRole(noteId: string, userId: string, role: NoteRole): Promise<SharingInfo> {
+  const res = await api<SharingInfo>(`/api/notes/${noteId}/members/${userId}`, { method: "PATCH", body: { role } });
+  void syncNow();
+  return res;
+}
+
+export const makeEditLink = (noteId: string) => api<SharingInfo>(`/api/notes/${noteId}/edit-link`, { body: {} });
+export const stopEditLink = (noteId: string) => api<SharingInfo>(`/api/notes/${noteId}/edit-link`, { method: "DELETE" });
+
 export async function withdrawInvite(noteId: string, inviteId: string): Promise<SharingInfo> {
   return api<SharingInfo>(`/api/notes/${noteId}/invites/${inviteId}`, { method: "DELETE" });
 }
@@ -44,34 +56,43 @@ export async function leaveNote(noteId: string, myId: string) {
 }
 
 /**
- * An invite link (#/invite/<token>) waiting to be accepted: kept through sign-in or sign-up, and
- * on a reload, until it's accepted or turns out not to work.
+ * A link waiting to be used: an emailed invite (#/invite/<token>) or an edit link (#/join/<token>).
+ * Kept through sign-in or sign-up, and on a reload, until it's used or turns out not to work.
  */
+export type LinkKind = "invite" | "join";
 const PENDING = "pendingInvite";
 export const pendingInvite = {
-  get: () => localStorage.getItem(PENDING),
-  set: (token: string) => localStorage.setItem(PENDING, token),
+  get: (): { kind: LinkKind; token: string } | null => {
+    const v = localStorage.getItem(PENDING);
+    if (!v) return null;
+    const [kind, token] = v.includes(":") ? v.split(":", 2) : ["invite", v]; // older builds kept the bare token
+    return { kind: kind as LinkKind, token };
+  },
+  set: (kind: LinkKind, token: string) => localStorage.setItem(PENDING, `${kind}:${token}`),
   clear: () => localStorage.removeItem(PENDING),
 };
 
 export interface InvitePreview {
+  kind: LinkKind;
   token: string;
   /** Who shared the note. */
   from: string;
-  /** The address the invite was sent to. */
-  email: string;
+  /** The address an emailed invite was sent to (none for an edit link). */
+  email?: string;
 }
 
-/** Who an invite is from and where it was sent; works signed out. */
-export async function previewInvite(token: string, serverUrl: string): Promise<InvitePreview> {
+/** Who a link is from (and for an invite, where it was sent); works signed out. */
+export async function previewInvite(kind: LinkKind, token: string, serverUrl: string): Promise<InvitePreview> {
   const base = serverUrl.trim().replace(/\/$/, "");
-  const r = await api<{ from: string; email: string }>(`/api/invites/${encodeURIComponent(token)}`, { base, token: "" });
-  return { token, ...r };
+  const path = kind === "join" ? "links" : "invites";
+  const r = await api<{ from: string; email?: string }>(`/api/${path}/${encodeURIComponent(token)}`, { base, token: "" });
+  return { kind, token, ...r };
 }
 
-/** Accepts an emailed invite (#/invite/<token>). Returns the note to open. */
-export async function acceptInvite(token: string): Promise<string> {
-  const { noteId } = await api<{ noteId: string }>(`/api/invites/${encodeURIComponent(token)}/accept`, { body: {} });
+/** Accepts an emailed invite, or joins with an edit link. Returns the note to open. */
+export async function acceptInvite(kind: LinkKind, token: string): Promise<string> {
+  const path = kind === "join" ? `links/${encodeURIComponent(token)}/join` : `invites/${encodeURIComponent(token)}/accept`;
+  const { noteId } = await api<{ noteId: string }>(`/api/${path}`, { body: {} });
   await syncNow();
   return noteId;
 }

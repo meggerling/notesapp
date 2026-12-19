@@ -238,3 +238,130 @@ test("with edit sharing on, the owner can share with edit access", async () => {
     t.server.close();
   }
 });
+
+describe("role changes and edit links (edit sharing on)", () => {
+  let t: Awaited<ReturnType<typeof start>>;
+  before(async () => (t = await start({ editSharing: true })));
+  after(() => t.server.close());
+
+  test("the owner makes a viewer an editor and back; no one else can, and the owner stays the owner", async () => {
+    const own = await t.person("rc.owner");
+    const ed = await t.person("rc.member");
+    const n = await t.newNote(own);
+    await t.call("POST", `/api/notes/${n.id}/sharing`, { to: "rc.member" }, own.token);
+    const up = await t.call("PATCH", `/api/notes/${n.id}/members/${ed.id}`, { role: "editor" }, own.token);
+    assert.equal(up.status, 200);
+    assert.equal(up.body.members.find((m: any) => m.userId === ed.id).role, "editor");
+    assert.equal((await t.notesOf(ed))[0].role, "editor");
+
+    assert.equal((await t.call("PATCH", `/api/notes/${n.id}/members/${own.id}`, { role: "viewer" }, ed.token)).status, 403);
+    assert.equal((await t.call("PATCH", `/api/notes/${n.id}/members/${own.id}`, { role: "viewer" }, own.token)).status, 400);
+    assert.equal((await t.call("PATCH", `/api/notes/${n.id}/members/${ed.id}`, { role: "owner" }, own.token)).status, 400);
+    const stranger = await t.person("rc.stranger");
+    assert.equal((await t.call("PATCH", `/api/notes/${n.id}/members/${stranger.id}`, { role: "editor" }, own.token)).status, 404);
+
+    await t.call("PATCH", `/api/notes/${n.id}/members/${ed.id}`, { role: "viewer" }, own.token);
+    assert.equal((await t.notesOf(ed))[0].role, "viewer");
+    // The text stays theirs to read; pushing an edit as a viewer changes nothing.
+    assert.equal((await t.notesOf(ed))[0].body, n.body);
+  });
+
+  test("an edit link: anyone signed in joins as an editor; the owner sees who and can turn it off", async () => {
+    const own = await t.person("el.owner");
+    const n = await t.newNote(own, "Trip");
+    const off = await t.call("GET", `/api/notes/${n.id}/sharing`, undefined, own.token);
+    assert.equal(off.body.editLink, null);
+
+    const on = await t.call("POST", `/api/notes/${n.id}/edit-link`, {}, own.token);
+    const url: string = on.body.editLink.url;
+    assert.match(url, /^http:\/\/notes\.test\/#\/join\/qe_[\w-]{40,}$/);
+    // Turning it on again keeps the same link.
+    assert.equal((await t.call("POST", `/api/notes/${n.id}/edit-link`, {}, own.token)).body.editLink.url, url);
+    const token = url.split("/join/")[1];
+
+    // Signed out: who it's from, not the note.
+    const preview = await t.call("GET", `/api/links/${token}`);
+    assert.deepEqual(preview.body, { from: "el.owner" });
+
+    const kim = await t.person("el.kim");
+    const joined = await t.call("POST", `/api/links/${token}/join`, {}, kim.token);
+    assert.deepEqual(joined.body, { noteId: n.id });
+    assert.equal((await t.notesOf(kim))[0].role, "editor");
+    // Joining again is fine; the owner joining their own link changes nothing.
+    assert.equal((await t.call("POST", `/api/links/${token}/join`, {}, kim.token)).status, 200);
+    assert.equal((await t.call("POST", `/api/links/${token}/join`, {}, own.token)).status, 200);
+    assert.equal((await t.notesOf(own))[0].role, "owner");
+
+    const sheet = (await t.call("GET", `/api/notes/${n.id}/sharing`, undefined, own.token)).body;
+    assert.equal(sheet.members.find((m: any) => m.userId === kim.id).joinedByLink, true);
+    assert.equal(sheet.members.find((m: any) => m.userId === own.id).joinedByLink, undefined);
+    // Members don't see the link or who came in with it.
+    const theirs = (await t.call("GET", `/api/notes/${n.id}/sharing`, undefined, kim.token)).body;
+    assert.equal("editLink" in theirs, false);
+    assert.equal(theirs.members.some((m: any) => m.joinedByLink), false);
+    // Only the owner turns it on or off.
+    assert.equal((await t.call("POST", `/api/notes/${n.id}/edit-link`, {}, kim.token)).status, 403);
+    assert.equal((await t.call("DELETE", `/api/notes/${n.id}/edit-link`, undefined, kim.token)).status, 403);
+
+    // Off: the link is dead for new people, those who joined keep access, and a new link is a new one.
+    assert.equal((await t.call("DELETE", `/api/notes/${n.id}/edit-link`, undefined, own.token)).body.editLink, null);
+    const lee = await t.person("el.lee");
+    assert.equal((await t.call("POST", `/api/links/${token}/join`, {}, lee.token)).status, 404);
+    assert.equal((await t.call("GET", `/api/links/${token}`)).status, 404);
+    assert.equal((await t.notesOf(kim)).length, 1);
+    const again = await t.call("POST", `/api/notes/${n.id}/edit-link`, {}, own.token);
+    assert.notEqual(again.body.editLink.url, url);
+  });
+
+  test("a viewer who opens the edit link becomes an editor", async () => {
+    const own = await t.person("ev.owner");
+    const vi = await t.person("ev.viewer");
+    const n = await t.newNote(own);
+    await t.call("POST", `/api/notes/${n.id}/sharing`, { to: "ev.viewer" }, own.token);
+    const token = (await t.call("POST", `/api/notes/${n.id}/edit-link`, {}, own.token)).body.editLink.url.split("/join/")[1];
+    await t.call("POST", `/api/links/${token}/join`, {}, vi.token);
+    assert.equal((await t.notesOf(vi))[0].role, "editor");
+  });
+
+  test("someone the owner removed can't come back with the link, until the owner shares with them again; leaving isn't removal", async () => {
+    const own = await t.person("ek.owner");
+    const kick = await t.person("ek.kicked");
+    const quit = await t.person("ek.left");
+    const n = await t.newNote(own);
+    const token = (await t.call("POST", `/api/notes/${n.id}/edit-link`, {}, own.token)).body.editLink.url.split("/join/")[1];
+    await t.call("POST", `/api/links/${token}/join`, {}, kick.token);
+    await t.call("POST", `/api/links/${token}/join`, {}, quit.token);
+
+    await t.call("DELETE", `/api/notes/${n.id}/members/${kick.id}`, undefined, own.token);
+    const back = await t.call("POST", `/api/links/${token}/join`, {}, kick.token);
+    assert.equal(back.status, 403);
+    assert.match(back.body.error, /removed you/);
+    assert.equal((await t.notesOf(kick)).length, 0);
+
+    await t.call("DELETE", `/api/notes/${n.id}/members/${quit.id}`, undefined, quit.token);
+    assert.equal((await t.call("POST", `/api/links/${token}/join`, {}, quit.token)).status, 200);
+
+    await t.call("POST", `/api/notes/${n.id}/sharing`, { to: "ek.kicked" }, own.token);
+    await t.call("DELETE", `/api/notes/${n.id}/members/${kick.id}`, undefined, kick.token); // leaves this time
+    assert.equal((await t.call("POST", `/api/links/${token}/join`, {}, kick.token)).status, 200);
+  });
+
+  test("a deleted note's link stops working; signing in is needed to join", async () => {
+    const own = await t.person("ed.owner");
+    const n = await t.newNote(own);
+    const token = (await t.call("POST", `/api/notes/${n.id}/edit-link`, {}, own.token)).body.editLink.url.split("/join/")[1];
+    assert.equal((await t.call("POST", `/api/links/${token}/join`, {})).status, 401);
+    await t.call("POST", "/api/v2/sync", { folders: [], notes: [{ ...n, deleted: true, updatedAt: 2000, baseUpdatedAt: 1000 }] }, own.token);
+    assert.equal((await t.call("GET", `/api/links/${token}`)).status, 404);
+  });
+});
+
+test("without edit sharing, there are no edit links and members can't be made editors", async () => {
+  const own = await s.person("ne.owner");
+  const vi = await s.person("ne.viewer");
+  const n = await s.newNote(own);
+  await s.call("POST", `/api/notes/${n.id}/sharing`, { to: "ne.viewer" }, own.token);
+  assert.equal((await s.call("PATCH", `/api/notes/${n.id}/members/${vi.id}`, { role: "editor" }, own.token)).status, 400);
+  assert.equal((await s.call("POST", `/api/notes/${n.id}/edit-link`, {}, own.token)).status, 404);
+  assert.equal("editLink" in (await s.call("GET", `/api/notes/${n.id}/sharing`, undefined, own.token)).body, false);
+});

@@ -1,5 +1,6 @@
-// Sharing a note with other people (docs/sharing-plan.md, phase A): invite by email or username,
-// see and remove members, leave, and accept invites sent to an address.
+// Sharing a note with other people (docs/sharing-plan.md): invite by email or username, see and
+// remove members, change their role, leave, accept invites sent to an address, and (with edit
+// sharing on) an edit link anyone signed in can join with.
 import type { Express, RequestHandler, Response } from "express";
 import { noteTitle, type NoteRole } from "@quill/shared";
 import type { NotesDB, User } from "./db.ts";
@@ -29,20 +30,38 @@ export function sharingRoutes(app: Express, { db, publicUrl, requireSession, sen
   // Invites send email to addresses the sender chooses: limit both ends.
   const perSender = new RateLimiter(50, 86_400_000);
   const perRecipient = new RateLimiter(5, 86_400_000);
+  const joins = new RateLimiter(50, 86_400_000);
   const shareRoles: NoteRole[] = editSharing ? ["viewer", "editor"] : ["viewer"];
+  const linkUrl = (token: string) => `${publicUrl}/#/join/${token}`;
 
   const noteLink = (id: string) => `${publicUrl}/#/note/${id}`;
   const titleOf = (noteId: string, userId: string) => noteTitle(db.getNote(userId, noteId)?.body ?? "");
 
-  /** What the share sheet shows. Pending invites only for the owner. */
+  /**
+   * What the share sheet shows. Pending invites, the edit link and who joined with it only for the
+   * owner. `editLink` is left out where the server doesn't offer edit sharing.
+   */
   const sharingInfo = (noteId: string, userId: string) => {
     const role = db.roleOf(noteId, userId)!;
+    const owner = role === "owner";
+    const viaLink = owner ? db.joinedByLink(noteId) : new Set<string>();
+    const link = owner && editSharing ? db.editLink(noteId) : undefined;
     return {
       role,
-      members: db.listMembers(noteId),
-      invites: role === "owner" ? db.pendingInvites(noteId).map(({ id, email, role, expiresAt }) => ({ id, email, role, expiresAt })) : [],
-      shareRoles: role === "owner" ? shareRoles : [],
+      members: db.listMembers(noteId).map((m) => (viaLink.has(m.userId) ? { ...m, joinedByLink: true } : m)),
+      invites: owner ? db.pendingInvites(noteId).map(({ id, email, role, expiresAt }) => ({ id, email, role, expiresAt })) : [],
+      shareRoles: owner ? shareRoles : [],
+      ...(owner && editSharing ? { editLink: link ? { url: linkUrl(link.token), createdAt: link.createdAt } : null } : {}),
     };
+  };
+
+  /** The caller's role on the note, or a reply sent (not found, or not the owner when `owner`). */
+  const access = (req: { params: Record<string, unknown> }, res: Response, ownerOnly: string | false) => {
+    const noteId = String(req.params.id);
+    const role = db.roleOf(noteId, res.locals.userId);
+    if (!role) return void fail(res, 404, "Note not found.");
+    if (ownerOnly && role !== "owner") return void fail(res, 403, ownerOnly);
+    return noteId;
   };
 
   app.get("/api/notes/:id/sharing", requireSession, (req, res) => {
@@ -128,9 +147,67 @@ export function sharingRoutes(app: Express, { db, publicUrl, requireSession, sen
     if (!myRole) return fail(res, 404, "Note not found.");
     if (target !== me && myRole !== "owner") return fail(res, 403, "Only the note's owner can remove people.");
     if (db.roleOf(noteId, target) === "owner") return fail(res, 400, "The owner can't leave their own note. Delete it instead.");
-    db.removeMember(noteId, target);
+    db.removeMember(noteId, target, target !== me);
     if (target === me) return void res.sendStatus(204);
     res.json(sharingInfo(noteId, me));
+  });
+
+  // { role }: the owner makes a member an editor or a viewer. Open editors pick it up at once
+  // (collab.ts closes their connection, and they come back with the new role).
+  app.patch("/api/notes/:id/members/:userId", requireSession, (req, res) => {
+    const noteId = access(req, res, "Only the note's owner can change who can edit.");
+    if (!noteId) return;
+    const target = String(req.params.userId);
+    const role = req.body?.role;
+    if (!shareRoles.includes(role) || role === "owner") return fail(res, 400, "Notes can only be shared view-only for now.");
+    const current = db.roleOf(noteId, target);
+    if (!current) return fail(res, 404, "They don't have access to this note.");
+    if (current === "owner") return fail(res, 400, "The owner's access can't be changed.");
+    if (current !== role) db.addMember(noteId, target, role, res.locals.userId);
+    res.json(sharingInfo(noteId, res.locals.userId));
+  });
+
+  // The edit link: on (POST, keeping the link it has) and off (DELETE). Only where edit sharing is on.
+  app.post("/api/notes/:id/edit-link", requireSession, (req, res) => {
+    if (!editSharing) return fail(res, 404, "Edit links aren't available on this server.");
+    const noteId = access(req, res, "Only the note's owner can make an edit link.");
+    if (!noteId) return;
+    db.makeEditLink(noteId, res.locals.userId, newSecret("qe_"));
+    res.json(sharingInfo(noteId, res.locals.userId));
+  });
+  app.delete("/api/notes/:id/edit-link", requireSession, (req, res) => {
+    if (!editSharing) return fail(res, 404, "Edit links aren't available on this server.");
+    const noteId = access(req, res, "Only the note's owner can turn the edit link off.");
+    if (!noteId) return;
+    db.revokeEditLink(noteId);
+    res.json(sharingInfo(noteId, res.locals.userId));
+  });
+
+  // Opening an edit link: who it's from, before signing in. Not the note's title: a link can be
+  // passed on, and the note isn't theirs to read until they join.
+  const LINK_GONE = "This link was turned off, or the note was deleted. Ask for a new one.";
+  app.get("/api/links/:token", (req, res) => {
+    const link = editSharing ? db.editLinkByToken(String(req.params.token)) : undefined;
+    if (!link) return fail(res, 404, LINK_GONE);
+    const from = link.createdBy ? db.getUser(link.createdBy) : undefined;
+    res.json({ from: from ? nameOf(from) : "Someone" });
+  });
+
+  app.post("/api/links/:token/join", requireSession, (req, res) => {
+    const me: string = res.locals.userId;
+    const link = editSharing ? db.editLinkByToken(String(req.params.token)) : undefined;
+    if (!link) return fail(res, 404, LINK_GONE);
+    const { noteId } = link;
+    const current = db.roleOf(noteId, me);
+    if (current === "owner" || current === "editor") return res.json({ noteId });
+    if (!current && db.listMembers(noteId).length + db.pendingInvites(noteId).length >= MAX_MEMBERS) {
+      return fail(res, 400, `This note is shared with as many people as it can be (${MAX_MEMBERS}).`);
+    }
+    if (joins.hit(me)) return fail(res, 429, "You've joined a lot of notes today. Try again tomorrow.");
+    if (!db.joinWithLink(noteId, me, link.createdBy)) {
+      return fail(res, 403, "The note's owner removed you from it, so this link doesn't work for you. Ask them to share it with you again.");
+    }
+    res.json({ noteId });
   });
 
   app.delete("/api/notes/:id/invites/:inviteId", requireSession, (req, res) => {

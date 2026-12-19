@@ -81,8 +81,17 @@ function guard(ld: LiveDoc): LiveDoc {
   ld.provider.on("authenticated", ({ scope }: { scope: string }) => {
     if (scope === "readonly" && ld.pending) void dropLocalDoc(ld.id, CONFLICT_SUFFIX);
   });
+  // The server closes the connection with 4403 when the owner changes this account's role or removes
+  // it: sync, so the note's role (read-only or not, the banner) follows at once.
+  ld.provider.on("close", ({ event }: { event: CloseEvent }) => {
+    if (event?.code === 4403) accessChanged();
+  });
   return ld;
 }
+
+let accessChanged = () => {};
+/** What to do when the server says this account's access to an open note changed (live.ts: sync). */
+export const onAccessChanged = (fn: () => void) => void (accessChanged = fn);
 
 /**
  * Keeps the note's text on this device (the note list, search, the Flagged view) in step with its

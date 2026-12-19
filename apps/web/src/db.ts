@@ -25,6 +25,13 @@ export const sharedWithMe = (n: Pick<LocalNote, "role">) => !!n.role && n.role !
 /** This account's note, shared with others. */
 export const sharedByMe = (n: Pick<LocalNote, "role" | "members">) => !sharedWithMe(n) && (n.members?.length ?? 0) > 1;
 export const viewOnly = (n: Pick<LocalNote, "role">) => n.role === "viewer";
+/**
+ * Someone besides the owner can edit the note. Such a note is always edited live (Yjs), on every
+ * device: two people editing its HTML would make conflicted copies. Only a server with live editing
+ * on lets the owner give edit access, so the server is known to have /collab.
+ */
+export const editedTogether = (n: Pick<LocalNote, "role" | "members">) =>
+  n.role === "editor" || !!n.members?.some((m) => m.role === "editor");
 /** The name of whoever shared a note with this account. */
 export const ownerName = (n: Pick<LocalNote, "ownerId" | "members">) => n.members?.find((m) => m.userId === n.ownerId)?.name ?? "someone";
 export type LocalFolder = Folder & { dirty: 0 | 1 };

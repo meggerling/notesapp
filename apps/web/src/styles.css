@@ -2315,6 +2315,27 @@ i.glyph {
 .member-list .member-role {
   font-size: 13px;
 }
+.member-list .member-via {
+  font-size: 13px;
+}
+.role-select {
+  flex: none;
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 4px 22px 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    no-repeat right 8px center;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.role-select:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 
 /* ---- publish to web (share sheet) ---- */
 .publish-section .primary-btn.small {
