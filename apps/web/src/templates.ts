@@ -21,10 +21,10 @@ export function fillTemplate(body: string, at = new Date()): string {
 export const templateName = (t: LocalNote) => noteTitle(t.body) || "Untitled Template";
 
 /** Starts a note from a template, in `folderId`. */
-export const noteFromTemplate = (t: LocalNote, folderId: string | null) => createNote(folderId, fillTemplate(t.body));
+export const noteFromTemplate = (t: LocalNote, folderId: string | null) => createNote(folderId, fillTemplate(t.body), { lists: t.lists });
 
 /** Saves a copy of a note as a template. */
-export const saveAsTemplate = (n: LocalNote) => createNote(null, n.body, { template: true });
+export const saveAsTemplate = (n: LocalNote) => createNote(null, n.body, { template: true, lists: n.lists });
 
 const task = (text = "") => `<li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>${text}</p></div></li>`;
 const tasks = (...items: string[]) => `<ul data-type="taskList">${items.map(task).join("")}</ul>`;

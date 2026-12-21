@@ -88,6 +88,12 @@ export interface Note {
    */
   fields?: NoteFields | null;
   /**
+   * How its lists keep their order, where it differs from the owner's defaults (Flagged Items on Top,
+   * Checked Items at Bottom, Keep Lists Sorted By; see listRules.ts). null: it follows the defaults.
+   * Older clients leave it out; the server then keeps the stored value.
+   */
+  lists?: NoteListRules | null;
+  /**
    * A template: a note to start others from (New Note from Template). Templates are kept apart from the
    * other notes: they're in no view, search or count but Templates. Older clients leave it out; the server
    * then keeps the stored value.
@@ -167,6 +173,27 @@ export {
   type NoteFields,
 } from "./fields";
 import type { FieldDef, NoteFields } from "./fields";
+export {
+  BUILT_IN_LIST_RULES,
+  LIST_ORDERS,
+  LIST_ORDER_NAMES,
+  PRIORITY_RANK,
+  cleanListRules,
+  compareItems,
+  isListOrder,
+  isListSort,
+  itemGroup,
+  noteListRules,
+  parseListRules,
+  rulesForList,
+  sortedIndices,
+  type ListOrder,
+  type ListRules,
+  type ListSort,
+  type NoteListRules,
+  type SortableItem,
+} from "./listRules";
+import type { NoteListRules } from "./listRules";
 import { escapeHtml, PRIORITY_EMOJI, type Priority } from "./priority";
 import { htmlToMarkdown, markdownToHtml } from "./markdown";
 

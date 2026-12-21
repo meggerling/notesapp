@@ -28,6 +28,7 @@ import {
   itemPosOf,
   ITEM_TYPES,
   LIST_TYPES,
+  listRules,
   moveItemsTo,
   moveTo,
   reorderList,
@@ -545,7 +546,7 @@ export class HandleView {
     }
     const item = findItem(this.view.state.doc, 0, this.current.pos);
     if (!item) return null;
-    const [lo, hi] = groupRange(item.list, item.index, this.opts.sinkChecked());
+    const [lo, hi] = groupRange(item.list, item.index, listRules(item.list, this.opts.rules()));
     const listEl = this.view.nodeDOM(item.listPos) as HTMLElement | null;
     const lis = this.lineEls(item.listPos);
     if (!listEl || !lis) return null;
@@ -716,7 +717,7 @@ export class HandleView {
       const lis = item && this.lineEls(item.listPos);
       const listEl = item && (this.view.nodeDOM(item.listPos) as HTMLElement | null);
       if (!item || !lis || !listEl) return null;
-      const [lo, hi] = groupRange(item.list, item.index, this.opts.sinkChecked());
+      const [lo, hi] = groupRange(item.list, item.index, listRules(item.list, this.opts.rules()));
       const itemPos = posIn(item.listPos, item.list);
       let start = item.index;
       let end = item.index + 1;
@@ -1070,7 +1071,7 @@ export class HandleView {
       document.body.classList.remove("list-dragging");
       const tr = this.view.state.tr.setMeta(handleKey, { drag: null });
       if (p?.picks && slot !== null && d.drop && !d.stale && this.view.state.doc.eq(d.doc)) {
-        const picks = moveItemsTo(tr, pickState(this.view.state).picks, d.drop.listPos, d.drop.index, this.opts.sinkChecked());
+        const picks = moveItemsTo(tr, pickState(this.view.state).picks, d.drop.listPos, d.drop.index, this.opts.rules());
         if (picks) setPicks(tr, true, picks);
       } else if (p && !p.picks && slot !== null && !d.stale && this.view.state.doc.eq(d.doc)) {
         const list = p.listPos < 0 ? tr.doc : tr.doc.nodeAt(p.listPos);

@@ -50,6 +50,8 @@ export interface AppActions {
   closeNote(ids?: string[]): void;
   /** Asks which folder to move these notes to: a sheet by touch, the ⌘K bar otherwise. */
   chooseFolder(ids: string[]): void;
+  /** Shows a note's List Options as a sheet (phones have no room for the ••• menu's Lists submenu). */
+  listOptions(id: string): void;
   setView(patch: Partial<ViewPrefs>): void;
   /** In the gallery, the open note goes back to the cards. False where that isn't how it's showing. */
   leaveGalleryNote(): boolean;
@@ -134,6 +136,8 @@ export interface Command {
   checked?: (ctx: CommandContext) => boolean;
   /** For commands that take an argument: the choices, e.g. one per folder. */
   variants?: (ctx: CommandContext) => Variant[];
+  /** For commands with variants: the argument in effect now, ticked where all the choices are listed (the Mac menu bar). */
+  current?: (ctx: CommandContext) => unknown;
   /** False means "not handled here": a key then falls through to its default. */
   run: (ctx: CommandContext, arg?: unknown) => boolean | void | Promise<unknown>;
 }

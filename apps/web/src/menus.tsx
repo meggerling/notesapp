@@ -3,7 +3,7 @@
  * behaviour as everywhere else: a note's ••• and right-click menu, a folder's, and the list's view
  * options. (docs/ux-plan.md §6.2)
  */
-import { FOLDER_ICONS, FOLDER_INKS, folderInk, tagKey } from "@quill/shared";
+import { FOLDER_ICONS, FOLDER_INKS, LIST_ORDERS, LIST_ORDER_NAMES, folderInk, tagKey, type ListOrder } from "@quill/shared";
 import { CommandItem } from "./CommandButton";
 import { ICON_NAMES, INK_NAMES, currentContext, isEnabled, command, places, run } from "./commands";
 import { statsOf } from "./stats";
@@ -14,8 +14,48 @@ import { foldableItems } from "./itemFolds";
 import { isMobile } from "./panes";
 import * as I from "./icons";
 import { templateName } from "./templates";
+import { listRulesOf } from "./settings";
 
 const icon = (Icon: typeof I.Pin) => <Icon width={16} height={16} />;
+
+/**
+ * Lists ▸: how this note's lists keep their order (docs/settings-plan.md §5.2). It says whether the note
+ * follows your defaults (Settings ▸ Lists) or has its own; Use My Defaults goes back to them.
+ */
+function ListsSubmenu() {
+  const ctx = currentContext();
+  const enabled = isEnabled(command("note.flagsFirst"), ctx);
+  const note = enabled ? ctx.targets[0] : null;
+  const rules = listRulesOf(note);
+  return (
+    <MenuSubmenu label="Lists" icon={icon(I.Sort)} disabled={!enabled} width={248}>
+      <MenuGroup label={note?.lists ? "This note's own settings" : "Using your defaults"}>
+        <MenuCheckboxItem command="note.flagsFirst" checked={rules.flagsFirst} onChange={() => run("note.flagsFirst")}>
+          Flagged Items on Top
+        </MenuCheckboxItem>
+        <MenuCheckboxItem command="note.checkedLast" checked={rules.checkedLast} onChange={() => run("note.checkedLast")}>
+          Checked Items at Bottom
+        </MenuCheckboxItem>
+      </MenuGroup>
+      <MenuSeparator />
+      <MenuGroup label="Keep Sorted By">
+        <MenuRadioGroup value={rules.order} onChange={(order: ListOrder) => run("note.listOrder", order)}>
+          {LIST_ORDERS.map((o) => (
+            <MenuChoice key={o} value={o} command="note.listOrder">
+              {LIST_ORDER_NAMES[o]}
+            </MenuChoice>
+          ))}
+        </MenuRadioGroup>
+      </MenuGroup>
+      {note?.lists && (
+        <>
+          <MenuSeparator />
+          <CommandItem id="note.listDefaults" label="Use My Defaults" />
+        </>
+      )}
+    </MenuSubmenu>
+  );
+}
 
 /** Move to ▸ with every folder, the current one ticked. */
 function MoveSubmenu() {
@@ -126,6 +166,13 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
       {inEditor && !template && <CommandItem id="note.addField" />}
       <CommandItem id="note.duplicate" label={template ? "Duplicate Template" : undefined} />
       {!template && <CommandItem id="note.saveAsTemplate" />}
+      {ctx.targets.length === 1 && (
+        <>
+          <MenuSeparator />
+          {/* A phone has no room for a menu beside a menu: List Options… opens a sheet. */}
+          {isMobile() ? <CommandItem id="note.listOptions" /> : <ListsSubmenu />}
+        </>
+      )}
       {inEditor && (
         <>
           <MenuSeparator />

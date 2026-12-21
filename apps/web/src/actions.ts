@@ -1,7 +1,20 @@
-import { escapeHtml, htmlToText, isBlankBody, newId, sortFolders, type FolderIcon, type FolderInk } from "@quill/shared";
+import {
+  cleanListRules,
+  escapeHtml,
+  htmlToText,
+  isBlankBody,
+  isListSort,
+  newId,
+  rulesForList,
+  sortFolders,
+  sortedIndices,
+  type FolderIcon,
+  type FolderInk,
+  type ListSort,
+  type NoteListRules,
+} from "@quill/shared";
 import { db, type LocalNote } from "./db";
-import { RANK } from "./listTools";
-import { settings } from "./settings";
+import { listRulesOf } from "./settings";
 import { scheduleSync } from "./sync";
 
 const TRASH_DAYS = 30;
@@ -47,7 +60,11 @@ export const EMPTY_BODY = "<h1></h1>";
  * Adds a note. `template` makes it a template; `open: false` is for one that isn't about to open (the
  * cursor goes to the end of a note that is).
  */
-export async function createNote(folderId: string | null, body = EMPTY_BODY, opts: { template?: boolean; open?: boolean } = {}): Promise<string> {
+export async function createNote(
+  folderId: string | null,
+  body = EMPTY_BODY,
+  opts: { template?: boolean; open?: boolean; lists?: NoteListRules | null } = {},
+): Promise<string> {
   const t = now();
   const id = newId();
   await db.notes.add({
@@ -61,6 +78,8 @@ export async function createNote(folderId: string | null, body = EMPTY_BODY, opt
     deleted: false,
     editedBy: null,
     ...(opts.template ? { template: true } : {}),
+    // A copy (Duplicate, a template, a note from a template) keeps the list rules it was set to.
+    ...(cleanListRules(opts.lists) ? { lists: cleanListRules(opts.lists) } : {}),
     dirty: 1,
     baseUpdatedAt: null,
   });
@@ -103,6 +122,8 @@ export const saveOpenNote = async () => {
   await openNoteSaver?.();
 };
 export const setPinned = (id: string, pinned: boolean) => undoablePatch(id, { pinned });
+/** Sets a note's own list rules (Flagged Items on Top and the like); null: it follows your defaults. */
+export const setNoteLists = (id: string, lists: NoteListRules | null) => undoablePatch(id, { lists: cleanListRules(lists) });
 /** Reminder time in ms, or null to remove it. Each iPhone schedules it locally (see notifications.ts). */
 export const setReminder = (id: string, remindAt: number | null) => patchNote(id, { remindAt });
 export const moveNote = (id: string, folderId: string | null) => undoablePatch(id, { folderId });
@@ -306,17 +327,23 @@ export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean)
   const box = li.querySelector(":scope > label > input");
   if (checked) box?.setAttribute("checked", "checked");
   else box?.removeAttribute("checked");
-  // Re-sort the list the way the editor does after a tick: flagged first, done items last.
+  // Re-sort the list the way the editor does after a tick: by the note's rules, or the list's own Keep Sorted.
   const list = li.parentElement;
   if (list) {
-    const key = (el: Element) =>
-      (settings.get().sinkChecked && el.getAttribute("data-checked") === "true" ? 4 : 0) +
-      (RANK[el.getAttribute("data-priority") ?? ""] ?? 3);
+    const sort = list.getAttribute("data-sort");
+    const own: ListSort | null = list.hasAttribute("data-sort-auto") ? (isListSort(sort) ? sort : "priority") : null;
     const items = [...list.children];
-    items
-      .map((el, i) => ({ el, i, k: key(el) }))
-      .sort((a, b) => a.k - b.k || a.i - b.i)
-      .forEach(({ el }) => list.appendChild(el));
+    const order = sortedIndices(
+      items.map((el) => ({
+        text: ownText(el),
+        created: Number(el.getAttribute("data-created")) || 0,
+        updated: Number(el.getAttribute("data-updated")) || 0,
+        priority: el.getAttribute("data-priority"),
+        checked: el.getAttribute("data-checked") === "true",
+      })),
+      rulesForList(listRulesOf(n), own),
+    );
+    for (const i of order) list.appendChild(items[i]);
   }
   await saveNoteBody(n.id, doc.body.innerHTML);
   return async () => void (await setFlaggedItemChecked(item, !checked));

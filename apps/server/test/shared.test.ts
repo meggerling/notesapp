@@ -13,6 +13,13 @@ import {
   replaceTag,
   sortFolders,
   tagRanges,
+  BUILT_IN_LIST_RULES,
+  cleanListRules,
+  itemGroup,
+  noteListRules,
+  parseListRules,
+  rulesForList,
+  sortedIndices,
 } from "@quill/shared";
 
 test("flagged checklist items round-trip through Markdown", () => {
@@ -277,4 +284,39 @@ test("renaming and removing a tag changes whole tags only", () => {
   assert.equal(replaceTag("#errand buy milk", "errand", null), "buy milk");
   assert.equal(replaceTag("buy milk #errand", "errand", null), "buy milk");
   assert.equal(replaceTag("(#errand)", "errand", null), "()");
+});
+
+test("list rules: a note's own over your defaults, and a list's own Keep Sorted over the note's", () => {
+  assert.deepEqual(BUILT_IN_LIST_RULES, { flagsFirst: false, checkedLast: true, order: "manual" }, "nothing moves but checked items");
+  const defaults = { flagsFirst: false, checkedLast: true, order: "manual" as const };
+  assert.deepEqual(noteListRules(defaults, null), defaults);
+  assert.deepEqual(noteListRules(defaults, { flagsFirst: true }), { flagsFirst: true, checkedLast: true, order: "manual" });
+  const note = noteListRules(defaults, { order: "alpha" });
+  assert.deepEqual(rulesForList(note, null), note, "a list follows its note");
+  assert.deepEqual(rulesForList(note, "manual"), { ...note, order: "manual" }, "or stays in its own order");
+  assert.deepEqual(rulesForList(note, "priority"), { ...note, flagsFirst: true, order: "manual" }, "Priority: flags on top in this list");
+});
+
+test("list rules: only known rules with valid values are kept", () => {
+  assert.deepEqual(cleanListRules({ flagsFirst: true, checkedLast: "yes", order: "sideways", extra: 1 }), { flagsFirst: true });
+  assert.equal(cleanListRules({}), null);
+  assert.equal(cleanListRules([true]), null);
+  assert.equal(cleanListRules("alpha"), null);
+  assert.deepEqual(parseListRules('{"order":"newest","checkedLast":false}'), { order: "newest", checkedLast: false });
+  assert.equal(parseListRules("not json"), null);
+  assert.equal(parseListRules(null), null);
+});
+
+test("sorting a list: flags first only when asked, checked last when asked, then the order", () => {
+  const item = (text: string, priority: string | null = null, checked = false, created = 0) => ({ text, priority, checked, created, updated: 0 });
+  const items = [item("Milk"), item("Bread", "yellow"), item("Apples", null, true), item("Coffee", "red"), item("Eggs")];
+  const names = (rules: Parameters<typeof sortedIndices>[1]) => sortedIndices(items, rules).map((i) => items[i].text);
+  const base = { flagsFirst: false, checkedLast: true, order: "manual" as const };
+  assert.deepEqual(names(base), ["Milk", "Bread", "Coffee", "Eggs", "Apples"], "flags stay put; the checked item sinks");
+  assert.deepEqual(names({ ...base, flagsFirst: true }), ["Coffee", "Bread", "Milk", "Eggs", "Apples"]);
+  assert.deepEqual(names({ ...base, checkedLast: false }), ["Milk", "Bread", "Apples", "Coffee", "Eggs"], "nothing moves");
+  assert.deepEqual(names({ ...base, order: "alpha" }), ["Bread", "Coffee", "Eggs", "Milk", "Apples"]);
+  assert.deepEqual(names({ flagsFirst: true, checkedLast: false, order: "alpha-desc" }), ["Coffee", "Bread", "Milk", "Eggs", "Apples"]);
+  assert.equal(itemGroup({ priority: "red" }, base), itemGroup({ priority: null }, base), "without flags first, a flag is no group");
+  assert.ok(itemGroup({ priority: "red" }, { ...base, flagsFirst: true }) < itemGroup({ priority: "green" }, { ...base, flagsFirst: true }));
 });

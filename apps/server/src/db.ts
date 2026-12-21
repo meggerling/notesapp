@@ -5,8 +5,10 @@ import {
   ASSISTANT_NAMES,
   FOLDER_INKS,
   cleanFieldDef,
+  cleanListRules,
   cleanNoteFields,
   fieldKey,
+  parseListRules,
   findOption,
   sortFields,
   type FieldDef,
@@ -216,6 +218,8 @@ export class NotesDB {
     addColumn("folders", "query", "TEXT");
     // Field values on notes (JSON: field id → option ids), and the fields themselves (see fields.ts).
     addColumn("notes", "fields", "TEXT");
+    // A note's own list rules, where they differ from the owner's defaults (JSON; see listRules.ts).
+    addColumn("notes", "list_rules", "TEXT");
     this.db.exec(`
       -- A verified address belongs to one account; unverified claims can overlap until one is verified.
       CREATE UNIQUE INDEX IF NOT EXISTS users_verified_email ON users(email) WHERE email_verified = 1;
@@ -757,6 +761,7 @@ export class NotesDB {
       remindAt: r.remind_at ?? null,
       editedBy: assistantOrNull(r.edited_by),
       fields: parseNoteFields(r.fields),
+      lists: parseListRules(r.list_rules),
       template: !!r.template,
     };
   }
@@ -864,6 +869,8 @@ export class NotesDB {
     const remindAt = n.deleted || typeof n.remindAt !== "number" || !Number.isFinite(n.remindAt) ? null : n.remindAt;
     // Clients from before fields leave them out: keep the stored values.
     const fields = n.deleted ? null : n.fields === undefined ? parseNoteFields(existing?.fields) : cleanNoteFields(n.fields);
+    // Clients from before list rules leave them out: keep the stored ones.
+    const lists = n.deleted ? null : n.lists === undefined ? parseListRules(existing?.list_rules) : cleanListRules(n.lists);
     // Clients from before templates leave it out: a template stays one.
     const template = n.template === undefined ? !!existing?.template : n.template === true;
     // Clients from before `editedBy` leave it out: the assistant stays credited unless the text changed.
@@ -875,12 +882,13 @@ export class NotesDB {
           : null;
     this.db
       .prepare(
-        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, edited_by, remind_at, fields, template, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted, edited_by, remind_at, fields, list_rules, template, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id, body=excluded.body, title=excluded.title,
            plain=excluded.plain, pinned=excluded.pinned, updated_at=excluded.updated_at,
            trashed_at=excluded.trashed_at, deleted=excluded.deleted, edited_by=excluded.edited_by,
-           remind_at=excluded.remind_at, fields=excluded.fields, template=excluded.template, seq=excluded.seq`,
+           remind_at=excluded.remind_at, fields=excluded.fields, list_rules=excluded.list_rules,
+           template=excluded.template, seq=excluded.seq`,
       )
       .run(
         n.id,
@@ -897,11 +905,12 @@ export class NotesDB {
         editedBy,
         remindAt,
         fields ? JSON.stringify(fields) : null,
+        lists ? JSON.stringify(lists) : null,
         template ? 1 : 0,
         this.nextSeq(),
       );
     this.onChange?.(userId, origin, [n.id]);
-    return adjusted ? { ...n, body, editedBy, remindAt, fields, template } : null;
+    return adjusted ? { ...n, body, editedBy, remindAt, fields, lists, template } : null;
   }
 
   // ---- sync -----------------------------------------------------------------

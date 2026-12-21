@@ -7,7 +7,7 @@ import { Placeholder } from "@tiptap/extensions";
 import Highlight from "@tiptap/extension-highlight";
 import Typography from "@tiptap/extension-typography";
 import type { Slice } from "@tiptap/pm/model";
-import { ASSISTANT_NAMES, folderInk, htmlToMarkdown } from "@quill/shared";
+import { ASSISTANT_NAMES, LIST_ORDER_NAMES, folderInk, htmlToMarkdown, noteListRules, type ListRules } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { FieldsBar } from "./FieldsBar";
 import { useFields } from "./noteFields";
@@ -18,8 +18,12 @@ import {
   LIST_KINDS,
   LIST_KIND_NAMES,
   ListTools,
+  KEEP_SORTED_MODES,
+  LIST_RULES_CHANGED,
   SORT_MODES,
+  fixedOrder,
   listAutoSort,
+  listRules,
   REMOTE,
   checklistAt,
   checklistCounts,
@@ -119,6 +123,11 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
   const [glow, setGlow] = useState<{ top: number; left: number; width: number; height: number; at: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [focusAtEnd] = useState(() => justCreated.delete(note.id));
+  // How this note's lists keep order: its own rules, then your defaults. Read by the list tools on every change.
+  const { listDefaults } = useSyncExternalStore(settings.subscribe, settings.get);
+  const rules = noteListRules(listDefaults, note.lists);
+  const rulesRef = useRef(rules);
+  rulesRef.current = rules;
 
   const editor = useEditor({
     extensions: [
@@ -158,7 +167,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       TaskItem.configure({ nested: true }),
       ...TableNodes,
       ListTools.configure({
-        sinkChecked: () => settings.get().sinkChecked,
+        rules: () => rulesRef.current,
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
         noteId: note.id,
       }),
@@ -270,6 +279,16 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
     // it was before, and leaving the note would have written that back over the newer version.)
     flush.current = () => {};
   }, [editor, note.body]);
+
+  // The note's rules changed (its ••• ▸ Lists, or Settings): sort its lists to them now. Turning a rule off
+  // moves nothing: the lists are already in an order the looser rules allow.
+  const rulesKey = `${rules.flagsFirst} ${rules.checkedLast} ${rules.order}`;
+  const lastRules = useRef(rulesKey);
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || lastRules.current === rulesKey) return;
+    lastRules.current = rulesKey;
+    editor.view.dispatch(editor.state.tr.setMeta(LIST_RULES_CHANGED, true));
+  }, [editor, rulesKey]);
 
   useEffect(() => editor?.setEditable(!trashed, false), [editor, trashed]);
 
@@ -462,7 +481,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
         (group ? (
           <GroupMenu editor={editor} {...menu} {...group} onClose={closeMenu} />
         ) : findItem(editor.state.doc, 0, menu.pos) ? (
-          <ItemMenu editor={editor} {...menu} onClose={closeMenu} />
+          <ItemMenu editor={editor} {...menu} rules={rules} onClose={closeMenu} />
         ) : (
           blockAtPos(editor.state.doc, menu.pos) && <BlockMenu editor={editor} {...menu} onClose={closeMenu} />
         ))}
@@ -943,7 +962,14 @@ const KIND_ICONS: Record<ListKind, (p: React.SVGProps<SVGSVGElement>) => React.R
  * Uncheck All, Hide Completed and Delete Checked Items. (Not a Base UI menu: on a phone, it mustn't take
  * the focus, or the keyboard would close.)
  */
-function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEditor; onClose: () => void }) {
+/** What the Sort List panel says applies to a list: which items are kept apart, and where that's set. */
+function sortHint(r: ListRules, checklist: boolean): string {
+  const apart = [r.flagsFirst && "flagged items stay on top", r.checkedLast && checklist && "checked items at the bottom"].filter(Boolean).join(" and ");
+  const groups = apart ? `${apart[0].toUpperCase()}${apart.slice(1)}; the rest sort within.` : "Flagged and checked items sort with the rest.";
+  return `${groups} Sub-items move with their item. The note's ••• menu ▸ Lists sets this for all its lists.`;
+}
+
+function ItemMenu({ editor, pos, anchor, rules, onClose }: MenuState & { editor: TEditor; rules: ListRules; onClose: () => void }) {
   const { ref, style } = usePopup(anchor, onClose, editor);
   const [sorting, setSorting] = useState(false);
 
@@ -964,8 +990,11 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
   };
   const ch = () => editor.chain().focus();
   const auto = listAutoSort(item.list);
-  // A list kept in an order of its own (not just by flag) can't be rearranged by hand.
-  const fixed = !!auto && auto !== "priority";
+  const own = listRules(item.list, rules);
+  // A list kept in an order (not just grouped by flag or check) can't be rearranged by hand.
+  const fixed = fixedOrder(own);
+  // Its note keeps its lists in an order, and this list follows it.
+  const byNote = !auto && fixedOrder(rules);
 
   if (sorting) {
     const last = item.list.attrs.sortBy as string | null;
@@ -981,13 +1010,15 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
           role="menuitemcheckbox"
           aria-checked={!!auto}
           onClick={act(() => ch().setListAutoSort(!auto, pos).run())}
-          title="Keep this list in order as items are added, edited, flagged or checked"
+          title="Keep this list in an order of its own as items are added, edited, flagged or checked, whatever the note does"
         >
           Keep Sorted
           <i className={"switch" + (auto ? " on" : "")} aria-hidden="true" />
         </button>
-        <div className="menu-caption">{auto ? "Keep sorted by" : "Sort once by"}</div>
-        {SORT_MODES.map(({ mode, label }) => {
+        <div className="menu-caption">
+          {auto ? "Keep sorted by" : byNote ? `This note keeps its lists sorted ${LIST_ORDER_NAMES[rules.order]}` : "Sort once by"}
+        </div>
+        {(auto ? KEEP_SORTED_MODES : byNote ? [] : SORT_MODES).map(({ mode, label }) => {
           const on = auto ? auto === mode : last === mode;
           return (
             <button
@@ -1001,15 +1032,12 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
             </button>
           );
         })}
-        {!auto && (
+        {!auto && !byNote && (
           <button role="menuitem" disabled={!editor.can().reverseList(pos)} onClick={act(() => ch().reverseList(pos).run())}>
             Reverse Order
           </button>
         )}
-        <p className="menu-hint">
-          Flagged items stay on top{settings.get().sinkChecked ? " and checked items at the bottom" : ""}; the rest sort
-          within. Sub-items move with their item.
-        </p>
+        <p className="menu-hint">{sortHint(own, kind === "checklist")}</p>
       </div>
     );
   }
@@ -1104,7 +1132,11 @@ function ItemMenu({ editor, pos, anchor, onClose }: MenuState & { editor: TEdito
       <button role="menuitem" aria-haspopup="menu" onClick={() => setSorting(true)}>
         Sort List…
         <span className="menu-sort-state">
-          {auto ? `Auto · ${SORT_MODES.find((m) => m.mode === auto)?.label}` : ""}
+          {auto
+            ? `Auto · ${KEEP_SORTED_MODES.find((m) => m.mode === auto)?.label}`
+            : byNote
+              ? `Note · ${LIST_ORDER_NAMES[rules.order]}`
+              : ""}
           <I.Chevron width={14} height={14} style={{ transform: "rotate(-90deg)" }} />
         </span>
       </button>

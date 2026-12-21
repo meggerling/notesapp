@@ -53,7 +53,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         "Use search or list_notes to find notes, fetch to read one, and create_note / update_note to write. " +
         "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic). " +
         "List and checklist items can be flagged by starting their text with 🔴 (urgent), 🟡 or 🟢, " +
-        "e.g. '- [ ] 🔴 Call the bank'; flagged items are kept at the top of their list.",
+        "e.g. '- [ ] 🔴 Call the bank'. A note can be set to keep flagged items at the top of its lists; " +
+        "write items in the order you want them, and the app sorts them where the note asks for it.",
     },
   );
 

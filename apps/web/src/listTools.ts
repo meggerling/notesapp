@@ -1,16 +1,17 @@
 /**
  * List tools for bulleted, numbered and checklist lists (docs/ux-plan.md §6.3):
- *  - Flags: red / yellow / green on any item (data-priority on the <li>). Flagged items keep to the top of
- *    their list (red, then yellow, then green) and, if enabled, checked items sink to the bottom. A sort
- *    moves only the items that have to move, and plays as an animation (listMotion.ts).
+ *  - Flags: red / yellow / green on any item (data-priority on the <li>). Each note decides how its lists keep
+ *    order (docs/settings-plan.md): flagged items to the top (red, then yellow, then green), checked items to
+ *    the bottom, and an order within those groups; your defaults in Settings stand in for what it doesn't say.
+ *    A sort moves only the items that have to move, and plays as an animation (listMotion.ts).
  *  - Commands that act on every item the selection touches (flag, move, delete), Turn Into, and Check All,
  *    Uncheck All and Delete Checked Items for a checklist. Their keys are in commands/editor.ts.
  *  - Typing "- ", "1. " or "[ ] " in a one-item list turns it into that kind; pasting lines into a list makes
  *    an item of each, and pasting Markdown elsewhere makes rich text; ⌘-click on a checkbox toggles them all.
  *  - The checked items at the bottom of a checklist can fold into one "7 completed" row (per device).
- *  - Sorting a list once (A–Z, recently edited, newest…) or keeping it sorted. Items carry when they were
- *    made and last edited (data-created / data-updated, ms since 1970); a list kept sorted carries
- *    data-sort and data-sort-auto.
+ *  - Sorting a list once (A–Z, recently edited, newest…) or keeping it sorted its own way, whatever its note
+ *    does. Items carry when they were made and last edited (data-created / data-updated, ms since 1970); a
+ *    list kept sorted its own way carries data-sort and data-sort-auto.
  *  - Select Multiple (multiSelect.ts): commands that act on several items wherever they are (flag, nest,
  *    move out, change kind, delete, move elsewhere), for the picked items or the items a selection touches.
  * The drag handle and the touch gestures are in listHandle.ts.
@@ -20,7 +21,20 @@ import { Fragment, Slice, type Node as PMNode, type Schema } from "@tiptap/pm/mo
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { canJoin } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { PRIORITIES, PRIORITY_EMOJI, isIsoDay, markdownToHtml, type Priority } from "@quill/shared";
+import {
+  PRIORITIES,
+  PRIORITY_EMOJI,
+  PRIORITY_RANK,
+  isIsoDay,
+  isListSort,
+  itemGroup,
+  markdownToHtml,
+  rulesForList,
+  sortedIndices,
+  type ListRules,
+  type ListSort,
+  type Priority,
+} from "@quill/shared";
 import { ListMotion, HOLD, SLIDE } from "./listMotion";
 import { HandleView } from "./listHandle";
 import { MultiSelectPlugin, mapThrough, pickState, recordRemap, topItems } from "./multiSelect";
@@ -33,10 +47,14 @@ export type ListKind = "bullets" | "numbered" | "checklist" | "plain";
 
 export const ITEM_TYPES = new Set(["listItem", "taskItem"]);
 export const LIST_TYPES = new Set(["bulletList", "orderedList", "taskList"]);
-export const RANK: Record<string, number> = { red: 0, yellow: 1, green: 2 };
+export const RANK: Record<string, number> = PRIORITY_RANK;
 
-/** Ways to sort a list. Flagged (and, if set, checked) items always keep their place in the order. */
-export type SortMode = "priority" | "alpha" | "alpha-desc" | "edited" | "edited-old" | "newest" | "oldest";
+/**
+ * Ways to sort a list. "priority": flagged items on top (in this list, whatever its note says); the others
+ * order the items within their groups (flagged and checked items, where the note keeps them apart).
+ */
+export type SortMode = ListSort;
+/** The ways to sort a list once. Keep Sorted also offers "manual" (KEEP_SORTED_MODES). */
 export const SORT_MODES: { mode: SortMode; label: string }[] = [
   { mode: "priority", label: "Priority" },
   { mode: "alpha", label: "A → Z" },
@@ -46,7 +64,9 @@ export const SORT_MODES: { mode: SortMode; label: string }[] = [
   { mode: "newest", label: "Newest First" },
   { mode: "oldest", label: "Oldest First" },
 ];
-const isSortMode = (v: unknown): v is SortMode => SORT_MODES.some((m) => m.mode === v);
+/** What a list can keep to of its own: its own order, Manually among them (in a note that sorts its lists). */
+export const KEEP_SORTED_MODES: { mode: SortMode; label: string }[] = [{ mode: "manual", label: "Manually" }, ...SORT_MODES];
+const isSortMode = isListSort;
 export const LIST_KINDS: ListKind[] = ["bullets", "numbered", "checklist", "plain"];
 export const LIST_KIND_NAMES: Record<ListKind, string> = {
   bullets: "Bulleted List",
@@ -60,8 +80,8 @@ const KIND_TYPES: Record<Exclude<ListKind, "plain">, string> = { bullets: "bulle
 export const REMOTE = "quill:remote";
 
 export interface ListToolsOptions {
-  /** Whether checked items should sink below unchecked ones (read on every change). */
-  sinkChecked: () => boolean;
+  /** How this note's lists keep their order: its own rules, then your defaults (read on every change). */
+  rules: () => ListRules;
   /** The item handle was clicked/tapped: show the item menu for the item at `pos`. */
   onOpenMenu: (pos: number, anchor: DOMRect) => void;
   /** The note being edited: which checklists are folded is remembered per note, on this device. */
@@ -128,10 +148,18 @@ declare module "@tiptap/core" {
       joinLineBackward: () => ReturnType;
       /** Sort, once, the list holding the item at `pos` (its own level; sub-items go along). */
       sortList: (mode: SortMode, pos: number) => ReturnType;
-      /** Reverse the order of the list holding the item at `pos` (flagged items stay on top). */
+      /** Reverse the order of the list holding the item at `pos` (within its flagged and checked groups). */
       reverseList: (pos: number) => ReturnType;
-      /** Keep (or stop keeping) the list holding the item at `pos` sorted by `mode` (default: its last one). */
+      /**
+       * Keep (or stop keeping) the list holding the item at `pos` sorted its own way, by `mode` (default: its
+       * last one). Not kept: it follows its note.
+       */
       setListAutoSort: (on: boolean, pos: number, mode?: SortMode) => ReturnType;
+      /**
+       * Puts back the order the note's lists had before its rules last changed (Undo of Flagged Items on
+       * Top and the like). False if anything changed since.
+       */
+      undoListRulesSort: () => ReturnType;
     };
   }
 }
@@ -268,54 +296,38 @@ export function currentItemPriority(state: EditorState): Priority | null | undef
 
 // ---------- Sorting and moving ----------------------------------------------
 
-/** Sort key: flagged before unflagged, and (if enabled) checked after unchecked. */
-export function sortKey(node: PMNode, sinkChecked: boolean): number {
-  const p = RANK[node.attrs.priority as string] ?? 3;
-  return (sinkChecked && node.attrs.checked ? 4 : 0) + p;
+/** Sort key: its group, by the list's rules (flagged first if they say so, checked last if they say so). */
+export function sortKey(node: PMNode, rules: ListRules): number {
+  return itemGroup({ priority: node.attrs.priority as string | null, checked: !!node.attrs.checked }, rules);
 }
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const ownText = (n: PMNode) => n.firstChild?.textContent.trim() ?? "";
-const made = (n: PMNode) => Number(n.attrs.created) || 0;
-const edited = (n: PMNode) => Number(n.attrs.updated) || made(n);
+/** An item's own line, as typed (not trimmed). */
+const lineText = (n: PMNode) => n.firstChild?.textContent ?? "";
+const sortable = (n: PMNode) => ({
+  text: ownText(n),
+  created: Number(n.attrs.created) || 0,
+  updated: Number(n.attrs.updated) || 0,
+  priority: n.attrs.priority as string | null,
+  checked: !!n.attrs.checked,
+});
 
-/** How two items compare under `mode` (0: no preference, so they keep their order). */
-function compareBy(mode: SortMode | null): (a: PMNode, b: PMNode) => number {
-  const alpha = (dir: 1 | -1) => (a: PMNode, b: PMNode) => {
-    const x = ownText(a);
-    const y = ownText(b);
-    if (!x !== !y) return x ? -1 : 1; // empty items last either way
-    return dir * collator.compare(x, y);
-  };
-  switch (mode) {
-    case "alpha":
-      return alpha(1);
-    case "alpha-desc":
-      return alpha(-1);
-    case "edited":
-      return (a, b) => edited(b) - edited(a);
-    case "edited-old":
-      return (a, b) => edited(a) - edited(b);
-    case "newest":
-      return (a, b) => made(b) - made(a);
-    case "oldest":
-      return (a, b) => made(a) - made(b);
-    default:
-      return () => 0;
-  }
-}
-
-/** The mode a list is kept sorted by, or null if it isn't. */
+/** The way a list is kept sorted of its own, or null if it follows its note. */
 export function listAutoSort(list: PMNode): SortMode | null {
   return list.attrs.autoSort ? (isSortMode(list.attrs.sortBy) ? list.attrs.sortBy : "priority") : null;
 }
 
-/** The order (old indices) the list's items should be in: by flag/check group, then `mode`. */
-function sortedOrder(list: PMNode, sinkChecked: boolean, mode: SortMode | null): number[] {
-  const items = children(list);
-  const keys = items.map((c) => sortKey(c, sinkChecked));
-  const cmp = compareBy(mode);
-  return items.map((_, i) => i).sort((a, b) => keys[a] - keys[b] || cmp(items[a], items[b]) || a - b);
+/** The rules a list follows: its note's (`note`), unless it's kept sorted its own way. */
+export function listRules(list: PMNode, note: ListRules): ListRules {
+  return rulesForList(note, listAutoSort(list));
+}
+
+/** A list kept in an order (not just grouped): its items can't be put in place by hand. */
+export const fixedOrder = (rules: ListRules) => rules.order !== "manual";
+
+/** The order (old indices) the list's items should be in under `rules`. */
+function sortedOrder(list: PMNode, rules: ListRules): number[] {
+  return sortedIndices(children(list).map(sortable), rules);
 }
 
 const inOrder = (order: number[]) => order.every((v, i) => v === i);
@@ -339,13 +351,13 @@ function children(node: PMNode): PMNode[] {
 }
 
 /** The run of siblings sharing the item's sort key: the range it may move within. */
-export function groupRange(list: PMNode, index: number, sinkChecked: boolean): [number, number] {
+export function groupRange(list: PMNode, index: number, rules: ListRules): [number, number] {
   const items = children(list);
-  const key = sortKey(items[index], sinkChecked);
+  const key = sortKey(items[index], rules);
   let lo = index;
   let hi = index;
-  while (lo > 0 && sortKey(items[lo - 1], sinkChecked) === key) lo--;
-  while (hi < items.length - 1 && sortKey(items[hi + 1], sinkChecked) === key) hi++;
+  while (lo > 0 && sortKey(items[lo - 1], rules) === key) lo--;
+  while (hi < items.length - 1 && sortKey(items[hi + 1], rules) === key) hi++;
   return [lo, hi];
 }
 
@@ -492,11 +504,11 @@ function withCursorIn<C extends { setTextSelection: (p: number) => C }>(c: C, st
 }
 
 /** Moves a run of items within their group. They must share one sort key; false if they can't move that way. */
-function moveBlock(tr: Transaction | null, b: Block, dir: MoveDir, sink: boolean): boolean {
+function moveBlock(tr: Transaction | null, b: Block, dir: MoveDir, rules: ListRules): boolean {
   const items = children(b.list);
-  const key = sortKey(items[b.from], sink);
-  for (let i = b.from; i <= b.to; i++) if (sortKey(items[i], sink) !== key) return false;
-  const [lo, hi] = groupRange(b.list, b.from, sink);
+  const key = sortKey(items[b.from], rules);
+  for (let i = b.from; i <= b.to; i++) if (sortKey(items[i], rules) !== key) return false;
+  const [lo, hi] = groupRange(b.list, b.from, rules);
   const size = b.to - b.from + 1;
   const target = { up: b.from - 1, down: b.from + 1, top: lo, bottom: hi - size + 1 }[dir];
   if (target < lo || target + size - 1 > hi || target === b.from) return false;
@@ -510,27 +522,43 @@ function moveBlock(tr: Transaction | null, b: Block, dir: MoveDir, sink: boolean
 }
 
 /**
- * Sorts every list in the document that is out of order: by flag (and check) group, and lists kept sorted
- * by their mode too. Lists `skip` says to leave alone are left as they are. True if anything moved.
+ * Sorts every list in the document that is out of order under its rules (`note`'s, or the list's own).
+ * Lists `skip` says to leave alone are left as they are. True if anything moved; each move is added to
+ * `applied`, if given, so it can be undone.
  */
-function sortAllLists(tr: Transaction, sinkChecked: boolean, skip?: (list: PMNode, pos: number) => boolean): boolean {
+function sortAllLists(
+  tr: Transaction,
+  note: ListRules,
+  skip?: (list: PMNode, pos: number) => boolean,
+  applied?: { pos: number; order: number[] }[],
+): boolean {
   let moved = false;
   for (let guard = 0; guard < 200; guard++) {
     let found: { pos: number; order: number[] } | null = null;
     tr.doc.descendants((node, pos) => {
       if (found) return false;
       if (!LIST_TYPES.has(node.type.name)) return true;
-      const order = sortedOrder(node, sinkChecked, listAutoSort(node));
+      const order = sortedOrder(node, listRules(node, note));
       if (inOrder(order) || skip?.(node, pos)) return true;
       found = { pos, order };
       return false;
     });
     if (!found) return moved;
     const { pos, order } = found as { pos: number; order: number[] };
-    moved = reorderList(tr, pos, order) || moved;
+    if (reorderList(tr, pos, order)) {
+      moved = true;
+      applied?.push({ pos, order });
+    }
   }
   return moved;
 }
+
+/** Marks a transaction made after a note's list rules changed: its lists sort to the new rules. */
+export const LIST_RULES_CHANGED = "quill:listRules";
+/** Marks a transaction whose order must stand as it is (an Undo of a re-sort): lists aren't sorted for it. */
+const NO_SORT = "quill:noSort";
+/** The last re-sort for a change of rules, per editor: what it moved, and the note it made (see undoListRulesSort). */
+const rulesSorts = new WeakMap<object, { after: PMNode; applied: { pos: number; order: number[] }[] }>();
 
 /** Counts of each (priority, checked) combination: changes only when a flag or check changes. */
 function checkedCount(doc: PMNode): number {
@@ -867,7 +895,7 @@ function joinListsAt(tr: Transaction, pos: number) {
  * before child `index` of the list at `listPos`, becoming that list's kind of item.
  * Returns where the picked items are afterwards, or null if nothing moved.
  */
-export function moveItemsTo(tr: Transaction, positions: number[], listPos: number, index: number, sinkChecked: boolean): number[] | null {
+export function moveItemsTo(tr: Transaction, positions: number[], listPos: number, index: number, rules: ListRules): number[] | null {
   const doc = tr.doc;
   const top = topItems(doc, positions);
   const list = doc.nodeAt(listPos);
@@ -896,7 +924,7 @@ export function moveItemsTo(tr: Transaction, positions: number[], listPos: numbe
   const start = tr.steps.length;
   removeItems(tr, top);
   tr.insert(tr.mapping.slice(start).map(target), Fragment.fromArray(moved));
-  sortAllLists(tr, sinkChecked);
+  sortAllLists(tr, rules);
   const found = new Map<PMNode, number>();
   tr.doc.descendants((node, pos) => {
     if (moved.includes(node) && !found.has(node)) found.set(node, pos);
@@ -915,7 +943,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
   priority: 900,
 
   addOptions() {
-    return { sinkChecked: () => true, onOpenMenu: () => {}, noteId: null };
+    return { rules: () => ({ flagsFirst: false, checkedLast: true, order: "manual" }), onOpenMenu: () => {}, noteId: null };
   },
 
   addGlobalAttributes() {
@@ -953,7 +981,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
         attributes: {
           priority: {
             default: null,
-            keepOnSplit: false, // a new item from Enter (or a sub-item under it) starts unflagged
+            keepOnSplit: false, // a new item from Enter starts unflagged (unless flagged items stay on top: see carryFlag)
             parseHTML: (el) => {
               const v = el.getAttribute("data-priority");
               return (PRIORITIES as readonly string[]).includes(v ?? "") ? v : null;
@@ -981,7 +1009,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
   },
 
   addCommands() {
-    const sink = () => this.options.sinkChecked();
+    const rules = () => this.options.rules();
     return {
       setItemPriority:
         (priority, pos) =>
@@ -1011,9 +1039,9 @@ export const ListTools = Extension.create<ListToolsOptions>({
         (dir, pos) =>
         ({ tr, state, dispatch }) => {
           const b = selectedBlock(state, pos);
-          // A list kept in an order of its own (not just by flag) can't be rearranged by hand.
-          const auto = b && listAutoSort(b.list);
-          if (!b || (auto && auto !== "priority") || !moveBlock(dispatch ? tr : null, b, dir, sink())) return false;
+          // A list kept in an order (not just grouped by flag or check) can't be rearranged by hand.
+          const r = b && listRules(b.list, rules());
+          if (!b || !r || fixedOrder(r) || !moveBlock(dispatch ? tr : null, b, dir, r)) return false;
           if (dispatch) tr.scrollIntoView();
           return true;
         },
@@ -1076,7 +1104,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
         (pos) =>
         ({ tr, state, dispatch }) => {
           const list = checklistAt(state, pos);
-          if (!list || !sink()) return false;
+          if (!list || !rules().checkedLast) return false;
           const c = checklists(state.doc).find((x) => x.pos === list.pos);
           if (!c || (!c.done.length && !foldKey.getState(state)?.folded.has(c.index))) return false;
           if (dispatch) tr.setMeta(foldKey, { toggle: c.index } satisfies FoldMeta);
@@ -1312,7 +1340,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
           const item = findItem(tr.doc, tr.selection.from, pos);
           if (!item) return false;
           if (dispatch) {
-            const order = sortedOrder(item.list, sink(), mode);
+            const order = sortedOrder(item.list, rulesForList(listRules(item.list, rules()), mode));
             if (!inOrder(order)) reorderList(tr, item.listPos, order);
             tr.setNodeAttribute(item.listPos, "sortBy", mode);
           }
@@ -1322,10 +1350,11 @@ export const ListTools = Extension.create<ListToolsOptions>({
         (pos) =>
         ({ tr, dispatch }) => {
           const item = findItem(tr.doc, tr.selection.from, pos);
-          if (!item || item.list.childCount < 2 || listAutoSort(item.list)) return false;
+          const r = item && listRules(item.list, rules());
+          if (!item || !r || item.list.childCount < 2 || fixedOrder(r)) return false;
           if (dispatch) {
             const items = children(item.list);
-            const keys = items.map((c) => sortKey(c, sink()));
+            const keys = items.map((c) => sortKey(c, r));
             reorderList(
               tr,
               item.listPos,
@@ -1342,10 +1371,27 @@ export const ListTools = Extension.create<ListToolsOptions>({
           if (dispatch) {
             const by = mode ?? (isSortMode(item.list.attrs.sortBy) ? item.list.attrs.sortBy : "priority");
             tr.setNodeMarkup(item.listPos, undefined, { ...item.list.attrs, autoSort: on, sortBy: by });
-            if (on) {
-              const order = sortedOrder(tr.doc.nodeAt(item.listPos)!, sink(), by);
-              if (!inOrder(order)) reorderList(tr, item.listPos, order);
+            // Into its own order, or (no longer kept its own way) its note's.
+            const list = tr.doc.nodeAt(item.listPos)!;
+            const order = sortedOrder(list, listRules(list, rules()));
+            if (!inOrder(order)) reorderList(tr, item.listPos, order);
+          }
+          return true;
+        },
+      undoListRulesSort:
+        () =>
+        ({ tr, state, dispatch }) => {
+          const last = rulesSorts.get(this.editor);
+          if (!last || last.after !== state.doc || !last.applied.length) return false;
+          if (dispatch) {
+            // Each move undone, last first: the item now at i came from last.order[i].
+            for (const { pos, order } of [...last.applied].reverse()) {
+              const back: number[] = [];
+              order.forEach((from, i) => (back[from] = i));
+              reorderList(tr, pos, back);
             }
+            tr.setMeta(NO_SORT, true).setMeta("addToHistory", false);
+            rulesSorts.delete(this.editor);
           }
           return true;
         },
@@ -1487,26 +1533,61 @@ export const ListTools = Extension.create<ListToolsOptions>({
     let foldView: { lingerTimer?: ReturnType<typeof setTimeout> } = {};
     return [
       MultiSelectPlugin(),
+      // Return in a flagged item of a list that keeps flagged items on top: the new item gets the same
+      // flag, so it shows up as the next line instead of dropping below the flagged ones. (Elsewhere a
+      // new item starts plain.) Recognised by its shape: one more item in the list, right after the one
+      // the cursor was in, the two lines together holding that line's text.
+      new Plugin({
+        key: new PluginKey("carryFlag"),
+        appendTransaction: (trs, oldState, newState) => {
+          if (!trs.some((t) => t.docChanged) || trs.some((t) => t.getMeta(REMOTE) || t.getMeta("preventUpdate"))) return null;
+          if (!oldState.selection.empty || !newState.selection.empty) return null;
+          const was = findItem(oldState.doc, oldState.selection.from);
+          const flag = was?.node.attrs.priority as Priority | null | undefined;
+          if (!was || !flag || !lineText(was.node).trim()) return null;
+          if (!listRules(was.list, opts.rules()).flagsFirst) return null;
+          const now = findItem(newState.doc, newState.selection.from);
+          if (!now || now.index === 0 || now.node.attrs.priority || now.node.type !== was.node.type) return null;
+          const listPos = trs.reduce((p, t) => t.mapping.map(p), was.listPos);
+          if (now.listPos !== listPos || now.list.childCount !== was.list.childCount + 1) return null;
+          const above = now.list.child(now.index - 1);
+          if (above.attrs.priority !== flag || lineText(above) + lineText(now.node) !== lineText(was.node)) return null;
+          return newState.tr.setNodeAttribute(now.pos, "priority", flag);
+        },
+      }),
       // Keep lists sorted after every change made here: a flag or a check, and also an indent, an
       // outdent or a paste that puts an item among others of another kind. (Not when another device's
       // version replaces the note.) A list already in order costs one pass. Plays the move.
       new Plugin({
         key: new PluginKey("listSort"),
         appendTransaction: (trs, oldState, newState) => {
+          // An Undo of a re-sort puts items back where they were: leave them there.
+          if (trs.some((t) => t.getMeta(NO_SORT))) return null;
+          const rulesChanged = trs.some((t) => t.getMeta(LIST_RULES_CHANGED));
           const changed = trs.some((t) => t.docChanged);
           // A list kept sorted waits while an item of it is typed in (an item jumping away mid-word would
           // be jarring): it falls into place once the cursor leaves the item.
           const moved = trs.some((t) => t.selectionSet && !t.getMeta("preventUpdate"));
-          if (!changed && !moved) return null;
-          const local = trs.some((t) => (t.docChanged || t.selectionSet) && !t.getMeta("preventUpdate") && !t.getMeta(REMOTE));
+          if (!changed && !moved && !rulesChanged) return null;
+          const local =
+            rulesChanged || trs.some((t) => (t.docChanged || t.selectionSet) && !t.getMeta("preventUpdate") && !t.getMeta(REMOTE));
           let tr: Transaction | null = null;
           if (local) {
             const sorting = newState.tr;
             const head = newState.selection.head;
-            // (A cursor that only moved re-sorts just the lists kept sorted.)
-            const skip = (list: PMNode, pos: number) =>
-              (!changed && !listAutoSort(list)) || (!!listAutoSort(list) && typingIn(list, pos, head));
-            if (sortAllLists(sorting, opts.sinkChecked(), skip)) tr = sorting.setMeta("listSort", true);
+            const note = opts.rules();
+            // (A cursor that only moved re-sorts just the lists kept in an order.)
+            const skip = (list: PMNode, pos: number) => {
+              const fixed = fixedOrder(listRules(list, note));
+              return (!changed && !fixed) || (fixed && typingIn(list, pos, head));
+            };
+            if (rulesChanged) {
+              // The note's rules changed (from its menu, or Settings): every list sorts now, as one step
+              // that the app's Undo takes back (see undoListRulesSort), not the editor's.
+              const applied: { pos: number; order: number[] }[] = [];
+              if (sortAllLists(sorting, note, undefined, applied)) tr = sorting.setMeta("listSort", true).setMeta("addToHistory", false);
+              rulesSorts.set(editor, { after: sorting.doc, applied });
+            } else if (sortAllLists(sorting, note, skip)) tr = sorting.setMeta("listSort", true);
             // Undo and redo put items back where they were, which needs no animation.
             const undoing = trs.some((t) => t.getMeta("history$"));
             if (!undoing && checkedCount(newState.doc) > checkedCount(oldState.doc)) haptic.success();
@@ -1529,7 +1610,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
       new Plugin<FoldState>({
         key: foldKey,
         state: {
-          init: () => ({ folded: loadFolds(opts.noteId), linger: new Set(), sink: opts.sinkChecked() }),
+          init: () => ({ folded: loadFolds(opts.noteId), linger: new Set(), sink: opts.rules().checkedLast }),
           apply: (tr, prev, oldState, newState) => {
             const meta = tr.getMeta(foldKey) as FoldMeta | undefined;
             let { folded, linger } = prev;
@@ -1545,7 +1626,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
             } else if (meta && "lingerDone" in meta) {
               linger = new Set();
             }
-            if (tr.docChanged && folded.size && opts.sinkChecked()) {
+            if (tr.docChanged && folded.size && opts.rules().checkedLast) {
               // Items that just joined a folded run stay visible while they move there.
               const was = new Set<PMNode>();
               for (const c of checklists(oldState.doc)) if (folded.has(c.index)) for (const d of c.done) if (d.node.firstChild) was.add(d.node.firstChild);
@@ -1557,12 +1638,12 @@ export const ListTools = Extension.create<ListToolsOptions>({
                 }
               }
             }
-            const sink = opts.sinkChecked();
+            const sink = opts.rules().checkedLast;
             return folded === prev.folded && linger === prev.linger && sink === prev.sink ? prev : { folded, linger, sink };
           },
         },
         appendTransaction: (trs, _old, state) => {
-          const index = foldedAt(state, state.selection.head, opts.sinkChecked());
+          const index = foldedAt(state, state.selection.head, opts.rules().checkedLast);
           if (index === null) return null;
           // The item holding the cursor was checked and folded away: the cursor goes to the last item
           // still showing. Otherwise the cursor was put there (by Undo, say): show the items.
@@ -1580,7 +1661,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
         props: {
           decorations(state) {
             const fold = foldKey.getState(state);
-            if (!fold || !opts.sinkChecked()) return null;
+            if (!fold || !opts.rules().checkedLast) return null;
             const decos: Decoration[] = [];
             for (const c of checklists(state.doc)) {
               if (!c.done.length) continue;

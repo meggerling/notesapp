@@ -133,7 +133,23 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
   },
   {
     label: "Note",
-    items: ["note.pin", "note.moveTo", "note.tag", "note.duplicate", "-", "note.copyLink", "note.copyMarkdown", "-", "note.trash", "note.restore", "note.deleteForever", "-", "trash.empty"],
+    items: [
+      "note.pin",
+      "note.moveTo",
+      "note.tag",
+      "note.duplicate",
+      "-",
+      { submenu: "Lists", items: ["note.flagsFirst", "note.checkedLast", "-", "note.listOrder", "-", "note.listDefaults"] },
+      "-",
+      "note.copyLink",
+      "note.copyMarkdown",
+      "-",
+      "note.trash",
+      "note.restore",
+      "note.deleteForever",
+      "-",
+      "trash.empty",
+    ],
   },
   { label: "View", items: ["view.list", "view.gallery", "-", "view.sidebar", "-", "view.sort", "view.groupByDate", "view.compact", "view.pinned"] },
   { label: "Go", items: ["nav.back", "nav.forward", "-", "go.scope"] },
@@ -155,8 +171,9 @@ function entry(c: Command, ctx: CommandContext): MenuEntry {
   const enabled = c.editor ? !!ctx.editor : isEnabled(c, ctx);
   if (c.variants) {
     // All the choices, the current one ticked, rather than the ⌘K bar's "everything but this one".
-    const current =
-      c.id === "go.scope"
+    const current = c.current
+      ? c.current(ctx)
+      : c.id === "go.scope"
         ? ctx.scope
         : c.id === "view.sort"
           ? ctx.view.sort
@@ -172,7 +189,7 @@ function entry(c: Command, ctx: CommandContext): MenuEntry {
       submenu: all.map((v) => ({
         id: c.id,
         arg: v.arg,
-        label: v.title.replace(/^(Go to|Move Note to|Move \d+ Notes to|Sort by|Tag Note|Tag \d+ Notes) /, ""),
+        label: v.title.replace(/^(Go to|Move Note to|Move \d+ Notes to|Sort by|Tag Note|Tag \d+ Notes|Keep Lists Sorted:) /, ""),
         enabled,
         ...(current !== undefined ? { checked: v.arg === current } : {}),
       })),
@@ -243,6 +260,9 @@ export function noteMenuEntries(ctx = currentContext()): MenuEntry[] {
     ...(ctx.tags.some((t) => !t.implied) ? [e("note.tag")] : []),
     e("note.duplicate"),
     e("note.saveAsTemplate"),
+    ...(ctx.targets.length === 1
+      ? [sep, { label: "Lists", enabled: true, submenu: [e("note.flagsFirst"), e("note.checkedLast"), sep, e("note.listOrder"), sep, e("note.listDefaults")] }]
+      : []),
     sep,
     ...(ctx.signedIn ? [e("note.copyLink")] : []),
     e("note.copyMarkdown"),
