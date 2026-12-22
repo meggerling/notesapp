@@ -332,16 +332,16 @@ function sortedOrder(list: PMNode, rules: ListRules): number[] {
 
 const inOrder = (order: number[]) => order.every((v, i) => v === i);
 
-/** Whether the cursor (`head`) is in the own text of one of the items of the list at `pos`. */
-function typingIn(list: PMNode, pos: number, head: number): boolean {
-  let inside = false;
+/** The index of the item of the list at `pos` whose own line holds the cursor (`head`), if one does. */
+function typingIn(list: PMNode, pos: number, head: number): number | null {
+  let at: number | null = null;
   let p = pos + 1;
-  list.forEach((item) => {
+  list.forEach((item, _, i) => {
     const ownEnd = p + 1 + (item.firstChild?.nodeSize ?? 0);
-    if (head > p && head < ownEnd) inside = true;
+    if (head > p && head < ownEnd) at = i;
     p += item.nodeSize;
   });
-  return inside;
+  return at;
 }
 
 function children(node: PMNode): PMNode[] {
@@ -529,7 +529,7 @@ function moveBlock(tr: Transaction | null, b: Block, dir: MoveDir, rules: ListRu
 function sortAllLists(
   tr: Transaction,
   note: ListRules,
-  skip?: (list: PMNode, pos: number) => boolean,
+  hold?: (list: PMNode, pos: number) => number | null,
   applied?: { pos: number; order: number[] }[],
 ): boolean {
   let moved = false;
@@ -538,8 +538,16 @@ function sortAllLists(
     tr.doc.descendants((node, pos) => {
       if (found) return false;
       if (!LIST_TYPES.has(node.type.name)) return true;
-      const order = sortedOrder(node, listRules(node, note));
-      if (inOrder(order) || skip?.(node, pos)) return true;
+      let order = sortedOrder(node, listRules(node, note));
+      // An item held in place (being typed in) stays just above the item now below it (or last, if
+      // none is); the others sort around it.
+      const held = inOrder(order) ? null : hold?.(node, pos);
+      if (held != null) {
+        order = order.filter((i) => i !== held);
+        const below = held + 1 < node.childCount ? order.indexOf(held + 1) : order.length;
+        order.splice(below, 0, held);
+      }
+      if (inOrder(order)) return true;
       found = { pos, order };
       return false;
     });
@@ -560,7 +568,19 @@ const NO_SORT = "quill:noSort";
 /** The last re-sort for a change of rules, per editor: what it moved, and the note it made (see undoListRulesSort). */
 const rulesSorts = new WeakMap<object, { after: PMNode; applied: { pos: number; order: number[] }[] }>();
 
-/** Counts of each (priority, checked) combination: changes only when a flag or check changes. */
+/** How many items have each flag, and how many are checked: changes when a flag or a check does. */
+function marksOf(doc: PMNode): string {
+  const n: Record<string, number> = { red: 0, yellow: 0, green: 0, checked: 0 };
+  doc.descendants((node) => {
+    if (!ITEM_TYPES.has(node.type.name)) return;
+    const p = node.attrs.priority as string | null;
+    if (p && p in n) n[p]++;
+    if (node.attrs.checked) n.checked++;
+  });
+  return `${n.red}:${n.yellow}:${n.green}:${n.checked}`;
+}
+
+/** How many items are checked. */
 function checkedCount(doc: PMNode): number {
   let n = 0;
   doc.descendants((node) => {
@@ -1565,8 +1585,9 @@ export const ListTools = Extension.create<ListToolsOptions>({
           if (trs.some((t) => t.getMeta(NO_SORT))) return null;
           const rulesChanged = trs.some((t) => t.getMeta(LIST_RULES_CHANGED));
           const changed = trs.some((t) => t.docChanged);
-          // A list kept sorted waits while an item of it is typed in (an item jumping away mid-word would
-          // be jarring): it falls into place once the cursor leaves the item.
+          // A list waits while an item of it is typed in (an item jumping away mid-word would be jarring):
+          // it falls into place once the cursor leaves the item, by Return, a click or an arrow key. A flag
+          // or a check moves its item at once, even while the cursor is in it.
           const moved = trs.some((t) => t.selectionSet && !t.getMeta("preventUpdate"));
           if (!changed && !moved && !rulesChanged) return null;
           const local =
@@ -1574,20 +1595,24 @@ export const ListTools = Extension.create<ListToolsOptions>({
           let tr: Transaction | null = null;
           if (local) {
             const sorting = newState.tr;
-            const head = newState.selection.head;
             const note = opts.rules();
-            // (A cursor that only moved re-sorts just the lists kept in an order.)
-            const skip = (list: PMNode, pos: number) => {
-              const fixed = fixedOrder(listRules(list, note));
-              return (!changed && !fixed) || (fixed && typingIn(list, pos, head));
+            // Typing: the line holding the cursor changed, or is a new, empty one (Return). A change that
+            // leaves that line as it was (an indent, an outdent) sorts at once, like a flag or a check.
+            const marked = changed && marksOf(oldState.doc) !== marksOf(newState.doc);
+            const line = (s: EditorState) => {
+              const item = findItem(s.doc, s.selection.head);
+              return item ? lineText(item.node) : null;
             };
+            const typing = !changed || line(newState) === "" || line(oldState) !== line(newState);
+            // (Read from `sorting`, whose cursor stays in its item as lists before it are sorted.)
+            const hold = (list: PMNode, pos: number) => (!marked && typing ? typingIn(list, pos, sorting.selection.head) : null);
             if (rulesChanged) {
               // The note's rules changed (from its menu, or Settings): every list sorts now, as one step
               // that the app's Undo takes back (see undoListRulesSort), not the editor's.
               const applied: { pos: number; order: number[] }[] = [];
               if (sortAllLists(sorting, note, undefined, applied)) tr = sorting.setMeta("listSort", true).setMeta("addToHistory", false);
               rulesSorts.set(editor, { after: sorting.doc, applied });
-            } else if (sortAllLists(sorting, note, skip)) tr = sorting.setMeta("listSort", true);
+            } else if (sortAllLists(sorting, note, hold)) tr = sorting.setMeta("listSort", true);
             // Undo and redo put items back where they were, which needs no animation.
             const undoing = trs.some((t) => t.getMeta("history$"));
             if (!undoing && checkedCount(newState.doc) > checkedCount(oldState.doc)) haptic.success();
