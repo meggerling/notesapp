@@ -1065,6 +1065,43 @@ test("with flagged items on top, Return in a flagged item makes the next item wi
   await context.close();
 });
 
+test("a list kept sorted waits for the line being typed: Return or a click sorts it", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t, flag) => `<li data-type="taskItem" data-checked="false"${flag ? ` data-priority="${flag}"` : ""}><p>${t}</p></li>`;
+    await createNote(
+      null,
+      `<h1>Pantry</h1><ul data-type="taskList" data-sort-auto="" data-sort="alpha">${item("Beans", "red")}${item("Apples")}${item("Cherries")}</ul><p>After</p>`,
+      { lists: { flagsFirst: true } },
+    );
+  });
+  await row(page, "Pantry").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const names = () => editor.evaluate((root) => [...root.querySelector("ul").children].map((li) => li.querySelector("p").textContent));
+  assert.deepEqual(await names(), ["Beans", "Apples", "Cherries"]);
+
+  // A new line after Apples: "Zucchini" stays where it's typed, though it sorts last.
+  await editor.locator("li p", { hasText: "Apples" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Zucchini");
+  assert.deepEqual(await names(), ["Beans", "Apples", "Zucchini", "Cherries"]);
+
+  // Return: Zucchini goes to its place; the new, empty line stays where the cursor is.
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await names(), ["Beans", "Apples", "", "Cherries", "Zucchini"]);
+  await page.keyboard.type("Almonds");
+  assert.deepEqual(await names(), ["Beans", "Apples", "Almonds", "Cherries", "Zucchini"]);
+
+  // A click outside the list: Almonds sorts too. (A flag still moves its item at once: the red one stayed on top.)
+  await editor.locator("p", { hasText: "After" }).click();
+  assert.deepEqual(await names(), ["Beans", "Almonds", "Apples", "Cherries", "Zucchini"]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("on a phone: swipe to indent and outdent, long-press a checkbox to drag", async () => {
   const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await page.evaluate(async () => {
