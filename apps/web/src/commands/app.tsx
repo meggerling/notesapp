@@ -1,5 +1,18 @@
 /** Commands for notes, folders and the app (as opposed to editing text: commands/editor.ts). */
-import { FOLDER_ICONS, FOLDER_INKS, folderInk, htmlToMarkdown, noteTitle, type FolderIcon, type FolderInk } from "@quill/shared";
+import {
+  FOLDER_ICONS,
+  FOLDER_INKS,
+  LIST_ORDERS,
+  LIST_ORDER_NAMES,
+  folderInk,
+  htmlToMarkdown,
+  isListOrder,
+  noteListRules,
+  noteTitle,
+  type FolderIcon,
+  type FolderInk,
+  type ListRules,
+} from "@quill/shared";
 import { db, type LocalNote } from "../db";
 import {
   createNote,
@@ -12,11 +25,12 @@ import {
   restoreNote,
   setFolderColor,
   setFolderIcon,
+  setNoteLists,
   setPinned,
   trashNote,
 } from "../actions";
 import { syncNow } from "../sync";
-import { settings } from "../settings";
+import { listRulesOf, settings } from "../settings";
 import { isMac } from "../platform";
 import { isMobile } from "../panes";
 import { lastUndo, remember, runUndo } from "../undo";
@@ -75,6 +89,38 @@ export const ICON_NAMES: Record<FolderIcon, string> = {
   music: "Music",
   leaf: "Leaf",
 };
+
+/** The note a note-list option acts on: the one note targeted, if it can change. */
+const listNote = (ctx: CommandContext) => (live(ctx) && one(ctx) ? ctx.targets[0] : null);
+
+/** What a change of a note's list rules says it did. */
+function listRulesMessage(patch: Partial<ListRules>): string {
+  if (patch.flagsFirst !== undefined) return patch.flagsFirst ? "Flagged items go to the top of this note's lists" : "Flagged items stay where you put them";
+  if (patch.checkedLast !== undefined) return patch.checkedLast ? "Checked items go to the bottom of this note's checklists" : "Checked items stay where they are";
+  if (patch.order) return patch.order === "manual" ? "This note's lists stay in your order" : `This note's lists are kept sorted ${LIST_ORDER_NAMES[patch.order]}`;
+  return "This note's lists follow your defaults";
+}
+
+/**
+ * Changes the list rules of the targeted note (`patch`; null: back to your defaults). The open note's lists
+ * sort to them at once (Editor.tsx); Undo puts the rules back, and the items too if nothing has changed since.
+ */
+async function setListRules(ctx: CommandContext, patch: Partial<ListRules> | null) {
+  const note = listNote(ctx);
+  if (!note) return;
+  const defaults = settings.get().listDefaults;
+  const before = noteListRules(defaults, note.lists);
+  const lists = patch ? { ...note.lists, ...patch } : null;
+  const after = noteListRules(defaults, lists);
+  const undoRules = await setNoteLists(note.id, lists);
+  // Only a note open here sorts now; and only a change of what applies moves anything.
+  const editor = ctx.editor && ctx.note?.id === note.id ? ctx.editor : null;
+  const moves = editor && (before.flagsFirst !== after.flagsFirst || before.checkedLast !== after.checkedLast || before.order !== after.order);
+  toast(listRulesMessage(patch ?? {}), async () => {
+    if (moves && !editor.isDestroyed) editor.commands.undoListRulesSort();
+    await undoRules();
+  });
+}
 
 /** Where the open folder is in the sidebar, and how many folders there are. */
 const placeOf = (ctx: CommandContext) => ({ index: ctx.folders.findIndex((f) => f.id === ctx.folder?.id), count: ctx.folders.length });
@@ -205,10 +251,63 @@ export const appCommands: Command[] = [
     when: (ctx) => live(ctx) && one(ctx),
     run: async (ctx) => {
       const note = ctx.targets[0];
-      const id = await createNote(note.folderId, note.body);
+      const id = await createNote(note.folderId, note.body, { lists: note.lists });
       ctx.app.open(id);
       toast(`Duplicated “${noteTitle(note.body)}”`, () => deleteForever(id));
     },
+  },
+  // A note's lists (docs/settings-plan.md §5): how they keep their order, over your defaults in Settings.
+  {
+    id: "note.flagsFirst",
+    title: "Flagged Items on Top",
+    group: "Note",
+    icon: I.Flag,
+    keywords: "lists sort priority flags order",
+    when: (ctx) => !!listNote(ctx),
+    checked: (ctx) => !!listNote(ctx) && listRulesOf(listNote(ctx)).flagsFirst,
+    run: (ctx) => setListRules(ctx, { flagsFirst: !listRulesOf(listNote(ctx)).flagsFirst }),
+  },
+  {
+    id: "note.checkedLast",
+    title: "Checked Items at Bottom",
+    group: "Note",
+    icon: I.Checklist,
+    keywords: "lists sort checklist done completed sink order",
+    when: (ctx) => !!listNote(ctx),
+    checked: (ctx) => !!listNote(ctx) && listRulesOf(listNote(ctx)).checkedLast,
+    run: (ctx) => setListRules(ctx, { checkedLast: !listRulesOf(listNote(ctx)).checkedLast }),
+  },
+  {
+    id: "note.listOrder",
+    title: "Keep Lists Sorted By…",
+    group: "Note",
+    icon: I.Sort,
+    keywords: "lists sort order alphabetical newest oldest edited manual",
+    when: (ctx) => !!listNote(ctx),
+    current: (ctx) => (listNote(ctx) ? listRulesOf(listNote(ctx)).order : undefined),
+    variants: (ctx) => {
+      const note = listNote(ctx);
+      const now = note ? listRulesOf(note).order : null;
+      return LIST_ORDERS.filter((o) => o !== now).map((o) => ({ arg: o, title: `Keep Lists Sorted: ${LIST_ORDER_NAMES[o]}` }));
+    },
+    run: (ctx, arg) => (isListOrder(arg) ? setListRules(ctx, { order: arg }) : ctx.app.commandBar({ command: "note.listOrder" })),
+  },
+  {
+    id: "note.listDefaults",
+    title: "Use My Defaults for Lists",
+    group: "Note",
+    keywords: "lists sort reset settings",
+    when: (ctx) => !!listNote(ctx)?.lists,
+    run: (ctx) => setListRules(ctx, null),
+  },
+  {
+    id: "note.listOptions",
+    title: "List Options…",
+    group: "Note",
+    icon: I.Sort,
+    keywords: "lists sort flagged checked order settings",
+    when: (ctx) => !!listNote(ctx),
+    run: (ctx) => ctx.app.listOptions(listNote(ctx)!.id),
   },
   {
     id: "note.copyLink",

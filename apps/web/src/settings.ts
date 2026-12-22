@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { BUILT_IN_LIST_RULES, cleanListRules, noteListRules, type ListRules, type NoteListRules } from "@quill/shared";
 
 export interface Settings {
   /** Sync server base URL, e.g. https://notes.example.com. */
@@ -14,8 +15,11 @@ export interface Settings {
   offline: boolean;
   /** User chose to use the app without an account (notes stay on this device). */
   localOnly: boolean;
-  /** Checked checklist items move to the bottom of their list. */
-  sinkChecked: boolean;
+  /**
+   * How lists keep their order in notes that haven't chosen for themselves (Settings ▸ Lists). Kept on
+   * this device for now (docs/settings-plan.md phase 2 makes it follow the account).
+   */
+  listDefaults: ListRules;
   /** Letter keys (N, /, ?, G then E…) work as shortcuts when you aren't typing. */
   singleKeys: boolean;
   /** iPhone: show a notification when a note changes on another device (it syncs either way). */
@@ -47,7 +51,11 @@ function read(): Settings {
     appleAccount: !!s.appleAccount,
     offline: !!s.offline,
     localOnly: !!s.localOnly,
-    sinkChecked: s.sinkChecked ?? true,
+    // Before list defaults, Move Checked Items to Bottom was the one list setting.
+    listDefaults: noteListRules(
+      { ...BUILT_IN_LIST_RULES, checkedLast: (s as { sinkChecked?: boolean }).sinkChecked ?? BUILT_IN_LIST_RULES.checkedLast },
+      cleanListRules(s.listDefaults),
+    ),
     singleKeys: s.singleKeys ?? true,
     changeAlerts: !!s.changeAlerts,
   };
@@ -71,3 +79,7 @@ export const settings = {
     return () => void listeners.delete(l);
   },
 };
+
+/** The rules a note's lists follow: its own, then your defaults. */
+export const listRulesOf = (note: { lists?: NoteListRules | null } | null | undefined): ListRules =>
+  noteListRules(current.listDefaults, note?.lists);

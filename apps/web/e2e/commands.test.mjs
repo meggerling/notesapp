@@ -142,6 +142,18 @@ async function tourDesktop(page, seen) {
   await page.waitForSelector('[role="menu"] >> nth=1');
   await collect(page, seen);
   await closeMenus(page);
+  // ••• ▸ Lists: turning a rule on gives the note rules of its own, and Use My Defaults then shows.
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Lists" }).hover();
+  await page.waitForSelector('[role="menu"] >> nth=1');
+  await collect(page, seen);
+  await page.getByRole("menuitemcheckbox", { name: "Flagged Items on Top" }).click();
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Lists" }).hover();
+  await page.waitForSelector('[data-command="note.listDefaults"]');
+  await collect(page, seen);
+  await closeMenus(page);
   await openMenu(page, row(page, "Ideas"), { button: "right" });
   await collect(page, seen);
   await closeMenus(page);
@@ -328,6 +340,13 @@ async function tourPhone(page, seen) {
   await settled(page);
   await page.locator(".ProseMirror li p", { hasText: "Passport" }).click();
   await collect(page, seen); // the format bar's Undo and Redo, for touch screens
+  // The note's ••• menu has no room for a submenu: List Options… opens a sheet.
+  await page.keyboard.press("Escape");
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await collect(page, seen);
+  await page.locator('[role="menu"] [data-command="note.listOptions"]').click();
+  await page.waitForSelector('.sheet[aria-label="List Options"]');
+  await collect(page, seen);
 }
 
 test("every command has a keyboard path and a mouse path", async () => {
@@ -475,7 +494,8 @@ test("a 20-item shopping list, by keyboard", async () => {
   const { context, page, errors } = await openApp();
   await page.evaluate(async () => {
     const { createNote } = await import("/src/actions.ts");
-    await createNote(null, "<h1>Shopping</h1><p></p>");
+    // This note keeps flagged items on top (its ••• ▸ Lists); notes don't, unless asked.
+    await createNote(null, "<h1>Shopping</h1><p></p>", { lists: { flagsFirst: true } });
   });
   await row(page, "Shopping").click();
   await page.locator(".editor-pane .ProseMirror p").last().click();
@@ -551,11 +571,143 @@ test("a 20-item shopping list, by keyboard", async () => {
   await context.close();
 });
 
+
+test("a note's list options: flags stay put unless the note asks, Undo, and your defaults", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t) => `<li data-type="taskItem" data-checked="false"><p>${t}</p></li>`;
+    await createNote(null, `<h1>Groceries</h1><ul data-type="taskList">${["Milk", "Bread", "Eggs"].map(item).join("")}</ul>`);
+    await createNote(null, `<h1>Errands</h1><ul data-type="taskList">${["Bank", "Post office", "Pharmacy"].map(item).join("")}</ul>`);
+  });
+  const stored = (title) =>
+    page.evaluate(async (t) => {
+      const { db } = await import("/src/db.ts");
+      return (await db.notes.toArray()).find((n) => n.body.startsWith(`<h1>${t}`))?.lists ?? null;
+    }, title);
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const lists = async () => {
+    // (A menu opened while the last one is still closing would go with it.)
+    await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
+    await openMenu(page, page.getByRole("button", { name: "Note options" }));
+    await page.getByRole("menuitem", { name: "Lists" }).hover();
+    await page.waitForSelector('[role="menu"] >> nth=1');
+  };
+  const toast = (text) => page.locator(".toast", { hasText: text });
+  // A change of rules is saved, then the open note sorts to it on the next render: wait for the order.
+  const namesAre = async (want, message) => {
+    await page
+      .waitForFunction(
+        (w) =>
+          JSON.stringify(
+            [...document.querySelector(".ProseMirror :is(ul, ol)").children].filter((li) => li.tagName === "LI").map((li) => li.querySelector("p")?.textContent.trim()),
+          ) ===
+          JSON.stringify(w),
+        want,
+        { timeout: 2000 },
+      )
+      .catch(() => {});
+    assert.deepEqual(await names(page), want, message);
+  };
+
+  // Flagging an item leaves it where it is: no note keeps flagged items on top until asked to.
+  await row(page, "Groceries").click();
+  await editor.locator("li p", { hasText: "Eggs" }).click();
+  await page.keyboard.press(`${mod}+Alt+1`);
+  assert.deepEqual(await listItems(page), [
+    { text: "Milk", checked: false, flag: null },
+    { text: "Bread", checked: false, flag: null },
+    { text: "Eggs", checked: false, flag: "red" },
+  ]);
+  assert.ok(!(await moving(page)));
+
+  // ••• ▸ Lists ▸ Flagged Items on Top: this note's lists sort at once, and it keeps the rule.
+  await lists();
+  assert.equal(await page.locator('[role="menu"]').nth(1).locator(".menu-caption").first().textContent(), "Using your defaults");
+  await page.getByRole("menuitemcheckbox", { name: "Flagged Items on Top" }).click();
+  await toast("Flagged items go to the top").waitFor();
+  await namesAre(["Eggs", "Milk", "Bread"]);
+  assert.deepEqual(await stored("Groceries"), { flagsFirst: true });
+  await settle(page);
+
+  // Its toast's Undo puts the items back, and the note back on your defaults.
+  await toast("Flagged items go to the top").locator(".toast-action").click();
+  await namesAre(["Milk", "Bread", "Eggs"]);
+  assert.equal(await stored("Groceries"), null);
+
+  // Keep Lists Sorted ▸ A → Z: an item added at the end falls into place once the cursor leaves it.
+  await lists();
+  await page.getByRole("menuitemradio", { name: "A → Z" }).click();
+  await namesAre(["Bread", "Eggs", "Milk"]);
+  // ⌘Z (the menu gave focus back to its button, not the text) takes it back too; then choose it again.
+  await toast("kept sorted A → Z").waitFor();
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Note options");
+  await page.keyboard.press(`${mod}+z`);
+  await namesAre(["Milk", "Bread", "Eggs"]);
+  assert.equal(await stored("Groceries"), null);
+  await lists();
+  await page.getByRole("menuitemradio", { name: "A → Z" }).click();
+  await namesAre(["Bread", "Eggs", "Milk"]);
+  await settle(page); // (a click on an item still sliding would land on another)
+  await editor.locator("li p", { hasText: "Milk" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Apples");
+  assert.deepEqual(await names(page), ["Bread", "Eggs", "Milk", "Apples"], "not while it's typed in");
+  await editor.locator("h1").click();
+  assert.deepEqual(await names(page), ["Apples", "Bread", "Eggs", "Milk"]);
+  await settle(page);
+  // The item's Sort List says the note sorts it.
+  await editor.locator("li p", { hasText: "Bread" }).hover();
+  await page.getByRole("button", { name: "Drag to reorder, or click for options" }).first().click();
+  await page.waitForSelector(".item-menu");
+  assert.match(await page.locator(".item-menu .menu-sort-state").textContent(), /Note · A → Z/);
+  await page.keyboard.press("Escape");
+
+  // Checked Items at Bottom off, for this note: a ticked item stays where it is.
+  await lists();
+  await page.getByRole("menuitemcheckbox", { name: "Checked Items at Bottom" }).click();
+  await toast("Checked items stay where they are").waitFor();
+  assert.deepEqual(await stored("Groceries"), { order: "alpha", checkedLast: false });
+  await editor.locator("li", { hasText: "Apples" }).locator("label").click();
+  await page.waitForTimeout(800);
+  assert.deepEqual((await listItems(page)).map((i) => [i.text, i.checked]), [["Apples", true], ["Bread", false], ["Eggs", false], ["Milk", false]]);
+
+  // Another note isn't touched: a flag there stays put too.
+  await row(page, "Errands").click();
+  await editor.locator("li p", { hasText: "Pharmacy" }).click();
+  await page.keyboard.press(`${mod}+Alt+2`);
+  assert.deepEqual(await names(page), ["Bank", "Post office", "Pharmacy"]);
+
+  // Settings ▸ Lists ▸ Flagged Items on Top is the default for notes that haven't chosen: this one sorts.
+  await page.locator('[data-command="app.settings"]').click();
+  await page.locator(".sheet .switch-row", { hasText: "Flagged Items on Top" }).locator("input").check();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
+  await namesAre(["Pharmacy", "Bank", "Post office"]);
+  assert.equal(await stored("Errands"), null, "it follows your defaults; it has none of its own");
+  // A note that chose for itself keeps what it chose (A → Z, checked items stay put) and follows the
+  // defaults in the rest. Opening it moves nothing; its next change sorts it.
+  await row(page, "Groceries").click();
+  assert.deepEqual(await names(page), ["Apples", "Bread", "Eggs", "Milk"]);
+
+  // Use My Defaults: back to them (flags on top now, checked at the bottom, in your order).
+  await lists();
+  await page.locator('[role="menu"] [data-command="note.listDefaults"]').click();
+  await toast("follow your defaults").waitFor();
+  assert.equal(await stored("Groceries"), null);
+  await namesAre(["Eggs", "Bread", "Milk", "Apples"], "flagged on top, the checked item sinks");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("typing and pasting make lists", async () => {
   const { context, page, errors } = await openApp();
   await page.evaluate(async () => {
     const { createNote } = await import("/src/actions.ts");
-    await createNote(null, "<h1>Scratch</h1><p></p>");
+    await createNote(null, "<h1>Scratch</h1><p></p>", { lists: { flagsFirst: true } });
   });
   await row(page, "Scratch").click();
   const editor = page.locator(".editor-pane .ProseMirror");
@@ -863,15 +1015,51 @@ test("a new item, or a sub-item, doesn't take the flag or highlight of the one a
     { text: "CSV import", flag: null, marked: false },
   ]);
 
-  // Return at the start of a flagged item makes a new, plain item; the flagged one keeps its flag
-  // (and, flagged, stays on top).
+  // Return at the start of a flagged item makes a new, plain item above it; the flagged one keeps its
+  // flag (and, as this note doesn't keep flagged items on top, stays below the new line).
   await editor.locator("li p", { hasText: "Signups" }).click();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
   await page.keyboard.press("Enter");
   const top = await editor.evaluate((root) =>
     [...root.querySelector("ul").children].map((li) => [li.querySelector("p").textContent, li.dataset.priority ?? null]),
   );
-  assert.deepEqual(top, [["Signups", "red"], ["", null]]);
+  assert.deepEqual(top, [["", null], ["Signups", "red"]]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("with flagged items on top, Return in a flagged item makes the next item with the same flag", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(
+      null,
+      `<h1>Errands</h1><ul data-type="taskList"><li data-type="taskItem" data-checked="false" data-priority="red"><p>Bank</p></li><li data-type="taskItem" data-checked="false"><p>Laundry</p></li><li data-type="taskItem" data-checked="false"><p>Gym</p></li></ul>`,
+      { lists: { flagsFirst: true } },
+    );
+  });
+  await row(page, "Errands").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const top = () =>
+    editor.evaluate((root) =>
+      [...root.querySelector("ul").children].map((li) => [li.querySelector("p").textContent, li.dataset.priority ?? null]),
+    );
+
+  // Return at the end of the red item, then type: the new item is red too, and stays right under it.
+  await editor.locator("li p", { hasText: "Bank" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Post office");
+  await page.keyboard.press("ArrowDown"); // leaving the item lets the list sort
+  assert.deepEqual(await top(), [["Bank", "red"], ["Post office", "red"], ["Laundry", null], ["Gym", null]]);
+
+  // An unflagged item still makes a plain one.
+  await editor.locator("li p", { hasText: "Gym" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Pharmacy");
+  assert.deepEqual((await top())[4], ["Pharmacy", null]);
 
   assert.deepEqual(errors, []);
   await context.close();

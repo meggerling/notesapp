@@ -354,6 +354,28 @@ describe("sync", () => {
     await client.close();
   });
 
+  test("a note's list rules sync, survive older apps and assistants' rewrites, and junk is dropped", async () => {
+    const t = await signup("lister");
+    const shop = note({ body: '<h1>Shopping</h1><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Milk</p></li></ul>', updatedAt: 1000 });
+    await push(t, [{ ...shop, lists: { flagsFirst: true, order: "alpha", checkedLast: "yes", bogus: 1 } as never }]);
+    const stored = async () => (await pull(t)).notes.find((n: Note) => n.id === shop.id);
+    assert.deepEqual((await stored()).lists, { flagsFirst: true, order: "alpha" });
+    // An app from before list rules edits it: they stay.
+    await push(t, [{ ...shop, body: shop.body.replace("Milk", "Oat milk"), updatedAt: 2000 }]);
+    assert.deepEqual((await stored()).lists, { flagsFirst: true, order: "alpha" });
+    assert.match((await stored()).body, /Oat milk/);
+    // An assistant rewrites the whole note (as Markdown, which has no place for them): they stay too.
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    await client.callTool({ name: "update_note", arguments: { id: shop.id, mode: "replace", content: "- [ ] 🔴 Bread\n- [ ] Oat milk" } });
+    await client.close();
+    assert.deepEqual((await stored()).lists, { flagsFirst: true, order: "alpha" });
+    // Back to the defaults.
+    const now = await stored();
+    await push(t, [{ ...now, lists: null, updatedAt: now.updatedAt + 1 }]);
+    assert.equal((await stored()).lists, null);
+  });
+
   test("fields sync, survive older apps, and assistants read, set and search them", async () => {
     const t = await signup("fielder");
     const owner = {

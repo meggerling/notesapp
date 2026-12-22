@@ -40,6 +40,7 @@ import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
 import { viewPrefs } from "./viewPrefs";
 import { Menu, MenuSeparator, Overlays, Tip, toast, useKeyboardInset } from "./ui";
 import { MoveSheet } from "./MoveSheet";
+import { ListOptionsSheet } from "./ListOptionsSheet";
 import { PaneResizer, usePaneWidths } from "./PaneResizer";
 import { SearchField } from "./SearchField";
 import { compileSearch, rememberSearch } from "./search";
@@ -128,6 +129,8 @@ export function App() {
   const [menuNote, setMenuNote] = useState<string | null>(null);
   /** Notes being moved with the Move to Folder sheet. */
   const [moving, setMoving] = useState<string[] | null>(null);
+  /** The note whose List Options sheet is showing. */
+  const [listOptionsOf, setListOptionsOf] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const appRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
@@ -668,6 +671,7 @@ export function App() {
         });
       else setSelectedId(next ?? null);
     },
+    listOptions: (id) => setListOptionsOf(id),
     chooseFolder: (ids) => {
       // By touch, a sheet of folders; with a keyboard or mouse, the ⌘K bar lists them.
       if (isMobile() || byTouch()) setMoving(ids);
@@ -1066,6 +1070,9 @@ export function App() {
         />
       )}
       {moving && <MoveSheet notes={allNotes.filter((n) => moving.includes(n.id))} folders={placeList} onClose={() => setMoving(null)} />}
+      {listOptionsOf && everyNote.some((n) => n.id === listOptionsOf) && (
+        <ListOptionsSheet note={everyNote.find((n) => n.id === listOptionsOf)!} onClose={() => setListOptionsOf(null)} />
+      )}
       <ShortcutsSheet open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       {showSettings && (
         <SettingsSheet

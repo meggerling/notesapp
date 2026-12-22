@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { LIST_ORDERS, LIST_ORDER_NAMES, isListOrder } from "@quill/shared";
 import { isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { Sheet, SheetHeader, confirmDialog } from "./ui";
@@ -88,16 +89,48 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
 
       <section className="sheet-section">
         <h3>Lists</h3>
+        <p className="muted">
+          For notes that haven't chosen for themselves. To change one note, use its ••• menu ▸ Lists.
+        </p>
         <label className="switch-row">
           <span>
-            Move Checked Items to Bottom
+            Flagged Items on Top
+            <small>Red, then yellow, then green, above the rest of each list.</small>
+          </span>
+          <input
+            type="checkbox"
+            checked={s.listDefaults.flagsFirst}
+            onChange={(e) => settings.set({ listDefaults: { ...s.listDefaults, flagsFirst: e.target.checked } })}
+          />
+        </label>
+        <label className="switch-row">
+          <span>
+            Checked Items at Bottom
             <small>When you check off an item, it moves below the items still to do.</small>
           </span>
           <input
             type="checkbox"
-            checked={s.sinkChecked}
-            onChange={(e) => settings.set({ sinkChecked: e.target.checked })}
+            checked={s.listDefaults.checkedLast}
+            onChange={(e) => settings.set({ listDefaults: { ...s.listDefaults, checkedLast: e.target.checked } })}
           />
+        </label>
+        <label className="switch-row">
+          <span>
+            Keep Lists Sorted
+            <small>The order within those groups. Manually: items stay where you put them.</small>
+          </span>
+          <select
+            className="keys-select"
+            aria-label="Keep lists sorted"
+            value={s.listDefaults.order}
+            onChange={(e) => isListOrder(e.target.value) && settings.set({ listDefaults: { ...s.listDefaults, order: e.target.value } })}
+          >
+            {LIST_ORDERS.map((o) => (
+              <option key={o} value={o}>
+                {LIST_ORDER_NAMES[o]}
+              </option>
+            ))}
+          </select>
         </label>
       </section>
 
