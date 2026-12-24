@@ -563,6 +563,8 @@ function sortAllLists(
 
 /** Marks a transaction made after a note's list rules changed: its lists sort to the new rules. */
 export const LIST_RULES_CHANGED = "quill:listRules";
+/** Marks the flag Return gave a new item (see carryFlag): it's still a line being typed, not a flag to sort by now. */
+const CARRIED_FLAG = "quill:carriedFlag";
 /** Marks a transaction whose order must stand as it is (an Undo of a re-sort): lists aren't sorted for it. */
 const NO_SORT = "quill:noSort";
 /** The last re-sort for a change of rules, per editor: what it moved, and the note it made (see undoListRulesSort). */
@@ -1572,7 +1574,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
           if (now.listPos !== listPos || now.list.childCount !== was.list.childCount + 1) return null;
           const above = now.list.child(now.index - 1);
           if (above.attrs.priority !== flag || lineText(above) + lineText(now.node) !== lineText(was.node)) return null;
-          return newState.tr.setNodeAttribute(now.pos, "priority", flag);
+          return newState.tr.setNodeAttribute(now.pos, "priority", flag).setMeta(CARRIED_FLAG, true);
         },
       }),
       // Keep lists sorted after every change made here: a flag or a check, and also an indent, an
@@ -1598,7 +1600,8 @@ export const ListTools = Extension.create<ListToolsOptions>({
             const note = opts.rules();
             // Typing: the line holding the cursor changed, or is a new, empty one (Return). A change that
             // leaves that line as it was (an indent, an outdent) sorts at once, like a flag or a check.
-            const marked = changed && marksOf(oldState.doc) !== marksOf(newState.doc);
+            // (Each change on its own: the flag Return carries to a new line comes along with the Return.)
+            const marked = trs.some((t) => t.docChanged && !t.getMeta(CARRIED_FLAG) && marksOf(t.before) !== marksOf(t.doc));
             const line = (s: EditorState) => {
               const item = findItem(s.doc, s.selection.head);
               return item ? lineText(item.node) : null;
