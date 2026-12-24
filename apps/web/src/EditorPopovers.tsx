@@ -19,6 +19,8 @@ import { normalizeHref, noteIdOf, openLink, shortHref } from "./links";
 import { haptic } from "./haptics";
 import { TABLE_DELETES, TABLE_HEADERS, TABLE_ROWS, cursorInTable, hasHeaderColumn, hasHeaderRow, tableAt } from "./tables";
 import { dueLabel, dueLongLabel, parseDue } from "@quill/shared";
+import { selectedItems, type Priority } from "./listTools";
+import { checklistItems, toggleChecked } from "./editorKeys";
 
 /** Each command's state (pressed, enabled), kept up to date as the editor changes. */
 export function useCommandStates(editor: TEditor, ids: string[]): Record<string, ButtonState> {
@@ -511,15 +513,47 @@ export function FormatPanel({ editor }: { editor: TEditor }) {
 const canHover = window.matchMedia("(hover: hover) and (pointer: fine)");
 const BUBBLE_IDS = ["format.bold", "format.italic", "format.underline", "format.strike", "format.highlight", "format.code", "format.link"];
 const TURN_INTO: BlockKind[] = ["title", "heading", "subheading", "body", "mono", "quote", "bullets", "numbered", "checklist"];
+const SEL_FLAGS: { p: Priority; label: string }[] = [
+  { p: "red", label: "Red" },
+  { p: "yellow", label: "Yellow" },
+  { p: "green", label: "Green" },
+];
+
+/**
+ * The list items the selection touches: how many, their flag if they all share one ("mixed" if not),
+ * and how many of them are checkboxes and how many of those are checked.
+ */
+function selectionItems(e: TEditor) {
+  const items = e.state.selection.empty ? [] : selectedItems(e.state);
+  const flags = new Set(items.map((i) => (i.node.attrs.priority as Priority | null) ?? null));
+  const tasks = checklistItems(e.state);
+  return {
+    items: items.length,
+    flag: flags.size === 1 ? [...flags][0] : flags.size ? ("mixed" as const) : null,
+    tasks: tasks.length,
+    done: tasks.filter((t) => t.checked).length,
+  };
+}
 
 /** B I U S, highlight, code, link and Turn Into over selected text (Macs and PCs; phones have the Aa panel). */
 export function SelectionToolbar({ editor, hidden }: { editor: TEditor; hidden?: boolean }) {
   const s = useCommandStates(editor, BUBBLE_IDS);
   const { linkEditing } = useEditorUi();
   const [turning, setTurning] = useState(false);
+  const [flagging, setFlagging] = useState(false);
   const kind = useEditorState({ editor, selector: ({ editor: e }) => cursorKind(e.state) });
   const sel = useEditorState({ editor, selector: ({ editor: e }) => `${e.state.selection.from}:${e.state.selection.to}` });
-  useEffect(() => setTurning(false), [sel]);
+  const list = useEditorState({ editor, selector: ({ editor: e }) => selectionItems(e), equalityFn: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  useEffect(() => {
+    setTurning(false);
+    setFlagging(false);
+  }, [sel]);
+  const allDone = list.tasks > 0 && list.done === list.tasks;
+  const checkLabel = (allDone ? "Uncheck" : "Check") + (list.tasks > 1 ? " All" : "");
+  const setFlag = (p: Priority | null) => {
+    setFlagging(false);
+    editor.chain().focus(undefined, { scrollIntoView: false }).setItemPriority(p).run();
+  };
   return (
     <BubbleMenu
       editor={editor}
@@ -536,7 +570,33 @@ export function SelectionToolbar({ editor, hidden }: { editor: TEditor; hidden?:
         (view.hasFocus() || element.contains(document.activeElement))
       }
     >
-      {turning ? (
+      {flagging ? (
+        <div className="sel-flags" role="group" aria-label={`Flag ${list.items} ${list.items === 1 ? "item" : "items"}`}>
+          {SEL_FLAGS.map(({ p, label }) => (
+            <button
+              key={p}
+              className={`flag-swatch flag-${p}` + (list.flag === p ? " on" : "")}
+              aria-pressed={list.flag === p}
+              data-command={`list.flag.${p}`}
+              title={keysOf(`list.flag.${p}`) ? `${label} flag (${keysOf(`list.flag.${p}`)})` : `${label} flag`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setFlag(list.flag === p ? null : p)}
+            >
+              <I.Flag width={16} height={16} />
+            </button>
+          ))}
+          <button
+            className="flag-swatch flag-none"
+            disabled={!list.flag}
+            data-command="list.flag.clear"
+            title={keysOf("list.flag.clear") ? `Clear flag (${keysOf("list.flag.clear")})` : "Clear flag"}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setFlag(null)}
+          >
+            ✕
+          </button>
+        </div>
+      ) : turning ? (
         <div className="sel-turn" role="group" aria-label="Turn into">
           {TURN_INTO.map((k) => (
             <button
@@ -563,6 +623,32 @@ export function SelectionToolbar({ editor, hidden }: { editor: TEditor; hidden?:
           <CommandButton id="format.link" state={s["format.link"]}>
             <I.Link width={16} height={16} />
           </CommandButton>
+          {list.items > 0 && (
+            <>
+              <span className="cap-sep" aria-hidden="true" />
+              <button
+                className={"cap-btn flag-btn" + (list.flag && list.flag !== "mixed" ? ` flag-${list.flag}` : "")}
+                aria-label="Flag"
+                aria-haspopup="true"
+                title="Flag"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setFlagging(true)}
+              >
+                <I.Flag width={16} height={16} />
+              </button>
+            </>
+          )}
+          {list.tasks > 0 && (
+            <button
+              className="cap-btn sel-check"
+              data-command={allDone ? "list.uncheckAll" : "list.checkAll"}
+              title={keysOf("list.check") ? `${checkLabel} (${keysOf("list.check")})` : checkLabel}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => toggleChecked(editor)}
+            >
+              {allDone ? <I.Checklist width={16} height={16} /> : <I.Check width={16} height={16} />} {checkLabel}
+            </button>
+          )}
           <span className="cap-sep" aria-hidden="true" />
           <button className="cap-btn sel-turn-open" onMouseDown={(e) => e.preventDefault()} onClick={() => setTurning(true)} data-command="block.turnInto">
             {kind ? BLOCK_KIND_NAMES[kind] : "Turn Into"} <I.Chevron width={12} height={12} />
