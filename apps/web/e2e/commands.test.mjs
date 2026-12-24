@@ -1098,6 +1098,20 @@ test("a list kept sorted waits for the line being typed: Return or a click sorts
   await editor.locator("p", { hasText: "After" }).click();
   assert.deepEqual(await names(), ["Beans", "Almonds", "Apples", "Cherries", "Zucchini"]);
 
+  // Return in a red item, with another red one below: the new line takes the flag and stays right under
+  // it while it's typed, though an empty line sorts last; it sorts once the cursor leaves it.
+  await editor.locator("li p", { hasText: "Almonds" }).click();
+  await page.keyboard.press(`${mod}+Alt+1`);
+  assert.deepEqual(await names(), ["Almonds", "Beans", "Apples", "Cherries", "Zucchini"]);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await names(), ["Almonds", "", "Beans", "Apples", "Cherries", "Zucchini"]);
+  await page.keyboard.type("Rice");
+  assert.deepEqual(await names(), ["Almonds", "Rice", "Beans", "Apples", "Cherries", "Zucchini"]);
+  assert.equal(await editor.locator("li", { hasText: "Rice" }).getAttribute("data-priority"), "red");
+  await editor.locator("p", { hasText: "After" }).click();
+  assert.deepEqual(await names(), ["Almonds", "Beans", "Rice", "Apples", "Cherries", "Zucchini"]);
+
   assert.deepEqual(errors, []);
   await context.close();
 });
