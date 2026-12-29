@@ -46,7 +46,7 @@ export const isNative = Capacitor.isNativePlatform();
  * In the browser the server hosts the app, so it's the same origin. The iOS app has
  * no origin; its server comes from VITE_SERVER_URL at build time (see .env.ios).
  */
-export const defaultServerUrl = (import.meta.env.VITE_SERVER_URL as string | undefined) || (isNative ? "" : location.origin);
+export const defaultServerUrl = (import.meta.env?.VITE_SERVER_URL as string | undefined) || (isNative ? "" : location.origin);
 
 function read(): Settings {
   let s: Partial<Settings> = {};

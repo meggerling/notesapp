@@ -2,6 +2,7 @@ import { db } from "./db";
 import { api, NetworkError, ServerError } from "./api";
 import { isNative, settings } from "./settings";
 import { resetForNewServer, syncNow } from "./sync";
+import { forgetLocalDocIds } from "./localDocs";
 import { type AppleProof, authorizeWithApple } from "./appleSignIn";
 
 export interface AccountUser {
@@ -11,6 +12,13 @@ export interface AccountUser {
   emailVerified: boolean;
   /** False for accounts made with Google that haven't added a password. */
   hasPassword: boolean;
+  /** Shown to people the user shares notes with; null shows the username. */
+  displayName?: string | null;
+}
+
+/** The name people you share notes with see. Blank goes back to your username. */
+export async function setDisplayName(displayName: string): Promise<AccountUser> {
+  return (await api<{ user: AccountUser }>("/api/me/profile", { body: { displayName } })).user;
 }
 
 /** A sign-in provider (Google, later Apple and Microsoft) linked to the account. */
@@ -39,20 +47,24 @@ async function localAccount(): Promise<string | undefined> {
 }
 
 async function clearLocalData() {
-  await db.transaction("rw", db.notes, db.folders, db.fields, db.meta, async () => {
+  await db.transaction("rw", [db.notes, db.folders, db.fields, db.meta, db.ydocs], async () => {
     await db.notes.clear();
     await db.folders.clear();
     await db.fields.clear();
     await db.meta.clear();
+    await db.ydocs.clear();
   });
+  forgetLocalDocIds();
 }
 
 const cleanBase = (serverUrl: string) => serverUrl.trim().replace(/\/$/, "");
 
 /** `login` is an email or a username. `email` is only used when creating an account. */
-export async function signIn(mode: "login" | "signup", serverUrl: string, login: string, password: string, email = "") {
+/** `invite` is an invite link's token: signing up with the address it went to verifies that address. */
+export async function signIn(mode: "login" | "signup", serverUrl: string, login: string, password: string, email = "", invite?: string) {
   const base = cleanBase(serverUrl);
-  const body = mode === "signup" ? { username: login.trim(), password, email: email.trim() || undefined } : { username: login.trim(), password };
+  const body =
+    mode === "signup" ? { username: login.trim(), password, email: email.trim() || undefined, invite } : { username: login.trim(), password };
   await finishSignIn(base, await api<AuthResponse>(`/api/auth/${mode}`, { base, token: "", body }));
 }
 
@@ -109,7 +121,8 @@ export async function unsyncedCount(): Promise<number> {
   return (
     (await db.notes.where("dirty").equals(1).count()) +
     (await db.folders.where("dirty").equals(1).count()) +
-    (await db.fields.where("dirty").equals(1).count())
+    (await db.fields.where("dirty").equals(1).count()) +
+    (await db.ydocs.where("pending").equals(1).count()) // live notes edited offline
   );
 }
 
@@ -231,8 +244,11 @@ export async function unlinkProvider(provider: string) {
   await api(`/api/me/identities/${encodeURIComponent(provider)}`, { method: "DELETE" });
 }
 
+/** Verifying an address also accepts notes shared with it, so this syncs to bring them in. */
 export async function verifyEmail(code: string): Promise<AccountUser> {
-  return (await api<{ user: AccountUser }>("/api/me/email/verify", { body: { code } })).user;
+  const user = (await api<{ user: AccountUser }>("/api/me/email/verify", { body: { code } })).user;
+  void syncNow();
+  return user;
 }
 
 export async function resendEmailCode() {

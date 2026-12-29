@@ -15,6 +15,7 @@ import {
 } from "./account";
 import { GoogleLogo } from "./icons";
 import { AppleCanceled, appleSignInAvailable } from "./appleSignIn";
+import type { InvitePreview } from "./sharing";
 
 type Mode = "login" | "signup" | "forgot" | "reset";
 
@@ -23,13 +24,15 @@ interface Props {
   signedOut?: boolean;
   /** Present when the screen was opened on purpose and can be dismissed. */
   onClose?: () => void;
+  /** Opened from an invite link: says who shared a note, and suggests the invited address. */
+  invite?: InvitePreview | null;
 }
 
-export function AuthScreen({ signedOut, onClose }: Props) {
+export function AuthScreen({ signedOut, onClose, invite }: Props) {
   const s = useSyncExternalStore(settings.subscribe, settings.get);
-  const [mode, setMode] = useState<Mode>(s.username ? "login" : "signup");
+  const [mode, setMode] = useState<Mode>(s.username && !invite ? "login" : "signup");
   const [username, setUsername] = useState(s.username);
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(invite?.email ?? "");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -106,7 +109,7 @@ export function AuthScreen({ signedOut, onClose }: Props) {
         return;
       }
       if (mode === "reset") await resetPassword(server, email, code, password);
-      else await signIn(mode, server, username, password, email);
+      else await signIn(mode, server, username, password, email, invite?.kind === "invite" ? invite.token : undefined);
       onClose?.();
     } catch (err) {
       setError(describeError(err));
@@ -171,7 +174,13 @@ export function AuthScreen({ signedOut, onClose }: Props) {
             ? "Enter the email address on your account and we'll send you a code."
             : mode === "reset"
               ? notice
-              : signedOut
+              : invite && (mode === "login" || signup)
+                ? invite.kind === "join"
+                  ? `${invite.from} invited you to edit a note with them. ${signup ? "Create a free account to open it, or sign in if you have one." : "Sign in to open it."}`
+                  : signup
+                    ? `${invite.from} shared a note with you. Create an account with ${invite.email} to open it, or sign in if you have one.`
+                    : `${invite.from} shared a note with you. Sign in to open it.`
+                : signedOut
                 ? "You've been signed out. Sign in again to keep syncing. Notes on this device are safe."
                 : signup
                   ? "Your notes sync across your devices and work offline."

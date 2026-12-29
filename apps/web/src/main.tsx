@@ -8,6 +8,7 @@ import { startSyncLoop, syncNow } from "./sync";
 import { purgeOldTrash } from "./actions";
 import { isNative } from "./settings";
 import { startNotifications } from "./notifications";
+import { startLiveDocs } from "./live";
 import { startQuickCapture } from "./capture";
 import "./ui/tokens.css";
 import "./styles.css";
@@ -32,6 +33,7 @@ const quickNote = location.hash === "#quick-note";
 
 if (!quickNote) {
   void purgeOldTrash();
+  startLiveDocs();
   startSyncLoop();
   startNotifications();
   startQuickCapture();

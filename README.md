@@ -47,6 +47,7 @@ For development with hot reload: `npm run dev` (web on http://localhost:5173, AP
 - Set `ALLOW_SIGNUPS=false` to stop new accounts from being created (the first account always can be).
   This covers Sign in with Apple too: existing Apple accounts can still sign in.
 - Locked out with no email on the account? On the server, run `npm run reset-password -w @quill/server -- <username>`.
+- A published note breaking the rules? On the server, run `npm run take-down -w @quill/server -- <page link>`. The page goes at once and the note can't be published again.
 - Google and Microsoft sign-in are planned.
 
 ### Sign in with Apple
@@ -240,6 +241,9 @@ Then open the site and create your account.
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset | Turn on "Continue with Google" in the web app. Create an OAuth client (type *Web application*) in Google Cloud and add `PUBLIC_URL/api/auth/oauth/google/callback` as an authorised redirect URI |
 | `APP_ORIGINS` | `http://localhost:5173` locally, none when hosted | Other web addresses a Google sign-in may return to, comma-separated (the server's own address always can) |
 | `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants, and for the Google sign-in callback |
+| `PUBLISH_URL` | `PUBLIC_URL` | Where published notes are served (`/p/<token>`). Point a domain of their own at the same server (e.g. `https://pages.example.com`): that domain then serves pages only, and page links on the app's domain redirect there |
+| `REPORT_EMAIL` | unset | Shown as "Report this page" on published notes |
+| `LIVE_EDITING` | unset | `1` turns on live editing (Yjs, at `/collab`), sharing with edit access and edit links. Experimental: see docs/yjs-spike.md. Devices keep live notes offline, so once on, keep it on (docs/sharing-plan.md §9c) |
 | `APNS_*` | unset | Push notifications; see [Reminders & push notifications](#reminders--push-notifications) |
 
 ## Tests

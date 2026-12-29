@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EditorContent, getHTMLFromFragment, useEditor, useEditorState, type Editor as TEditor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import TaskList from "@tiptap/extension-task-list";
-import TaskItem from "@tiptap/extension-task-item";
 import { Placeholder } from "@tiptap/extensions";
-import Highlight from "@tiptap/extension-highlight";
+import { noteExtensions } from "@quill/editor-schema";
+import Collaboration from "@tiptap/extension-collaboration";
+import CollaborationCaret from "@tiptap/extension-collaboration-caret";
+import type { HocuspocusProvider } from "@hocuspocus/provider";
+import { colorFor, useLiveDoc } from "./live";
+import type { LiveDoc } from "./liveDoc";
+import { ShareSheet } from "./ShareSheet";
 import Typography from "@tiptap/extension-typography";
 import type { Slice } from "@tiptap/pm/model";
 import { ASSISTANT_NAMES, LIST_ORDER_NAMES, PRIORITY_NAMES, folderInk, htmlToMarkdown, noteListRules, type ListRules } from "@quill/shared";
-import type { LocalFolder, LocalNote } from "./db";
+import { editedTogether, ownerName, sharedByMe, sharedWithMe, viewOnly, type LocalFolder, type LocalNote } from "./db";
 import { FieldsBar } from "./FieldsBar";
 import { useFields } from "./noteFields";
-import { justCreated, saveNoteBody, setOpenNoteSaver, setReminder } from "./actions";
+import { justCreated, saveNoteBody, setLiveBody, setOpenNoteSaver, setReminder } from "./actions";
 import { CURSOR } from "./templates";
 import * as I from "./icons";
 import {
@@ -70,7 +73,7 @@ import {
 } from "./EditorPopovers";
 import { Tags } from "./tagMarks";
 import { blockAtPos, duplicateAt, linesHighlighted, selectedLines, toggleLinesHighlight } from "./blocks";
-import { TableNodes, tableAt } from "./tables";
+import { tableAt } from "./tables";
 import { noteHref, openLink } from "./links";
 import { isMac } from "./platform";
 
@@ -99,13 +102,84 @@ interface Props {
   /** Notes with links to this one, for "Linked from" under it. */
   linkedFrom?: { id: string; title: string }[];
   onBack: () => void;
+  /** The note went away from here: this account left it (see ShareSheet). */
+  onDeleted?: () => void;
 }
 
 const presetFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 const reminderFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function Editor({ note, folders, backLabel, reveal, searchTerm = null, linkedFrom = [], onBack }: Props) {
+/**
+ * The note editor. A live note (live.ts) edits its Yjs document, from this device's copy or the server's;
+ * any other note, or one whose first document can't be had, edits the note's HTML as before.
+ */
+export function Editor(props: Props) {
+  // Shared for editing makes the note live: the editor starts afresh when it first is (its HTML editor
+  // saves as it goes). Once live it stays live, so no restart when the last editor goes.
+  const [together, setTogether] = useState(() => editedTogether(props.note));
+  const nowTogether = editedTogether(props.note);
+  useEffect(() => {
+    if (nowTogether) setTogether(true);
+  }, [nowTogether]);
+  // The share sheet lives out here, so it stays open while the editor restarts (someone joins with
+  // the link while the owner watches).
+  const [sharing, setSharing] = useState(false);
+  return (
+    <>
+      <EditorFor key={together ? "together" : "alone"} {...props} together={together} onShare={() => setSharing(true)} />
+      {sharing && (
+        <ShareSheet
+          note={props.note}
+          onClose={() => setSharing(false)}
+          onLeft={() => {
+            setSharing(false);
+            props.onDeleted?.();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function EditorFor({ together, ...props }: Props & { together: boolean; onShare: () => void }) {
+  const live = useLiveDoc(props.note.id, props.note.trashedAt === null && !props.note.deleted, together);
+  if (live.kind === "connecting") return <div className="editor editor-connecting" aria-busy="true" />;
+  return <NoteEditor {...props} live={live.kind === "ready" ? live.doc : null} />;
+}
+
+function NoteEditor({
+  note,
+  folders,
+  backLabel,
+  reveal,
+  searchTerm = null,
+  linkedFrom = [],
+  onBack,
+  onShare,
+  live: liveNote,
+}: Props & { live: LiveDoc | null; onShare: () => void }) {
+  const liveDoc: HocuspocusProvider | null = liveNote?.provider ?? null;
+  // Changes made here that the server hasn't confirmed (offline, live).
+  const unsent = useSyncExternalStore(
+    useCallback((l: () => void) => liveNote?.onPendingChange(l) ?? (() => {}), [liveNote]),
+    () => liveNote?.pending ?? false,
+  );
   const trashed = note.trashedAt !== null;
+  // Live, the server says what this connection may do (it reconnects if that changes).
+  const [liveReadOnly, setLiveReadOnly] = useState(liveDoc?.authorizedScope === "readonly");
+  useEffect(() => {
+    if (!liveDoc) return;
+    const onAuth = ({ scope }: { scope: string }) => setLiveReadOnly(scope === "readonly");
+    const onDenied = () => setLiveReadOnly(true); // no access any more: nothing typed would be kept
+    liveDoc.on("authenticated", onAuth);
+    liveDoc.on("authenticationFailed", onDenied);
+    return () => {
+      liveDoc.off("authenticated", onAuth);
+      liveDoc.off("authenticationFailed", onDenied);
+    };
+  }, [liveDoc]);
+  const readOnly = viewOnly(note) || liveReadOnly;
+  const { token } = useSyncExternalStore(settings.subscribe, settings.get);
   const fields = useFields();
   const lastSaved = useRef(note.body);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -133,14 +207,18 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3] },
-        // A click puts the cursor in a link (its popover has Open); ⌘-click opens it.
-        link: { openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https" },
-      }),
-      // Its own ⇧⌘H would be Heading: ⇧⌘E (commands/editor.ts) instead. Return after highlighted
-      // text starts the next line or item plain: only what you highlight is highlighted.
-      Highlight.extend({ addKeyboardShortcuts: () => ({}), keepOnSplit: false }),
+      // The note's schema (shared with the server). Live, Yjs keeps the document, and its own undo,
+      // which only undoes your changes.
+      ...noteExtensions({ undoRedo: !liveDoc }),
+      ...(liveDoc
+        ? [
+            Collaboration.configure({ document: liveDoc.document, field: "default" }),
+            CollaborationCaret.configure({
+              provider: liveDoc,
+              user: { name: settings.get().username || "Someone", color: colorFor(settings.get().userId || "me") },
+            }),
+          ]
+        : []),
       // Smart punctuation: curly quotes, — and …, arrows. Not (c) → © and the like.
       Typography.configure({
         copyright: false,
@@ -165,14 +243,13 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       NoteLinks,
       Tags,
       DueDates,
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      ...TableNodes,
       ListTools.configure({
         rules: () => rulesRef.current,
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
         noteId: note.id,
         carryFlags: () => settings.get().carryFlags,
+        // Edited live: ticks and flags reorder lists on screen only (moving items would merge badly).
+        screenOrder: !!liveDoc,
       }),
       EditorKeys,
       Placeholder.configure({
@@ -181,8 +258,9 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
           pos === 0 && node.type.name === "heading" ? "Title" : editor.state.doc.childCount <= 2 ? "Start writing…" : "",
       }),
     ],
-    content: note.body,
-    editable: !trashed,
+    // Live, the content comes from the Yjs document: setting it here too would add it a second time.
+    content: liveDoc ? undefined : note.body,
+    editable: !trashed && !readOnly,
     editorProps: {
       // ⌘-click (or any click in a note that can't be edited) opens a link.
       handleClick: (view, _pos, event) => {
@@ -234,7 +312,9 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
         const html = getHTMLFromFragment(doc.content, doc.type.schema);
         if (html === lastSaved.current) return;
         lastSaved.current = html;
-        await saveNoteBody(note.id, html);
+        // Live, the server stores the text from the Yjs document; this copy is for the note list.
+        if (liveDoc) await setLiveBody(note.id, html);
+        else await saveNoteBody(note.id, html);
       };
       flush.current = save;
       pending.current = setTimeout(save, 350);
@@ -273,6 +353,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
 
   // A newer version arrived via sync (another device, Claude, ChatGPT).
   useEffect(() => {
+    if (liveDoc) return; // live, other people's changes arrive through Yjs, in place
     if (!editor || note.body === lastSaved.current) return;
     if (pending.current) return; // an edit here is about to be saved; it wins
     lastSaved.current = note.body;
@@ -293,7 +374,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
     editor.view.dispatch(editor.state.tr.setMeta(LIST_RULES_CHANGED, true));
   }, [editor, rulesKey]);
 
-  useEffect(() => editor?.setEditable(!trashed, false), [editor, trashed]);
+  useEffect(() => editor?.setEditable(!trashed && !readOnly, false), [editor, trashed, readOnly]);
 
   // Popovers belong to this note: leaving it closes them.
   const ui = useEditorUi();
@@ -410,6 +491,18 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
             </Tip>
             </>
             )}
+            {token && !note.template && (
+              <Tip label={sharedWithMe(note) ? `Shared by ${ownerName(note)}` : sharedByMe(note) ? "Manage Sharing" : "Share"} side="bottom">
+                <button
+                  className={"icon-btn" + (sharedByMe(note) || sharedWithMe(note) ? " active" : "")}
+                  onClick={onShare}
+                  aria-haspopup="dialog"
+                  aria-label={sharedWithMe(note) ? `Shared by ${ownerName(note)}` : sharedByMe(note) ? "Shared. Manage sharing" : "Share"}
+                >
+                  {sharedByMe(note) || sharedWithMe(note) ? <I.People /> : <I.Share />}
+                </button>
+              </Tip>
+            )}
             <Tip label={note.pinned ? "Unpin Note" : "Pin Note"} keys={keysOf("note.pin")} side="bottom">
               <button
                 className={"icon-btn" + (note.pinned ? " active" : "")}
@@ -433,6 +526,12 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       {editor && <FindBar editor={editor} />}
       <div className="editor-scroll" ref={scrollRef}>
         {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}
+        {!trashed && sharedWithMe(note) && (
+          <button className="shared-banner" onClick={onShare}>
+            <I.People width={15} height={15} /> Shared with you by {ownerName(note)}
+            {readOnly ? " · View only" : note.role === "editor" ? " · You can edit" : ""}
+          </button>
+        )}
         {note.template && !trashed && (
           <div className="template-banner">
             <I.Template width={15} height={15} aria-hidden="true" />
@@ -453,9 +552,9 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
             <I.Bell width={14} height={14} /> {reminderSet ? "Remind me" : "Reminded"} {reminderFmt.format(remindAt)}
           </button>
         )}
-        <FieldsBar note={note} fields={fields} readOnly={trashed} />
+        <FieldsBar note={note} fields={fields} readOnly={trashed || readOnly} />
         <EditorContent editor={editor} className={"note-editor" + (live ? " live" : "")} />
-        <NoteFooter note={note} linkedFrom={linkedFrom} />
+        <NoteFooter note={note} linkedFrom={linkedFrom} unsent={unsent} />
         {glow && (
           <div
             key={glow.at}
@@ -467,13 +566,14 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
       </div>
       {editor &&
         !trashed &&
+        !readOnly &&
         (picking?.active ? (
           <PickBar editor={editor} state={picking} onMenu={setMenu} />
         ) : (
           <FormatCapsule editor={editor} faded={typing && !ui.panel} onFlagMenu={setMenu} />
         ))}
-      {editor && !trashed && ui.panel && <FormatPanel editor={editor} />}
-      {editor && !trashed && <SelectionToolbar editor={editor} hidden={!!menu} />}
+      {editor && !trashed && !readOnly && ui.panel && <FormatPanel editor={editor} />}
+      {editor && !trashed && !readOnly && <SelectionToolbar editor={editor} hidden={!!menu} />}
       {editor && <LinkPopover editor={editor} hidden={!!menu} />}
       <SlashMenuView />
       <NoteLinkMenuView />
@@ -593,11 +693,13 @@ function edited(t: number): string {
 }
 
 /** When it was edited, how long it is and whether it has synced; and which assistant changed it. */
-function NoteFooter({ note, linkedFrom }: { note: LocalNote; linkedFrom: { id: string; title: string }[] }) {
+function NoteFooter({ note, linkedFrom, unsent }: { note: LocalNote; linkedFrom: { id: string; title: string }[]; unsent: boolean }) {
   const now = useNow(60_000);
-  const { token } = useSyncExternalStore(settings.subscribe, settings.get);
+  const { token, userId } = useSyncExternalStore(settings.subscribe, settings.get);
   const words = statsOf(note).words;
-  const sync = !token ? "On this device" : note.dirty ? "Waiting to sync" : "Synced";
+  const sync = !token ? "On this device" : note.dirty || unsent ? "Waiting to sync" : "Synced";
+  // Someone else changed the text last (on a shared note).
+  const editor = note.lastEditorId && note.lastEditorId !== userId ? note.members?.find((m) => m.userId === note.lastEditorId)?.name : undefined;
   return (
     <footer className="note-footer">
       {linkedFrom.length > 0 && (
@@ -622,6 +724,11 @@ function NoteFooter({ note, linkedFrom }: { note: LocalNote; linkedFrom: { id: s
       {note.editedBy && (
         <p className="by">
           <I.Spark width={13} height={13} /> {ASSISTANT_NAMES[note.editedBy]} changed this note {ago(note.updatedAt, now)}
+        </p>
+      )}
+      {editor && !note.editedBy && (
+        <p className="by">
+          <I.People width={13} height={13} /> {editor} changed this note {ago(note.updatedAt, now)}
         </p>
       )}
       <p>

@@ -10,7 +10,7 @@ import { Extension } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { REMOTE } from "./listTools";
+import { isRemote } from "./listTools";
 
 interface SectionsState {
   /** Positions of the folded headings. */
@@ -222,7 +222,7 @@ export const Sections = Extension.create<{ noteId: string }>({
           },
           apply: (tr, prev, old, state) => {
             const meta = tr.getMeta(sectionsKey) as Meta | undefined;
-            const remote = !!tr.getMeta(REMOTE);
+            const remote = isRemote(tr);
             // A new version from elsewhere replaces the whole note: find the folded headings again by name.
             let folded = remote ? positionsOf(state.doc, keysOf(old.doc, prev.folded)) : tr.docChanged ? prev.folded.map((p) => tr.mapping.map(p, 1)) : prev.folded;
             if (meta && "toggle" in meta) folded = folded.includes(meta.toggle) ? folded.filter((p) => p !== meta.toggle) : [...folded, meta.toggle];

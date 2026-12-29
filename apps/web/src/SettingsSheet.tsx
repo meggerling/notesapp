@@ -15,11 +15,13 @@ import {
   authConfig,
   changePassword,
   currentAccount,
+  currentUser,
   providerSignInAvailable,
   sendConfirmCode,
   startProviderSignIn,
   unlinkProvider,
   resendEmailCode,
+  setDisplayName,
   setEmail,
   verifyEmail,
   connectedApps,
@@ -58,6 +60,7 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
               {s.appleAccount && <span className="muted"> with Apple</span>}
               <span className="muted"> · {host}</span>
             </p>
+            <NameSection />
             <label className="switch-row">
               <span>
                 Work Offline
@@ -471,6 +474,64 @@ function DeleteAppleAccount({ onDone }: { onDone: () => void }) {
 }
 
 /** The account's email: add one, verify it with the emailed code, or change it. */
+/** The name people see when you share a note with them. */
+function NameSection() {
+  const [user, setUser] = useState<AccountUser | null>(null);
+  const [name, setName] = useState("");
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    currentUser()
+      .then((u) => {
+        setUser(u);
+        setName(u.displayName ?? "");
+      })
+      .catch(() => {});
+  }, []);
+
+  if (!user) return null;
+  const saved = user.displayName ?? "";
+
+  return (
+    <form
+      className="name-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setBusy(true);
+        setStatus(null);
+        setDisplayName(name)
+          .then((u) => {
+            setUser(u);
+            setName(u.displayName ?? "");
+            setStatus({ ok: true, text: u.displayName ? "Saved." : "People will see your username." });
+          })
+          .catch((err) => setStatus({ ok: false, text: describeError(err) }))
+          .finally(() => setBusy(false));
+      }}
+    >
+      <label className="field">
+        <span>Your name</span>
+        <div className="code-row">
+          <input
+            type="text"
+            autoComplete="name"
+            maxLength={60}
+            placeholder={user.username}
+            value={name}
+            onChange={(e) => (setName(e.target.value), setStatus(null))}
+          />
+          <button className="primary-btn small" disabled={busy || name.trim() === saved}>
+            Save
+          </button>
+        </div>
+        <small>Shown to people you share notes with.</small>
+      </label>
+      {status && <p className={status.ok ? "success" : "error"}>{status.text}</p>}
+    </form>
+  );
+}
+
 function EmailSection({ account, setUser }: { account: AccountState; setUser: (u: AccountUser) => void }) {
   const { user, emailOn } = account;
   const [editing, setEditing] = useState(false);

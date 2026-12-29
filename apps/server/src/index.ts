@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NotesDB } from "./db.ts";
+import { COLLAB_PATH, createCollab } from "./collab.ts";
 import { createApp } from "./app.ts";
 import { ApnsSender, apnsConfigFromEnv } from "./push.ts";
 import { AppleAuth } from "./apple.ts";
@@ -13,6 +14,8 @@ const PORT = Number(process.env.PORT ?? 8787);
 const DATA_DIR = resolve(process.env.DATA_DIR ?? join(here, "../../../data"));
 // RENDER_EXTERNAL_URL is set automatically on Render.
 const PUBLIC_URL = (process.env.PUBLIC_URL ?? process.env.RENDER_EXTERNAL_URL ?? `http://localhost:${PORT}`).replace(/\/$/, "");
+// Published notes, ideally on a domain of their own (see publish.ts). Defaults to PUBLIC_URL.
+const PUBLISH_URL = (process.env.PUBLISH_URL || PUBLIC_URL).replace(/\/$/, "");
 const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(here, "../../web/dist"));
 // Set ALLOW_SIGNUPS=false to stop new accounts being created (the first account always can be).
 const ALLOW_SIGNUPS = (process.env.ALLOW_SIGNUPS ?? "true").toLowerCase() !== "false";
@@ -65,21 +68,29 @@ mkdirSync(DATA_DIR, { recursive: true });
 const db = new NotesDB(join(DATA_DIR, "notes.db"));
 // Push notifications (reminder sync + "changed on another device"): see README, "Push notifications".
 const apns = apnsConfigFromEnv();
+// Live editing (Yjs, phase B spike): off unless LIVE_EDITING=1. See src/collab.ts and docs/yjs-spike.md.
+const LIVE_EDITING = process.env.LIVE_EDITING === "1";
 const app = createApp({
   db,
   publicUrl: PUBLIC_URL,
+  publishUrl: PUBLISH_URL,
+  reportEmail: process.env.REPORT_EMAIL || undefined,
   staticDir: STATIC_DIR,
   allowSignups: ALLOW_SIGNUPS,
   legacyToken: process.env.QUILL_TOKEN || undefined,
   pushSender: apns ? new ApnsSender(apns) : undefined,
   apple,
   mailer,
+  // Sharing with edit access needs notes that merge: only with live editing.
+  editSharing: LIVE_EDITING,
   mcpLog: (line) => console.log(line),
   oauthProviders,
   appOrigins: APP_ORIGINS,
 });
 
-app.listen(PORT, () => {
+const collab = LIVE_EDITING ? createCollab({ db, sessionTtlMs: 182 * 86_400_000 }) : undefined;
+
+const httpServer = app.listen(PORT, () => {
   const users = db.userCount();
   console.log(`
   ProperNotes server running at ${PUBLIC_URL}
@@ -89,6 +100,9 @@ app.listen(PORT, () => {
     Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
     Email: ${MAIL_STATUS}
     Sign in with: ${oauthProviders.map((p) => p.name).join(", ") || "password only (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google)"}
+    Live editing: ${LIVE_EDITING ? `on, at ${PUBLIC_URL.replace(/^http/, "ws")}${COLLAB_PATH}` : "off (LIVE_EDITING=1 turns on the Yjs spike)"}
+    Published notes: ${PUBLISH_URL === PUBLIC_URL ? `${PUBLISH_URL}/p/… (set PUBLISH_URL to give them a domain of their own)` : `${PUBLISH_URL}/p/…`}
     AI connector links are created per account in the app: Settings → Connected Apps (or Connector Link).
 `);
 });
+if (collab) collab.attach(httpServer);

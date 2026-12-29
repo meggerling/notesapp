@@ -14,7 +14,7 @@ import {
   type FolderInk,
   type ListRules,
 } from "@quill/shared";
-import { db, type LocalNote } from "../db";
+import { db, ownerName, sharedWithMe, type LocalNote } from "../db";
 import {
   createNote,
   deleteFolder,
@@ -391,12 +391,27 @@ export const appCommands: Command[] = [
     when: trashed,
     run: async (ctx) => {
       const n = ctx.targets.length;
-      const ok = await confirmDialog({
-        title: n > 1 ? `Delete ${n} notes forever?` : "Delete this note forever?",
-        message: `${n > 1 ? "They" : "It"} will be removed from all your devices. This can't be undone.`,
-        confirmLabel: "Delete",
-        destructive: true,
-      });
+      const one = ctx.targets[0];
+      // Someone else's note leaves this account's notes; one's own shared note goes for everyone.
+      const others = n === 1 ? (one.members?.length ?? 1) - 1 : 0;
+      const ok = await confirmDialog(
+        n === 1 && sharedWithMe(one)
+          ? {
+              title: "Remove this note from your notes?",
+              message: `It's ${ownerName(one)}'s note, so it stays theirs. You'll lose access on all your devices.`,
+              confirmLabel: "Remove",
+              destructive: true,
+            }
+          : {
+              title: n > 1 ? `Delete ${n} notes forever?` : "Delete this note forever?",
+              message:
+                others > 0
+                  ? `It's shared with ${others === 1 ? "1 other person" : `${others} other people`}: it will be deleted for them too, and from all your devices. This can't be undone.`
+                  : `${n > 1 ? "They" : "It"} will be removed from all your devices. This can't be undone.`,
+              confirmLabel: "Delete",
+              destructive: true,
+            },
+      );
       if (!ok) return;
       for (const id of ids(ctx)) void deleteForever(id);
       haptic.warning();
@@ -445,6 +460,7 @@ export const appCommands: Command[] = [
         ["todo", "Open To-dos", <I.Checklist width={16} height={16} />],
         ["flagged", "Flagged", <I.Flag width={16} height={16} />],
         ...(ctx.showAssistants ? [["assistants", "From assistants", <I.Spark width={16} height={16} />] as [Scope, string, React.ReactNode]] : []),
+        ["shared", "Shared with me", <I.People width={16} height={16} />],
         ["notes", "Unfiled", dot()],
         ...ctx.folders.map((f): [Scope, string, React.ReactNode] => [f.id, f.name, f.query ? <I.SmartFolder width={16} height={16} /> : dot(folderInk(f))]),
         ...ctx.tags.filter((t) => !t.implied).map((t): [Scope, string, React.ReactNode] => [tagScope(t.tag), `#${t.tag}`, <I.Hash width={16} height={16} />]),

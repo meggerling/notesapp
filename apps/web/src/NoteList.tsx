@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { PRIORITIES, PRIORITY_EMOJI, dueLabel, dueLongLabel, folderInk, noteSnippet, noteTitle, type Assistant } from "@quill/shared";
-import type { LocalField, LocalFolder, LocalNote } from "./db";
+import { ownerName, sharedByMe, sharedWithMe, type LocalField, type LocalFolder, type LocalNote } from "./db";
 import { Pill } from "./FieldsBar";
 import { isUnread } from "./seen";
 import { settings } from "./settings";
@@ -481,6 +481,19 @@ function Facts(props: { n: LocalNote; showFolder: boolean; folders: LocalFolder[
         {tabs.map((p, i) => (
           <i key={i} data-flag={p} />
         ))}
+      </span>,
+    );
+  }
+  if (sharedWithMe(n) || sharedByMe(n)) {
+    const label = sharedWithMe(n) ? ownerName(n) : "Shared";
+    parts.push(
+      <span
+        key="shared"
+        className="shared-badge"
+        title={sharedWithMe(n) ? `Shared with you by ${ownerName(n)}` : `Shared with ${(n.members?.length ?? 1) - 1} more`}
+      >
+        <I.People width={12} height={12} />
+        {label}
       </span>,
     );
   }

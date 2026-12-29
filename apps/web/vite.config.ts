@@ -23,7 +23,8 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/api\//, /^\/mcp/],
+        // /p/: published notes are pages of their own, never the app (they may share its domain).
+        navigateFallbackDenylist: [/^\/api\//, /^\/mcp/, /^\/p\//],
         globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
       },
     }),

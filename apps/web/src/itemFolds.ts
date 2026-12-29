@@ -15,7 +15,7 @@ import { Extension } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { ITEM_TYPES, LIST_TYPES, REMOTE } from "./listTools";
+import { ITEM_TYPES, LIST_TYPES, isRemote } from "./listTools";
 
 interface FoldsState {
   /** Positions of the folded items. */
@@ -302,7 +302,7 @@ export const ItemFolds = Extension.create<{ noteId: string }>({
           },
           apply: (tr, prev, old, state) => {
             const meta = tr.getMeta(itemFoldsKey) as Meta | undefined;
-            const remote = !!tr.getMeta(REMOTE);
+            const remote = isRemote(tr);
             let folded: number[];
             if (remote) {
               // A new version from elsewhere replaces the whole note: find the folded items again by text.

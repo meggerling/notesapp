@@ -32,6 +32,8 @@ import {
   moveItemsTo,
   moveTo,
   reorderList,
+  allToScreenOrder,
+  toScreenOrder,
   type DragRange,
   type DragState,
   type ListToolsOptions,
@@ -636,6 +638,7 @@ export class HandleView {
   /** Starts the drag: a copy of what moves lifts off the page. False if there's nothing to move. */
   private lift(clientY: number): boolean {
     const d = this.drag;
+    if (d) this.toScreen();
     const plan = d && this.makePlan();
     if (!d || !plan) return false;
     d.active = true;
@@ -1147,6 +1150,21 @@ export class HandleView {
   /** An item's own first line, or a block's text. */
   private textOf = (node: import("@tiptap/pm/model").Node) => (node.type.name === "listItem" || node.type.name === "taskItem" ? node.firstChild?.textContent : node.textContent);
 
+  /**
+   * A list drawn sorted on screen only (a note edited live) is put in that order in the note before a
+   * move, so the gaps measured and the places dropped into are the ones on screen.
+   */
+  private toScreen() {
+    const cur = this.current;
+    if (!cur) return;
+    const picked = pickState(this.view.state);
+    // Picked items can land in any list: every list is put in order.
+    const pos = picked.active && picked.picks.length > 1 ? allToScreenOrder(this.view, cur.pos) : toScreenOrder(this.view, cur.pos);
+    if (pos === cur.pos && this.view.nodeDOM(pos) === cur.li) return;
+    const li = this.view.nodeDOM(pos) as HTMLElement | null;
+    if (li) this.current = { li, pos };
+  }
+
   /** Puts the grip on the item holding the cursor, focuses it and picks the item up. */
   pickUpAtCursor(): boolean {
     const { state } = this.view;
@@ -1189,6 +1207,7 @@ export class HandleView {
   };
 
   private pickUp(): boolean {
+    this.toScreen();
     const ctx = this.dragContext();
     if (!ctx) return false;
     this.kb = { target: ctx.item.index };

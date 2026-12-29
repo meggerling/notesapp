@@ -28,6 +28,8 @@ export interface Counts {
   today: number;
   assistants: number;
   unread: number;
+  /** Notes other people shared with this account. */
+  shared: number;
   templates: number;
   folders: Record<string, number>;
 }
@@ -198,6 +200,7 @@ export function Sidebar(props: {
             count(counts.assistants)
           ),
         )}
+      {counts.shared > 0 && item("shared", "Shared with me", <I.People width={18} height={18} />, count(counts.shared))}
       <li className="folder-caption" aria-hidden="true">
         Folders
       </li>
@@ -331,7 +334,8 @@ function SyncDrop({ onSignIn }: { onSignIn: () => void }) {
     async () =>
       (await db.notes.where("dirty").equals(1).count()) +
       (await db.folders.where("dirty").equals(1).count()) +
-      (await db.fields.where("dirty").equals(1).count()),
+      (await db.fields.where("dirty").equals(1).count()) +
+      (await db.ydocs.where("pending").equals(1).count()), // live notes edited offline
     [],
     0,
   );

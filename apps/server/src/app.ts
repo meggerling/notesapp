@@ -2,11 +2,13 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { newId, type DeviceRegistration, type SyncPushRequest } from "@quill/shared";
+import { newId, type DeviceRegistration, type SyncPushRequest, type SyncPushRequestV2 } from "@quill/shared";
 import type { CodePurpose, NotesDB, User, UserWithHash } from "./db.ts";
 import type { Mailer } from "./mail.ts";
 import type { OAuthProvider, ProviderProfile } from "./oauth.ts";
 import { assistantFromUserAgent, createMcpServer } from "./mcp.ts";
+import { sharingRoutes } from "./sharing.ts";
+import { publishHostGuard, publishRoutes } from "./publish.ts";
 import { type AppleAuth, type AppleIdentity, AppleAuthError } from "./apple.ts";
 import { Notifier, type PushSender } from "./push.ts";
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
@@ -43,6 +45,8 @@ export interface AppOptions {
   sessionTtlMs?: number;
   /** Sign in with Apple. Without it the endpoint answers 404 and the app hides the button. */
   apple?: AppleAuth;
+  /** Allow sharing notes with edit access (off until note bodies merge; see sharing.ts). */
+  editSharing?: boolean;
   /** Sends verification and reset codes. Without one, email features are switched off. */
   mailer?: Mailer;
   /** Auth attempts allowed per 15 minutes: per client IP (all calls) and per username (failed logins). */
@@ -51,6 +55,13 @@ export interface AppOptions {
   pushSender?: PushSender;
   /** Batching of pushes after writes (see Notifier). */
   pushTiming?: { debounceMs?: number; maxWaitMs?: number };
+  /**
+   * Where published notes are served (PUBLISH_URL), ideally a domain of their own so a page can never
+   * run on the app's origin. Defaults to publicUrl.
+   */
+  publishUrl?: string;
+  /** Address for "Report this page" on published notes. */
+  reportEmail?: string;
   /** Gets one line per MCP request (status, method, tool, time, client). Off when left out. */
   mcpLog?: (line: string) => void;
   /** Sign-in providers that are set up (Google for now). Each needs its callback URL registered with the provider. */
@@ -75,8 +86,11 @@ const publicUser = (u: User) => ({
   createdAt: u.createdAt,
   email: u.email,
   emailVerified: u.emailVerified,
+  displayName: u.displayName,
   hasPassword: u.hasPassword,
 });
+
+const MAX_DISPLAY_NAME = 60;
 
 const CODE_TTL = 15 * 60_000;
 const CODE_ATTEMPTS = 5;
@@ -98,6 +112,9 @@ export function createApp({
   pushSender,
   pushTiming,
   apple,
+  editSharing = false,
+  publishUrl = publicUrl,
+  reportEmail,
   mcpLog,
   oauthProviders = [],
   appOrigins = [],
@@ -110,6 +127,7 @@ export function createApp({
   app.disable("x-powered-by");
   // Behind Render's (or any) reverse proxy: use the client IP it forwards, for rate limiting.
   app.set("trust proxy", 1);
+  app.use(publishHostGuard(publicUrl, publishUrl));
   app.use(express.json({ limit: "20mb" }));
 
   // The iOS app (capacitor://localhost) and dev servers call the API cross-origin.
@@ -117,7 +135,7 @@ export function createApp({
   app.use((req, res, next) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version");
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
     res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
     if (req.method === "OPTIONS") return void res.sendStatus(204);
     next();
@@ -287,7 +305,7 @@ export function createApp({
     const wait = ipLimit.hit(req.ip ?? "");
     if (wait) return limited(res, wait);
     if (!allowSignups && db.userCount() > 0) return fail(res, 403, "New accounts are turned off on this server.");
-    const { username, password, email: rawEmail } = req.body ?? {};
+    const { username, password, email: rawEmail, invite } = req.body ?? {};
     const problem = validateUsername(username) ?? validatePassword(password);
     if (problem) return fail(res, 400, problem);
     const email = rawEmail ? normalizeEmail(rawEmail) : null;
@@ -300,7 +318,14 @@ export function createApp({
     } catch {
       return fail(res, 409, "That username is taken."); // lost a race with an identical signup
     }
-    if (email && mailer) sendCode(user, "verify", email);
+    // Signing up from an invite link with the address it was sent to: the link was emailed there, so it
+    // proves the address as a code would. The shared notes are there straight away.
+    const inv = email && typeof invite === "string" ? db.inviteByToken(sha256(invite)) : undefined;
+    if (email && inv?.email === email) {
+      db.markEmailVerified(user.id, email);
+      db.claimInvites(user.id, email);
+      user = db.getUser(user.id)!;
+    } else if (email && mailer) sendCode(user, "verify", email);
     res.status(201).json({ token: startSession(user.id), user: publicUser(user) });
   });
 
@@ -404,6 +429,17 @@ export function createApp({
     });
   });
 
+  // The name people you share notes with see. Blank goes back to the username.
+  app.post("/api/me/profile", requireSession, (req, res) => {
+    const { displayName } = req.body ?? {};
+    if (displayName !== null && typeof displayName !== "string") return fail(res, 400, "Enter a name.");
+    const name = (displayName ?? "").replace(/\s+/g, " ").trim();
+    if (name.length > MAX_DISPLAY_NAME) return fail(res, 400, `Keep your name under ${MAX_DISPLAY_NAME} characters.`);
+    if (/[\u0000-\u001f\u007f<>]/.test(name)) return fail(res, 400, "That name has characters that can't be used.");
+    db.setDisplayName(res.locals.userId, name || null);
+    res.json({ user: publicUser(db.getUser(res.locals.userId)!) });
+  });
+
   app.post("/api/auth/password", requireSession, async (req, res) => {
     const wait = ipLimit.hit(req.ip ?? "");
     if (wait) return limited(res, wait);
@@ -479,6 +515,7 @@ export function createApp({
     const owner = db.findUserByVerifiedEmail(result.email);
     if (owner && owner.id !== user.id) return fail(res, 409, "That email is already used by another account.");
     db.markEmailVerified(user.id, result.email);
+    db.claimInvites(user.id, result.email); // notes shared with this address before it had an account
     res.json({ user: publicUser(db.getUser(user.id)!) });
   });
 
@@ -752,6 +789,11 @@ export function createApp({
     }
   };
 
+  // ---- sharing -----------------------------------------------------------------------
+
+  sharingRoutes(app, { db, publicUrl, requireSession, sendMail: mailer ? sendMail : undefined, editSharing });
+  publishRoutes(app, { db, requireSession, publishUrl: publishUrl.replace(/\/$/, ""), reportEmail });
+
   // ---- AI connector links -------------------------------------------------------------
   // Assistants can't type a password, so each account gets a revocable key for its MCP link.
 
@@ -816,6 +858,21 @@ export function createApp({
     if (!validToken(token)) return fail(res, 400, "expected { token }");
     db.deleteDevice(res.locals.userId, token.toLowerCase());
     res.sendStatus(204);
+  });
+
+  // v2 adds shared notes: each comes with the user's role and, when shared, its members. Older apps
+  // stay on v1, which only ever sees notes the user owns.
+  app.get("/api/v2/sync", requireSession, (req, res) => {
+    const since = Number(req.query.since ?? 0) || 0;
+    res.json(db.pullV2(res.locals.userId, since));
+  });
+
+  app.post("/api/v2/sync", requireSession, (req, res) => {
+    const body = req.body as SyncPushRequestV2;
+    if (!body || !Array.isArray(body.notes) || !Array.isArray(body.folders)) {
+      return void res.status(400).json({ error: "expected { folders: [], notes: [] }" });
+    }
+    res.json(db.pushV2(res.locals.userId, body, res.locals.tokenHash));
   });
 
   // ---- MCP (Streamable HTTP, stateless) ----------------------------------------------

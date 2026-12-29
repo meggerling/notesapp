@@ -6,6 +6,8 @@ interface Dialog {
   message?: ReactNode;
   confirmLabel: string;
   destructive?: boolean;
+  /** Just a notice: one button, no Cancel. */
+  notice?: boolean;
   resolve: (ok: boolean) => void;
 }
 
@@ -54,9 +56,11 @@ export function ConfirmDialogHost() {
             <AlertDialog.Title className="dialog-title">{dialog.title}</AlertDialog.Title>
             {dialog.message && <AlertDialog.Description className="dialog-message">{dialog.message}</AlertDialog.Description>}
             <div className="row-buttons">
-              <button ref={cancel} className="text-btn" onClick={() => dialog.resolve(false)}>
-                Cancel
-              </button>
+              {!dialog.notice && (
+                <button ref={cancel} className="text-btn" onClick={() => dialog.resolve(false)}>
+                  Cancel
+                </button>
+              )}
               <button
                 ref={confirm}
                 className={"primary-btn small" + (dialog.destructive ? " destructive" : "")}

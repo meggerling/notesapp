@@ -2,7 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { flushSync } from "react-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { cleanTag, escapeHtml, folderInk, isoDay, noteTitle, sortFolders } from "@quill/shared";
-import { db, type LocalFolder, type LocalNote } from "./db";
+import { db, sharedWithMe, type LocalFolder, type LocalNote } from "./db";
+import { type InvitePreview, acceptInvite, pendingInvite, previewInvite } from "./sharing";
+import { NetworkError } from "./api";
+import { describeError } from "./account";
 import {
   bodyFromSearch,
   createFolder,
@@ -38,7 +41,7 @@ import { bindAppKeys, currentContext, keysOf, places, run, setAppContext, type A
 import { syncDesktopMenu } from "./desktopMenu";
 import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
 import { viewPrefs } from "./viewPrefs";
-import { Menu, MenuSeparator, Overlays, Tip, toast, useKeyboardInset } from "./ui";
+import { Menu, MenuSeparator, Overlays, Tip, confirmDialog, toast, useKeyboardInset } from "./ui";
 import { MoveSheet } from "./MoveSheet";
 import { ListOptionsSheet } from "./ListOptionsSheet";
 import { PaneResizer, usePaneWidths } from "./PaneResizer";
@@ -52,8 +55,8 @@ import { setStatusBarDark } from "./statusBar";
 import type { SwipeAction } from "./rowSwipe";
 import * as I from "./icons";
 
-/** "all" (Everything) | "today" | "todo" (Open To-dos) | "notes" (Unfiled) | "flagged" | "assistants" | "templates" | "trash" | a folder id */
-const SMART = new Set(["all", "today", "todo", "notes", "flagged", "assistants", "templates", "trash"]);
+/** "all" (Everything) | "today" | "todo" (Open To-dos) | "notes" (Unfiled) | "flagged" | "assistants" | "shared" | "templates" | "trash" | a folder id */
+const SMART = new Set(["all", "today", "todo", "notes", "flagged", "assistants", "shared", "templates", "trash"]);
 const SCOPE_NAMES: Record<string, string> = {
   all: "Everything",
   today: "Today",
@@ -61,6 +64,7 @@ const SCOPE_NAMES: Record<string, string> = {
   notes: "Unfiled",
   flagged: "Flagged",
   assistants: "From assistants",
+  shared: "Shared with me",
   templates: "Templates",
   trash: "Trash",
 };
@@ -201,6 +205,56 @@ export function App() {
     return () => window.removeEventListener("hashchange", open);
   }, []);
 
+  // Invite emails link to  https://server/#/invite/<token>, and edit links to  #/join/<token>. Signed in,
+  // the note opens; otherwise the sign-in screen says who shared it, and the token waits through
+  // sign-up or sign-in.
+  const [invite, setInvite] = useState<InvitePreview | null>(null);
+  const [inviteLinks, setInviteLinks] = useState(0);
+  useEffect(() => {
+    const take = () => {
+      const m = location.hash.match(/^#\/(invite|join)\/([\w-]+)/);
+      if (!m) return;
+      pendingInvite.set(m[1] as "invite" | "join", m[2]);
+      history.replaceState(null, "", location.pathname);
+      setInviteLinks((n) => n + 1);
+    };
+    take();
+    window.addEventListener("hashchange", take);
+    return () => window.removeEventListener("hashchange", take);
+  }, []);
+  useEffect(() => {
+    const link = pendingInvite.get();
+    if (!link) return;
+    let alive = true;
+    const failed = (e: unknown) => {
+      if (!alive || e instanceof NetworkError) return; // offline: try again next time
+      pendingInvite.clear();
+      setInvite(null);
+      void confirmDialog({ title: "Couldn't open the shared note", message: describeError(e), confirmLabel: "OK", notice: true });
+    };
+    if (account.token) {
+      setInvite(null);
+      acceptInvite(link.kind, link.token).then((noteId) => {
+        pendingInvite.clear();
+        if (!alive) return;
+        setScope("all");
+        setQuery("");
+        setSelectedId(noteId);
+        setView("note");
+        toast(link.kind === "join" ? "You can edit this note now" : "The shared note is in your notes now");
+      }, failed);
+    } else {
+      previewInvite(link.kind, link.token, settings.get().serverUrl).then((p) => {
+        if (!alive) return;
+        setInvite(p);
+        setShowAuth(true);
+      }, failed);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [account.token, inviteLinks]);
+
   const matchesScope = (n: LocalNote) => {
     if (scope === "trash") return n.trashedAt !== null;
     if (n.trashedAt !== null) return false;
@@ -211,6 +265,7 @@ export function App() {
     if (scope === "notes") return n.folderId === null;
     if (scope === "flagged") return openFlags(statsOf(n)) > 0;
     if (scope === "assistants") return !!n.editedBy;
+    if (scope === "shared") return sharedWithMe(n);
     if (openTagKey !== null) return hasTag(n, openTagKey);
     const saved = smartSearches.get(scope);
     if (saved) return saved.test(n);
@@ -440,7 +495,7 @@ export function App() {
   };
 
   const counts = useMemo(() => {
-    const c: Counts = { all: 0, today: 0, todo: 0, notes: 0, trash: 0, flagged: 0, assistants: 0, unread: 0, templates: templates.length, folders: {} };
+    const c: Counts = { all: 0, today: 0, todo: 0, notes: 0, trash: 0, flagged: 0, assistants: 0, unread: 0, shared: 0, templates: templates.length, folders: {} };
     const today = startOfToday();
     for (const n of allNotes) {
       if (n.trashedAt !== null) {
@@ -453,6 +508,7 @@ export function App() {
       if (n.folderId) c.folders[n.folderId] = (c.folders[n.folderId] ?? 0) + 1;
       else c.notes++;
       c.flagged += openFlags(statsOf(n));
+      if (sharedWithMe(n)) c.shared++;
       if (n.editedBy) {
         c.assistants++;
         if (isUnread(n, seen)) c.unread++;
@@ -1019,6 +1075,7 @@ export function App() {
           searchTerm={q && terms.length && visible.some((n) => n.id === selected.id) ? terms[0] : null}
           linkedFrom={linkedFrom}
           onBack={() => goBack("note")}
+          onDeleted={() => actions.closeNote([selected.id])}
         />
       ) : (
         <section className="editor-pane empty">
@@ -1084,7 +1141,12 @@ export function App() {
         />
       )}
       {(mustChoose || (showAuth && !account.token)) && (
-        <AuthScreen signedOut={sessionEnded && !!account.userId} onClose={mustChoose ? undefined : () => setShowAuth(false)} />
+        <AuthScreen
+          signedOut={sessionEnded && !!account.userId}
+          invite={invite}
+          key={invite?.token ?? "auth"}
+          onClose={mustChoose ? undefined : () => setShowAuth(false)}
+        />
       )}
       <Overlays />
     </div>
@@ -1099,6 +1161,7 @@ function emptyText(scope: Scope, searching: boolean): string {
   if (scope === "notes") return "Notes that aren't in a folder show up here.";
   if (scope === "trash") return "The Trash is empty.";
   if (scope === "assistants") return "Notes that Claude or ChatGPT write or change show up here. Connect them in Settings.";
+  if (scope === "shared") return "Notes other people share with you show up here.";
   if (scope === "templates")
     return "Templates are notes to start others from, such as meeting notes or a daily journal. Write {{date}} or {{time}} in one to have it filled in, and {{cursor}} where typing starts.";
   if (scope.startsWith("#")) return `No notes have ${scope} now. Type it in a note to tag the note.`;

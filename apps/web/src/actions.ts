@@ -11,6 +11,7 @@ import {
   sortedIndices,
   type FolderIcon,
   type FolderInk,
+  type ListRules,
   type ListSort,
   type NoteListRules,
   type Priority,
@@ -18,6 +19,7 @@ import {
 import { db, type LocalNote } from "./db";
 import { listRulesOf } from "./settings";
 import { scheduleSync } from "./sync";
+import { acquire, applyHtmlTo, dropLocalDoc, hasLocalDoc, htmlOf, release, sendPendingDocs } from "./localDocs";
 
 const TRASH_DAYS = 30;
 
@@ -83,6 +85,7 @@ export async function createNote(
     // A copy (Duplicate, a template, a note from a template) keeps the list rules it was set to.
     ...(cleanListRules(opts.lists) ? { lists: cleanListRules(opts.lists) } : {}),
     dirty: 1,
+    bodyDirty: 1,
     baseUpdatedAt: null,
   });
   if (opts.open !== false) justCreated.add(id);
@@ -105,7 +108,18 @@ export function bodyFromSearch(text: string): string {
 }
 
 /** The user edited the text on this device: it's theirs now, not an assistant's. */
-export const saveNoteBody = (id: string, body: string) => patchNote(id, { body, editedBy: null });
+export async function saveNoteBody(id: string, body: string) {
+  // A view-only note can't change (the server would refuse it); the editor is read-only anyway.
+  if ((await db.notes.get(id))?.role === "viewer") return;
+  await patchNote(id, { body, editedBy: null, bodyDirty: 1 });
+}
+/**
+ * A live-edited note's text, for this device's note list only: the server stores the real text from
+ * the Yjs document, so nothing is uploaded (and no conflict is possible).
+ */
+export async function setLiveBody(id: string, body: string) {
+  await db.notes.update(id, { body });
+}
 
 /** The open note's editor, while it has edits waiting to be saved (Editor.tsx). */
 let openNoteSaver: (() => Promise<void>) | null = null;
@@ -137,8 +151,14 @@ export async function forEach(ids: string[], action: (id: string) => Promise<Und
   const undos = await Promise.all(ids.map(action));
   return async () => (await Promise.all(undos.map((u) => u()))).some((r) => r !== false);
 }
-/** Permanent delete: leaves a tombstone so the deletion reaches other devices. */
-export const deleteForever = (id: string) => patchNote(id, { deleted: true, body: "" });
+/**
+ * Permanent delete: leaves a tombstone so the deletion reaches other devices. On a note someone else
+ * shared, it removes it from this account only (the server treats it as leaving).
+ */
+export async function deleteForever(id: string) {
+  await dropLocalDoc(id);
+  await patchNote(id, { deleted: true, body: "", bodyDirty: 1 });
+}
 
 const isBlank = (n: LocalNote) => isBlankBody(n.body);
 
@@ -315,12 +335,12 @@ export function flaggedItems(note: Pick<LocalNote, "id" | "body">): FlaggedItem[
     .map(({ checked: _, ...i }) => i);
 }
 
-/** Ticks a flagged checklist item (or unticks it) without opening the note. Returns how to undo it. */
-export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean): Promise<Undo | null> {
-  await saveOpenNote();
-  const n = await db.notes.get(item.noteId);
-  if (!n) return null;
-  const doc = new DOMParser().parseFromString(n.body, "text/html");
+/**
+ * `body` with the item ticked or unticked, or null if it isn't there. With `rules`, its list is re-sorted
+ * the way the editor does after a tick: by the note's rules, or the list's own Keep Sorted.
+ */
+function tick(body: string, item: FlaggedItem, checked: boolean, rules: ListRules | null): string | null {
+  const doc = new DOMParser().parseFromString(body, "text/html");
   const lis = flaggedLis(doc);
   // The note may have changed since the list was drawn: find the item by its text if it moved.
   const li = lis[item.index] && ownText(lis[item.index]) === item.text ? lis[item.index] : lis.find((l) => ownText(l) === item.text);
@@ -329,9 +349,8 @@ export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean)
   const box = li.querySelector(":scope > label > input");
   if (checked) box?.setAttribute("checked", "checked");
   else box?.removeAttribute("checked");
-  // Re-sort the list the way the editor does after a tick: by the note's rules, or the list's own Keep Sorted.
   const list = li.parentElement;
-  if (list) {
+  if (list && rules) {
     const sort = list.getAttribute("data-sort");
     const own: ListSort | null = list.hasAttribute("data-sort-auto") ? (isListSort(sort) ? sort : "priority") : null;
     const items = [...list.children];
@@ -343,10 +362,37 @@ export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean)
         priority: el.getAttribute("data-priority"),
         checked: el.getAttribute("data-checked") === "true",
       })),
-      rulesForList(listRulesOf(n), own),
+      rulesForList(rules, own),
     );
     for (const i of order) list.appendChild(items[i]);
   }
-  await saveNoteBody(n.id, doc.body.innerHTML);
+  return doc.body.innerHTML;
+}
+
+/** Ticks a flagged checklist item (or unticks it) without opening the note. Returns how to undo it. */
+export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean): Promise<Undo | null> {
+  await saveOpenNote();
+  const n = await db.notes.get(item.noteId);
+  if (!n || n.role === "viewer") return null;
+  if (await hasLocalDoc(n.id)) {
+    // A live note: change its Yjs document, which merges with everyone's edits. (Uploading the HTML
+    // as well would add this device's offline edits to the note a second time.) The item stays where it
+    // is: a re-sort here, merged with someone else's edits, could move items twice.
+    const ld = await acquire(n.id);
+    try {
+      const body = tick(htmlOf(ld.doc), item, checked, null);
+      if (body === null) return null;
+      applyHtmlTo(ld.doc, body);
+      await ld.save();
+      await db.notes.update(n.id, { body });
+    } finally {
+      release(n.id);
+    }
+    void sendPendingDocs();
+  } else {
+    const body = tick(n.body, item, checked, listRulesOf(n));
+    if (body === null) return null;
+    await saveNoteBody(n.id, body);
+  }
   return async () => void (await setFlaggedItemChecked(item, !checked));
 }

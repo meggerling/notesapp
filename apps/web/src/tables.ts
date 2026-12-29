@@ -5,16 +5,11 @@
  * format bar's Table button while the cursor is in one) or ⌘K. In Markdown a table is a pipe table
  * (packages/shared/src/markdown.ts), so assistants read and write them.
  */
-import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Selection, type EditorState, type Transaction } from "@tiptap/pm/state";
 
-export const TableNodes = [
-  Table.configure({ resizable: true, cellMinWidth: 64, lastColumnResizable: false, allowTableNodeSelection: false }),
-  TableRow,
-  TableHeader,
-  TableCell,
-];
+/** The table nodes are part of the note schema, shared with the server. */
+export { TableNodes } from "@quill/editor-schema";
 
 export interface TableRef {
   pos: number;

@@ -1,0 +1,18 @@
+{
+  "//": "The Yjs spike's test runs the web app's editor in a headless DOM, so it needs DOM types the server itself must not have.",
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ]
+  },
+  "include": [
+    "test/yjs-spike.test.ts"
+  ]
+}

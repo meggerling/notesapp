@@ -4,6 +4,7 @@ import {
   type Assistant,
   type FieldDef,
   type Note,
+  type SharedNote,
   type NoteFields,
   findOption,
   noteFieldValues,
@@ -50,6 +51,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     {
       instructions:
         "ProperNotes is the user's personal notes app. " +
+        "Some notes may be shared with the user by other people (marked sharedBy); view-only ones can't be changed. " +
         "Use search or list_notes to find notes, fetch to read one, and create_note / update_note to write. " +
         "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic). " +
         "List and checklist items can be flagged by starting their text with 🔴 (most urgent), 🟡, 🟢, 🔵, 🟣 or ⚪ (least), " +
@@ -72,17 +74,24 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
   };
   const folderName = (id: string | null) =>
     id ? (db.listFolders(userId).find((f) => f.id === id)?.name ?? UNFILED) : UNFILED;
-  const summary = (n: Note) => ({
+  const personName = (id: string) => {
+    const u = db.getUser(id);
+    return u ? (u.displayName ?? u.username) : "someone";
+  };
+  const summary = (n: Note | SharedNote) => ({
     id: n.id,
     title: noteTitle(n.body),
     snippet: noteSnippet(n.body),
     folder: folderName(n.folderId),
     pinned: n.pinned,
     updatedAt: new Date(n.updatedAt).toISOString(),
+    // Notes someone else shared with this user.
+    ...("role" in n && n.role !== "owner" ? { sharedBy: personName(n.ownerId), access: n.role === "viewer" ? "view" : "edit" } : {}),
     ...(n.remindAt ? { reminder: new Date(n.remindAt).toISOString() } : {}),
     ...(n.template ? { template: true } : {}),
     ...fieldsOf(n),
   });
+  const viewOnly = (n: SharedNote) => `"${noteTitle(n.body)}" is shared with the user as view-only, so its text can't be changed.`;
   /** A note's field values by name, e.g. { Owner: "Alice", Labels: ["Home", "Urgent"] }. */
   const fieldsOf = (n: Note): { fields?: Record<string, string | string[] | null> } => {
     const values = noteFieldValues(n.fields, db.listFields(userId));
@@ -399,7 +408,10 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       } else if (content) {
         next.body = appendMarkdown(n.body, withNoteLinks(content));
       }
-      if (next.body !== n.body) next.editedBy = assistant;
+      if (next.body !== n.body) {
+        if (n.role === "viewer") return fail(viewOnly(n));
+        next.editedBy = assistant;
+      }
       if (folder !== undefined) {
         const r = resolveFolder(folder);
         if ("error" in r) return fail(r.error);

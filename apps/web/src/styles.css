@@ -1362,6 +1362,22 @@ mark.hit {
   }
 }
 
+/*
+ * A list drawn in a different order from the note's (listTools.ts, "Screen order"): in a note edited
+ * live, ticking or flagging an item reorders it on screen only, each item placed by its inline `order`.
+ */
+.tiptap .visual-sort {
+  display: flex;
+  flex-direction: column;
+}
+/* Flex items' margins don't collapse: the same spacing as a checklist drawn in order. */
+.tiptap ul[data-type="taskList"].visual-sort {
+  row-gap: 3px;
+}
+.tiptap ul[data-type="taskList"].visual-sort > li {
+  margin: 0;
+}
+
 /* Checklists: rounded-square boxes whose tick draws itself, and an ink line through done items. */
 .tiptap ul[data-type="taskList"] {
   list-style: none;
@@ -4289,6 +4305,155 @@ li[data-armed] .row-act.move {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 6px 8px;
+}
+
+/* ---- sharing ---- */
+.note-facts > .shared-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+}
+.shared-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 720px;
+  width: fit-content;
+  margin: 4px auto 14px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.share-title {
+  margin: 0 0 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.share-invite .notice {
+  margin: 0 0 10px;
+}
+.share-loading {
+  margin: 0 0 12px;
+}
+.member-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.member-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 14px;
+}
+.member-list .avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--wash);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 13px;
+}
+.member-list .avatar.pending {
+  background: var(--hover);
+  color: var(--muted);
+}
+.member-list .member-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.member-list .member-role {
+  font-size: 13px;
+}
+.member-list .member-via {
+  font-size: 13px;
+}
+.role-select {
+  flex: none;
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 4px 22px 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    no-repeat right 8px center;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.role-select:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* ---- publish to web (share sheet) ---- */
+.publish-section .primary-btn.small {
+  align-self: flex-start;
+}
+.publish-link input {
+  letter-spacing: normal;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.sheet-section p.publish-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.publish-meta a {
+  color: var(--accent);
+}
+.publish-meta .text-btn {
+  font-size: 13px;
+  padding: 0;
+}
+
+/* ---- live editing (Yjs spike): other people's carets ---- */
+.editor-connecting {
+  flex: 1;
+}
+.collaboration-carets__caret {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 1px solid;
+  border-right: 1px solid;
+  word-break: normal;
+  pointer-events: none;
+}
+.collaboration-carets__label {
+  position: absolute;
+  top: -1.4em;
+  left: -1px;
+  padding: 1px 6px;
+  border-radius: 6px 6px 6px 0;
+  color: #fff;
+  font: 600 11px/1.4 var(--sans, system-ui);
+  white-space: nowrap;
+  user-select: none;
+}
+.collaboration-carets__selection {
+  opacity: 0.25;
 }
 
 /* ---------- Tags and Smart Folders (docs/ux-plan.md, Phase 7b) ---------- */
