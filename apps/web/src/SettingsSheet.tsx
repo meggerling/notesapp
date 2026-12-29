@@ -132,6 +132,17 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
             ))}
           </select>
         </label>
+        <label className="switch-row">
+          <span>
+            New Items Keep the Flag
+            <small>Return in a flagged item makes the next one with the same flag. Sub-items start without one.</small>
+          </span>
+          <input
+            type="checkbox"
+            checked={s.carryFlags}
+            onChange={(e) => settings.set({ carryFlags: e.target.checked })}
+          />
+        </label>
       </section>
 
       <section className="sheet-section">
