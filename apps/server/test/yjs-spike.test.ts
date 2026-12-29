@@ -10,32 +10,38 @@ import { applyHtml, decodeState, encodeState, htmlToDoc, htmlToYDoc, yDocToHtml,
 
 let Editor: typeof import("@tiptap/core").Editor;
 let Collaboration: typeof import("@tiptap/extension-collaboration").default;
-let ListTools: typeof import("../../web/src/listTools.ts").ListTools;
-let screenOrder: typeof import("../../web/src/listTools.ts").screenOrder;
-let BlockTools: typeof import("../../web/src/blockTools.ts").BlockTools;
 let noteExtensions: typeof import("@quill/editor-schema").noteExtensions;
 
 before(async () => {
   GlobalRegistrator.register();
   ({ Editor } = await import("@tiptap/core"));
   Collaboration = (await import("@tiptap/extension-collaboration")).default;
-  ({ ListTools, screenOrder } = await import("../../web/src/listTools.ts"));
-  ({ BlockTools } = await import("../../web/src/blockTools.ts"));
   ({ noteExtensions } = await import("@quill/editor-schema"));
 });
 
 // ---- helpers -------------------------------------------------------------------------
 
-/** An editor like the app's, bound to `doc`. `sinkChecked` shows checked items last. */
-function client(doc: Y.Doc, sinkChecked = false): TEditor {
+/**
+ * An editor with the app's note schema, bound to `doc`. (The app's list tools need its settings and a
+ * browser build, so they aren't loaded here: sortChecked() stands in for their sort.)
+ */
+function client(doc: Y.Doc): TEditor {
   return new Editor({
     element: document.createElement("div"),
-    extensions: [
-      ...noteExtensions({ undoRedo: false }),
-      BlockTools,
-      ListTools.configure({ sinkChecked: () => sinkChecked }),
-      Collaboration.configure({ document: doc, field: FIELD }),
-    ],
+    extensions: [...noteExtensions({ undoRedo: false }), Collaboration.configure({ document: doc, field: FIELD })],
+  });
+}
+
+/** What the app's list tools do after a tick when checked items go last: move them in the note. */
+function sortChecked(ed: TEditor) {
+  ed.state.doc.descendants((node, pos) => {
+    if (node.type.name !== "taskList") return true;
+    const kids: import("@tiptap/pm/model").Node[] = [];
+    node.forEach((c) => kids.push(c));
+    const sorted = [...kids.filter((c) => !c.attrs.checked), ...kids.filter((c) => c.attrs.checked)];
+    if (sorted.every((c, i) => c === kids[i])) return false;
+    ed.view.dispatch(ed.state.tr.replaceWith(pos + 1, pos + node.nodeSize - 1, sorted));
+    return false;
   });
 }
 
@@ -48,11 +54,11 @@ function sync(a: Y.Doc, b: Y.Doc) {
 }
 
 /** Devices that start from the server's converted copy of a note (never converting it themselves). */
-function devices(html: string, n = 2, sinkChecked = false) {
+function devices(html: string, n = 2) {
   const state = encodeState(htmlToYDoc(html));
   return Array.from({ length: n }, () => {
     const doc = decodeState(state);
-    return { doc, ed: client(doc, sinkChecked) };
+    return { doc, ed: client(doc) };
   });
 }
 
@@ -99,26 +105,6 @@ function items(ed: TEditor): string[] {
   return out;
 }
 
-/** The first checklist's items as they're shown on screen (sorted), not as they're stored. */
-function shown(ed: TEditor, sinkChecked = true): string[] {
-  let list: import("@tiptap/pm/model").Node | null = null;
-  ed.state.doc.descendants((node) => {
-    if (list) return false;
-    if (node.type.name === "taskList") list = node;
-    return !list;
-  });
-  const l = list as import("@tiptap/pm/model").Node | null;
-  if (!l) return [];
-  const label = (i: number) => (l.child(i).attrs.checked ? "✓ " : "") + l.child(i).firstChild!.textContent;
-  const order = screenOrder(l, sinkChecked) ?? Array.from({ length: l.childCount }, (_, i) => i);
-  return order.map(label);
-}
-
-/** Presses `key` in the editor: the app's key handlers, then the editor's own (a headless DOM has no browser default). */
-function press(ed: TEditor, key: string) {
-  ed.view.someProp("handleKeyDown", (f) => f(ed.view, new KeyboardEvent("keydown", { key })));
-}
-
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 const taskItem = (text: string, checked = false) =>
@@ -142,7 +128,11 @@ describe("1. converting HTML notes to Yjs on the server", () => {
     "nested checklist with bullets": `<h1>T</h1><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>parent</p><ul data-type="taskList">${taskItem("child")}</ul><ul><li><p>a bullet under it</p></li></ul></div></li></ul>`,
     "quote, code, rule, break": "<h1>T</h1><blockquote><p>quoted</p></blockquote><pre><code>let x = 1;\nx++;</code></pre><hr><p>line<br>break</p>",
     links: '<h1>T</h1><p><a target="_blank" rel="noopener noreferrer nofollow" href="https://example.com">link</a></p>',
-    "written by an assistant (markup the editor doesn't have)": "<h1>From Claude</h1><div><p>wrapped</p></div><table><tr><td>cell</td></tr></table><p>after</p>",
+    "written by an assistant (markup the editor doesn't have)": "<h1>From Claude</h1><div><p>wrapped</p><section><p>inside a section</p></section></div><p>after</p>",
+    // What main's editor added (docs/ux-plan.md, phases 7a–7c): every one must survive the server's copy.
+    table: "<h1>T</h1><table><tbody><tr><th colspan=\"1\" rowspan=\"1\"><p>Name</p></th><th colspan=\"1\" rowspan=\"1\"><p>Qty</p></th></tr><tr><td colspan=\"1\" rowspan=\"1\"><p>milk</p></td><td colspan=\"1\" rowspan=\"1\"><p>2</p></td></tr></tbody></table>",
+    "items with times, a due day and a kept sort": `<h1>T</h1><ul data-type="taskList" data-sort="alpha" data-sort-auto=""><li data-type="taskItem" data-checked="false" data-created="1700000000000" data-updated="1700000500000" data-due="2027-01-04" data-priority="yellow"><label><input type="checkbox"><span></span></label><div><p>due Monday</p></div></li>${taskItem("plain")}</ul>`,
+    "a link to another note": '<h1>T</h1><p>See <a target="_blank" rel="noopener noreferrer nofollow" href="https://propernotes.app/#/note/abc123">the other note</a>.</p>',
   };
 
   for (const [name, html] of Object.entries(corpus)) {
@@ -152,6 +142,16 @@ describe("1. converting HTML notes to Yjs on the server", () => {
       assert.equal(yDocToHtml(htmlToYDoc(back)), back, "converting again changes nothing");
     });
   }
+
+  test("nothing main's editor writes is dropped by the server's schema", () => {
+    const back = (name: string) => yDocToHtml(htmlToYDoc(corpus[name]));
+    assert.match(back("table"), /<table[\s\S]*<th[\s\S]*Qty[\s\S]*<td[\s\S]*milk/);
+    const item = back("items with times, a due day and a kept sort");
+    for (const attr of ['data-due="2027-01-04"', 'data-created="1700000000000"', 'data-updated="1700000500000"', 'data-priority="yellow"', 'data-sort="alpha"', "data-sort-auto"]) {
+      assert.ok(item.includes(attr), `${attr} kept`);
+    }
+    assert.ok(back("a link to another note").includes('href="https://propernotes.app/#/note/abc123"'));
+  });
 
   test("two independent conversions of one note double it when merged: convert once, on the server", () => {
     const a = htmlToYDoc(GROCERIES);
@@ -204,130 +204,40 @@ describe("2. two devices editing the same checklist offline, then merging", () =
 // plus an insert, and with the first version, which moved them, checking the same item on two devices
 // duplicated it and typing into an item another device moved was lost (docs/yjs-spike.md).
 
-describe("3. the automatic sort (checked items shown last) with two devices", () => {
-  test("one device: a checked item is shown at the bottom and stays put in the note", () => {
-    const [a] = devices(GROCERIES, 1, true);
+describe("3. the automatic sort (checked items last) moving items in the note", () => {
+  // The spike's answer was to sort on screen only (docs/yjs-spike.md). Main's list tools still move
+  // items in the note; these record what that costs in a live note, for the decision on porting.
+  test("FINDING: two devices checking the same item offline, each sorting: the item is doubled", () => {
+    const [a, b] = devices(GROCERIES);
     check(a.ed, "milk");
-    assert.deepEqual(items(a.ed), ["✓ milk", "bread", "apples", "coffee"]);
-    assert.deepEqual(shown(a.ed), ["bread", "apples", "coffee", "✓ milk"]);
-    assert.ok(a.ed.view.dom.querySelector("ul.visual-sort.sink-checked"), "drawn in sorted order");
-  });
-
-  test("someone typing in an item while the other device checks it: both are kept", () => {
-    const [a, b] = devices(GROCERIES, 2, true);
-    check(a.ed, "bread");
-    type(b.ed, posOf(b.ed, "bread") + 5, " rolls");
-    sync(a.doc, b.doc);
-    assert.equal(a.ed.getHTML(), b.ed.getHTML());
-    assert.deepEqual(shown(a.ed), ["milk", "apples", "coffee", "✓ bread rolls"]);
-  });
-
-  test("two devices checking the same item offline: one item, checked", () => {
-    const [a, b] = devices(GROCERIES, 2, true);
-    check(a.ed, "milk");
+    sortChecked(a.ed);
     check(b.ed, "milk");
+    sortChecked(b.ed);
     sync(a.doc, b.doc);
-    assert.equal(a.ed.getHTML(), b.ed.getHTML());
-    assert.deepEqual(shown(a.ed), ["bread", "apples", "coffee", "✓ milk"]);
+    assert.equal(items(a.ed).filter((t) => t.endsWith("milk")).length, 2);
+    assert.deepEqual(items(a.ed), items(b.ed));
   });
 
-  test("two devices checking different items offline", () => {
-    const [a, b] = devices(GROCERIES, 2, true);
+  test("FINDING: typing in an item while another device checks and sorts it: the typing is lost", () => {
+    const [a, b] = devices(GROCERIES);
+    type(a.ed, posOf(a.ed, "bread") + 5, " (rye)");
+    check(b.ed, "bread");
+    sortChecked(b.ed);
+    sync(a.doc, b.doc);
+    assert.ok(!items(a.ed).some((t) => t.includes("rye")));
+  });
+
+  test("checking different items offline, each sorting: every item once", () => {
+    const [a, b] = devices(GROCERIES);
     check(a.ed, "milk");
+    sortChecked(a.ed);
     check(b.ed, "apples");
+    sortChecked(b.ed);
     sync(a.doc, b.doc);
-    assert.equal(a.ed.getHTML(), b.ed.getHTML());
-    assert.deepEqual(shown(a.ed), ["bread", "coffee", "✓ milk", "✓ apples"]);
-  });
-
-  test("one checks while the other unchecks a different item, then both flag: shown the same on both", () => {
-    const [a, b] = devices(GROCERIES, 2, true);
-    check(a.ed, "milk");
-    sync(a.doc, b.doc);
-    check(b.ed, "milk", false);
-    check(a.ed, "coffee");
-    b.ed.commands.setItemPriority("red", posOf(b.ed, "apples") - 2);
-    sync(a.doc, b.doc);
-    assert.equal(a.ed.getHTML(), b.ed.getHTML());
-    assert.deepEqual(shown(a.ed), ["apples", "milk", "bread", "✓ coffee"]);
-    assert.deepEqual(shown(b.ed), shown(a.ed));
+    assert.deepEqual([...items(a.ed)].sort(), ["bread", "coffee", "✓ apples", "✓ milk"].sort());
+    assert.deepEqual(items(a.ed), items(b.ed));
   });
 });
-
-describe("3b. where the note's order matters, the list is put in screen order first", () => {
-  const checkedFirst = () => {
-    const [a] = devices(`${GROCERIES}<p>after</p>`, 1, true);
-    check(a.ed, "milk"); // stored: ✓ milk, bread, apples, coffee · shown: bread, apples, coffee, ✓ milk
-    return a.ed;
-  };
-
-  test("typing and Backspace inside an item move nothing", () => {
-    const ed = checkedFirst();
-    ed.commands.setTextSelection(posOf(ed, "apples") + 3);
-    press(ed, "Backspace");
-    assert.deepEqual(items(ed), ["✓ milk", "bread", "apples", "coffee"]);
-  });
-
-  test("Backspace at the start of the paragraph below joins it to the item shown last", () => {
-    const ed = checkedFirst();
-    ed.commands.setTextSelection(posOf(ed, "after"));
-    press(ed, "Backspace");
-    // Stored as shown first, so "after" joins the item above it on screen (not coffee).
-    assert.deepEqual(items(ed), ["bread", "apples", "coffee", "✓ milkafter"]);
-  });
-
-  test("Backspace at the start of the item shown first takes it out of the list, as it would at the top", () => {
-    const ed = checkedFirst();
-    ed.commands.setTextSelection(posOf(ed, "bread"));
-    press(ed, "Backspace");
-    assert.deepEqual(items(ed), ["apples", "coffee", "✓ milk"]);
-    assert.equal(ed.state.doc.child(1).type.name, "paragraph");
-    assert.equal(ed.state.doc.child(1).textContent, "bread");
-  });
-
-  test("Delete at the end of an item joins the item shown below it", () => {
-    const ed = checkedFirst();
-    check(ed, "apples"); // stored: ✓ milk, bread, ✓ apples, coffee · shown: bread, coffee, ✓ milk, ✓ apples
-    ed.commands.setTextSelection(posOf(ed, "bread") + 5);
-    press(ed, "Delete");
-    assert.deepEqual(items(ed), ["breadcoffee", "✓ milk", "✓ apples"]);
-  });
-
-  test("a selection across items covers what's shown between them, not what's stored between them", async () => {
-    const ed = checkedFirst();
-    ed.commands.setTextSelection({ from: posOf(ed, "bread") + 2, to: posOf(ed, "coffee") + 2 });
-    await settle();
-    assert.deepEqual(items(ed), ["bread", "apples", "coffee", "✓ milk"]);
-    assert.equal(ed.state.doc.textBetween(ed.state.selection.from, ed.state.selection.to, "|"), "ead|apples|co");
-  });
-
-  test("ticking an item while a selection across items is still there moves nothing", async () => {
-    const [a] = devices(`${GROCERIES}<p>after</p>`, 1, true);
-    const ed = a.ed;
-    ed.commands.setTextSelection({ from: posOf(ed, "bread") + 2, to: posOf(ed, "coffee") + 2 });
-    await settle();
-    check(ed, "bread");
-    await settle();
-    assert.deepEqual(items(ed), ["milk", "✓ bread", "apples", "coffee"]);
-  });
-
-  test("moving an item up goes past the item shown above it", () => {
-    const ed = checkedFirst();
-    ed.commands.setTextSelection(posOf(ed, "coffee"));
-    assert.ok(ed.commands.moveListItem("up"));
-    assert.deepEqual(items(ed), ["bread", "coffee", "apples", "✓ milk"]);
-  });
-
-  test("a viewer's editor never reorders anything", async () => {
-    const ed = checkedFirst();
-    ed.setEditable(false);
-    ed.commands.setTextSelection({ from: posOf(ed, "bread") + 2, to: posOf(ed, "coffee") + 2 });
-    await settle();
-    assert.deepEqual(items(ed), ["✓ milk", "bread", "apples", "coffee"]);
-  });
-});
-
-// ---- 4. an assistant's write merging with an offline phone edit ------------------------
 
 describe("4. an AI update_note merging with an offline phone edit", () => {
   test("applied as the smallest change, both the assistant's and the phone's edits survive", () => {
@@ -418,7 +328,7 @@ describe("5. document size after a month of grocery-list churn", () => {
         // Each day is a new session (a new Yjs client id), as when the phone reopens the note.
         const doc = new Y.Doc({ gc });
         Y.applyUpdate(doc, state);
-        const ed = client(doc, true);
+        const ed = client(doc);
         for (let k = 0; k < 8; k++) {
           addItem(ed);
           type(ed, lastItemTextPos(ed), `${words[(day * 8 + k) % words.length]} ${day}`);

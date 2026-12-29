@@ -11,11 +11,11 @@ export default defineConfig(({ mode }) => ({
       registerType: "autoUpdate",
       includeAssets: ["icon.svg", "icon-512.png"],
       manifest: {
-        name: "Quill Notes",
-        short_name: "Quill",
+        name: "ProperNotes",
+        short_name: "ProperNotes",
         description: "Notes that work offline and sync everywhere.",
-        theme_color: "#2d47d6",
-        background_color: "#f4f3ef",
+        theme_color: "#2c6870",
+        background_color: "#f4f0e6",
         display: "standalone",
         icons: [
           { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },

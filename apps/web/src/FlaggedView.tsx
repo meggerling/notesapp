@@ -1,10 +1,9 @@
 import { useMemo, useState } from "react";
-import { PRIORITIES, folderInk, noteTitle, type Priority } from "@quill/shared";
+import { PRIORITIES, PRIORITY_NAMES, folderInk, noteTitle } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { flaggedItems, setFlaggedItemChecked, type FlaggedItem } from "./actions";
 import { toast } from "./ui";
 
-const GROUP: Record<Priority, string> = { red: "Red", yellow: "Yellow", green: "Green" };
 
 /** Every open flagged item across the notes, by colour. Tick checklist items off in place. */
 export function FlaggedView(props: {
@@ -41,7 +40,7 @@ export function FlaggedView(props: {
         return (
           <section key={p} className="note-group">
             <h2 className="group-title flag-heading" data-flag={p}>
-              <i /> {GROUP[p]} <span className="count">{group.length}</span>
+              <i /> {PRIORITY_NAMES[p]} <span className="count">{group.length}</span>
             </h2>
             <ul>
               {group.map((i) => (

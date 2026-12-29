@@ -314,7 +314,7 @@ describe("AI connector and shared notes", () => {
     const byTitle = Object.fromEntries(listed.map((x: any) => [x.title, x]));
     assert.deepEqual([byTitle["Trip plan"].sharedBy, byTitle["Trip plan"].access], ["xia", "edit"]);
     assert.equal(byTitle["Budget"].access, "view");
-    assert.equal(parse(await ai.callTool({ name: "search_notes", arguments: { query: "Lisbon" } })).length, 1);
+    assert.equal(parse(await ai.callTool({ name: "search", arguments: { query: "Lisbon" } })).results.length, 1);
 
     const ok = await ai.callTool({ name: "update_note", arguments: { id: editable.id, content: "- Porto" } });
     assert.equal(ok.isError, undefined);
@@ -332,7 +332,7 @@ describe("AI connector and shared notes", () => {
 
     // Someone else's assistant can't reach it.
     const stranger = await mcpFor(await person("zed"));
-    const miss: any = await stranger.callTool({ name: "get_note", arguments: { id: editable.id } });
+    const miss: any = await stranger.callTool({ name: "fetch", arguments: { id: editable.id } });
     assert.equal(miss.isError, true);
     await ai.close();
     await stranger.close();
@@ -376,7 +376,7 @@ test("migrating a database from before sharing keeps every note with its owner, 
   const again = new NotesDB(file);
   assert.equal(again.pull("u1", 0).notes.length, 3);
   const check = new DatabaseSync(file);
-  assert.deepEqual(check.prepare("SELECT version FROM migrations").all().map((r: any) => r.version), [1, 2, 3, 4, 5]);
+  assert.deepEqual(check.prepare("SELECT version FROM migrations").all().map((r: any) => r.version), [1, 2, 3, 4, 5, 6]);
   assert.equal((check.prepare("SELECT COUNT(*) AS n FROM note_members").get() as any).n, 3);
   check.close();
   rmSync(dir, { recursive: true, force: true });

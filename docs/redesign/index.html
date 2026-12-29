@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quill redesign proposals</title>
-<meta name="claude:search" content="A design proposal for reskinning the Quill notes app so it stops looking like a copy of Apple Notes. It has a live before-and-after mock-up of the three-pane app, three iPhone screens, eight UX updates and seven styling updates with effort notes, and a four-phase rollout. It looks like a studio design pitch, with an ultramarine band, white pages, a deep navy cover and serif titles.">
+<title>ProperNotes redesign proposals</title>
+<meta name="claude:search" content="A design proposal for reskinning the ProperNotes notes app so it stops looking like a copy of Apple Notes. It has a live before-and-after mock-up of the three-pane app, three iPhone screens, eight UX updates and seven styling updates with effort notes, and a four-phase rollout. It looks like a studio design pitch, with an ultramarine band, white pages, a deep navy cover and serif titles.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..700&display=swap" rel="stylesheet">
@@ -310,9 +310,10 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
 
 <header class="top">
   <div class="wrap">
-    <p class="kick"><svg viewBox="0 0 512 512" aria-hidden="true"><use href="#nib"/></svg>Quill · design proposals, December 2026</p>
+    <p class="kick"><svg viewBox="0 0 512 512" aria-hidden="true"><use href="#nib"/></svg>ProperNotes · design proposals, December 2026</p>
+    <p class="kick" style="font-size:13px;opacity:.85">Written when the app was called Quill. The layout and behaviour changes still apply; the ultramarine and pen-nib look shown here was replaced by the ProperNotes brand (warm paper, deep teal, navy leather, the notebook mark).</p>
     <h1>Same notebook, new ink</h1>
-    <p class="lede">Quill keeps its three panes, its folders, its offline sync and its flags. What goes is everything that says Apple Notes: the yellow, the round checkboxes, the date centred over every note and Apple's own labels. In their place come ultramarine ink, a deep-ink cover, serif titles and checklists that draw themselves. Start with the reskin. It's mostly CSS, plus one font and new labels, about a day of work, and on its own it stops Quill looking like a copy.</p>
+    <p class="lede">ProperNotes keeps its three panes, its folders, its offline sync and its flags. What goes is everything that says Apple Notes: the yellow, the round checkboxes, the date centred over every note and Apple's own labels. In their place come ultramarine ink, a deep-ink cover, serif titles and checklists that draw themselves. Start with the reskin. It's mostly CSS, plus one font and new labels, about a day of work, and on its own it stops ProperNotes looking like a copy.</p>
     <nav class="links" aria-label="Sections"><a href="#ux">Eight UX updates</a><a href="#styling">Seven styling updates</a><a href="#iphone">On iPhone</a><a href="#rollout">Rollout</a></nav>
     <div class="seg" role="group" aria-label="Show the app">
       <button id="sk-ink" aria-pressed="true">Proposed</button>
@@ -327,7 +328,7 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
 <section id="ux">
   <div class="wrap">
     <h2>Eight UX updates</h2>
-    <p class="intro">Changes to how Quill behaves. None moves a pane, and only one needs a change to the data.</p>
+    <p class="intro">Changes to how ProperNotes behaves. None moves a pane, and only one needs a change to the data.</p>
 
     <article class="item">
       <div>
@@ -380,7 +381,7 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
     <article class="item">
       <div>
         <h3>Show what Claude and ChatGPT changed</h3>
-        <p>Quill's real difference is that assistants write into it, but today that only shows in Settings. Mark notes an assistant created or edited, keep them in a From assistants view until you've opened them, and say who made the last change in the note's footer.</p>
+        <p>ProperNotes' real difference is that assistants write into it, but today that only shows in Settings. Mark notes an assistant created or edited, keep them in a From assistants view until you've opened them, and say who made the last change in the note's footer.</p>
         <p>A later step could highlight exactly which lines changed.</p>
         <p class="meta"><b>Medium.</b> <span class="data">Needs a data change:</span> an “edited by” field on notes, set by the MCP tools in <code>apps/server/src/mcp.ts</code>, plus a migration and the sync types in <code>packages/shared</code>.</p>
       </div>
@@ -395,7 +396,7 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
 
     <article class="item">
       <div>
-        <h3>Replace browser pop-ups with Quill's own</h3>
+        <h3>Replace browser pop-ups with ProperNotes' own</h3>
         <p>Nine <code>prompt()</code> and <code>confirm()</code> boxes and two native selects handle new folders, renames, moves and deletes. On iPhone they look like a web page. Name folders right in the sidebar, move notes from a menu that shows folder inks, and swap “Are you sure?” for Undo wherever the action can be undone, keeping an in-app dialog for the ones that can't.</p>
         <p class="meta"><b>Medium.</b> No data change. Touches <code>Sidebar</code> and <code>FolderMenu</code> in <code>App.tsx</code>, the folder select and delete in <code>Editor.tsx</code>, new Menu and Toast components.</p>
       </div>
@@ -462,7 +463,7 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
 
     <article class="item">
       <div>
-        <h3>Use Quill's own words</h3>
+        <h3>Use ProperNotes' own words</h3>
         <p>Apple's labels are a large part of why the app reads as a copy. Rename the built-in views, soften the date groups and give the empty states a voice.</p>
         <p class="meta"><b>Small.</b> No data change. Touches <code>scopeName</code> and <code>groupOf</code> in <code>App.tsx</code>, placeholders in <code>Editor.tsx</code>, the README screenshots.</p>
       </div>
@@ -510,7 +511,7 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
       </div>
       <div class="vig ink">
         <div class="miniside" style="max-width:300px">
-          <div class="sh"><span class="brand">Quill</span></div>
+          <div class="sh"><span class="brand">ProperNotes</span></div>
           <div class="fi sel"><i data-i="pages"></i><span>Everything</span><span class="ct">24</span></div>
           <div class="fi"><i data-i="flag"></i><span>Flagged</span><span class="ct">6</span></div>
           <div class="scap">Folders</div>
@@ -584,7 +585,7 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
     <article class="item">
       <div>
         <h3>Draw a new icon around a nib</h3>
-        <p>The current icon is a notepad with a yellow top, the most Apple Notes thing about Quill. The new one is a paper-white pen nib on ultramarine, which still reads at 29 points on a home screen and matches the wordmark.</p>
+        <p>The current icon is a notepad with a yellow top, the most Apple Notes thing about ProperNotes. The new one is a paper-white pen nib on ultramarine, which still reads at 29 points on a home screen and matches the wordmark.</p>
         <p class="meta"><b>Small.</b> No data change. Touches <code>public/icon.svg</code>, <code>icon-512.png</code>, and the AppIcon and Splash sets in <code>ios/App/App/Assets.xcassets</code>.</p>
       </div>
       <div class="vig ink">
@@ -593,7 +594,7 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
           <figure><svg width="96" height="96" viewBox="0 0 512 512"><use href="#nib"/></svg>Proposed</figure>
           <figure><svg width="60" height="60" viewBox="0 0 512 512"><use href="#nib"/></svg>60 pt</figure>
           <figure><svg width="29" height="29" viewBox="0 0 512 512"><use href="#nib"/></svg>29 pt</figure>
-          <span class="wm">Quill</span>
+          <span class="wm">ProperNotes</span>
         </div>
       </div>
     </article>
@@ -606,10 +607,10 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
     <p class="intro">Each phase ships on its own and leaves the app consistent. Efforts are rough, for one person.</p>
     <div class="steps">
       <div class="step first"><small>Phase 1</small><h3>Reskin</h3>
-        <ul><li>Ultramarine ink and Midnight</li><li>Deep-ink cover</li><li>Fraunces titles</li><li>Lifted selection</li><li>Checklists that draw themselves</li><li>Quill's own words</li></ul>
+        <ul><li>Ultramarine ink and Midnight</li><li>Deep-ink cover</li><li>Fraunces titles</li><li>Lifted selection</li><li>Checklists that draw themselves</li><li>ProperNotes' own words</li></ul>
         <p class="when">Mostly CSS, one font and new labels. About a day. No data changes.</p></div>
       <div class="step"><small>Phase 2</small><h3>Feel</h3>
-        <ul><li>Quill's own menus and Undo</li><li>Floating capsule and footer</li><li>Find or start from one field</li><li>The nib icon</li></ul>
+        <ul><li>ProperNotes' own menus and Undo</li><li>Floating capsule and footer</li><li>Find or start from one field</li><li>The nib icon</li></ul>
         <p class="when">Components only. Two to three days. No data changes.</p></div>
       <div class="step"><small>Phase 3</small><h3>Power</h3>
         <ul><li>Rows that show what's inside</li><li>Flagged view</li><li>Command bar</li><li>Folder inks, derived from ids</li></ul>
@@ -622,7 +623,7 @@ footer{border-top:1px solid var(--rule);padding-block:28px 40px;color:var(--mute
 </section>
 </main>
 
-<footer><div class="wrap">Proposal for the Quill notes app (web and iOS). The colours were checked for contrast against their backgrounds. Fraunces is by Undercase Type, under the SIL Open Font License.</div></footer>
+<footer><div class="wrap">Proposal for the ProperNotes notes app (web and iOS). The colours were checked for contrast against their backgrounds. Fraunces is by Undercase Type, under the SIL Open Font License.</div></footer>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
@@ -684,11 +685,11 @@ const rowInk=n=>`<div class="n${n.sel?' sel':''}">${n.unread?'<i class="unread">
 const rowToday=n=>`<div class="n${n.sel?' sel':''}"><div class="nt">${n.t}</div><div class="nm"><span>${n.tt}</span><span>${n.s}</span></div><div class="nf">${I('folder','sm')}${n.fo?FOL[n.fo].n:'Notes'}</div></div>`;
 
 function side(ink){
-  if(!ink) return `<aside class="side"><div class="sh"><span class="brand">Quill</span><span class="ib">${I('fplus')}</span></div>
+  if(!ink) return `<aside class="side"><div class="sh"><span class="brand">ProperNotes</span><span class="ib">${I('fplus')}</span></div>
   ${[['All Notes',24,1],['Notes',6],['Recipes',5],['Trip to Lisbon',4],['Work',9]].map(([n,c,s])=>`<div class="fi${s?' sel':''}">${I('folder')}<span>${n}</span><span class="ct">${c}</span></div>`).join('')}
   <div class="fi">${I('trash')}<span>Recently Deleted</span><span class="ct">1</span></div>
   <div class="sf"><span class="sync"><i class="gd"></i>Synced</span><span class="ib">${I('gear')}</span></div></aside>`;
-  return `<aside class="side"><div class="sh"><span class="brand">Quill</span><span class="ib">${I('fplus')}</span></div>
+  return `<aside class="side"><div class="sh"><span class="brand">ProperNotes</span><span class="ib">${I('fplus')}</span></div>
   ${[['pages','Everything',24,1],['flag','Flagged',6],['spark','From assistants',2]].map(([i,n,c,s])=>`<div class="fi${s?' sel':''}">${I(i)}<span>${n}</span><span class="ct">${c}</span></div>`).join('')}
   <div class="scap">Folders</div>
   ${FOL.map(f=>`<div class="fi"><i class="dot" style="--f:${INK[f.k][1]}"></i><span>${f.n}</span><span class="ct">${f.c}</span></div>`).join('')}
@@ -721,7 +722,7 @@ const stageObs=new ResizeObserver(fit);stageObs.observe(stage);
 
 /* phones */
 document.getElementById('ph1').innerHTML=`<div class="stat"><span>9:41</span><i></i></div>
- <div class="sh" style="padding:22px 10px 12px 18px"><span class="brand" style="font-size:36px">Quill</span><span class="ib" style="color:#c8cff0">${I('fplus')}</span></div>
+ <div class="sh" style="padding:22px 10px 12px 18px"><span class="brand" style="font-size:36px">ProperNotes</span><span class="ib" style="color:#c8cff0">${I('fplus')}</span></div>
  <div style="padding:0 8px">${[['pages','Everything',24],['flag','Flagged',6],['spark','From assistants',2]].map(([i,n,c])=>`<div class="fi">${I(i)}<span>${n}</span><span class="ct">${c}</span></div>`).join('')}
  <div class="scap" style="padding-left:12px">Folders</div>
  ${FOL.map(f=>`<div class="fi"><i class="dot" style="--f:${INK[f.k][1]}"></i><span>${f.n}</span><span class="ct">${f.c}</span></div>`).join('')}
@@ -734,7 +735,7 @@ const LISN=[
  {t:'Things to bring back',tt:'Dec 2',s:'Tinned sardines, azulejo tile',fo:2}
 ];
 document.getElementById('ph2').innerHTML=`<div class="stat" style="color:var(--a-ink)"><span>9:41</span><i></i></div>
- <div class="pback">${I('back')}Quill</div>
+ <div class="pback">${I('back')}ProperNotes</div>
  <div class="lh" style="padding:6px 14px 10px 18px"><div><h4>Trip to Lisbon</h4><small>4 notes</small></div></div>
  <div style="padding:0 8px">${LISN.map(n=>rowInk(n).replace(/<span><i class="dot"[^]*?<\/span>/,'')).join('')}</div>
  <div class="pfab">${I('plus')}Search or start a note</div><i class="home" style="color:var(--a-ink)"></i>`;

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ProperCal">
+
+  <rect x="44" y="16" width="14" height="34" rx="5" fill="#FCECCF" stroke="#132630" stroke-width="3"/>
+  <rect x="48" y="30" width="7" height="5" rx="1.5" fill="#EA6949"/>
+  <rect x="5" y="5" width="47" height="54" rx="8" fill="#1A2F38" stroke="#132630" stroke-width="3"/>
+  <rect x="5" y="5" width="10" height="54" rx="5" fill="#253D47"/>
+  <path d="M6 16h9v5H6zM6 44h9v5H6z" fill="#E5A43A"/>
+  <path fill-rule="evenodd" fill="#E9B949" d="M545 392H702C772 392 808 430 808 490C808 552 767 592 700 592H656V688C656 700 664 702 692 704V722H545V704C578 702 586 700 586 688V426C586 414 578 412 545 410ZM656 420V564H690C730 564 744 532 744 490C744 446 728 420 690 420Z" transform="translate(-27.4 -18.1) scale(.09)"/>
+
+</svg>

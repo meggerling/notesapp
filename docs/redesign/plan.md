@@ -1,4 +1,9 @@
-# Quill redesign: implementation backlog
+# ProperNotes redesign: implementation backlog
+
+> **Note:** this redesign was written when the app was called Quill. Its layout, wording and interaction
+> changes still apply, but its look (ultramarine ink, the pen-nib icon) was replaced by the ProperNotes brand:
+> warm paper, a deep-teal accent, a navy-leather sidebar and the notebook mark. The brand tokens are in
+> [apps/site/tokens.css](../../apps/site/tokens.css).
 
 The visual proposal, with mock-ups, is [index.html](index.html) (also published at
 https://claude.ai/artifact/EUwubX2CuNLEFjpsPR9bZE). This file is the short version for building it.
@@ -46,7 +51,7 @@ Also update `theme-color` in `apps/web/index.html`, the manifest colours in `app
   `stroke-dashoffset`; checked text gets an accent line animated with `background-size` instead of
   `line-through`. Flags become a 5×15px tab in the left margin (`li[data-priority]::before`) instead of a
   coloured ring; drop the bold. Respect `prefers-reduced-motion`.
-- **Quill's own words** (`App.tsx`, `Editor.tsx`): All Notes → Everything, Notes → Unfiled,
+- **ProperNotes' own words** (`App.tsx`, `Editor.tsx`): All Notes → Everything, Notes → Unfiled,
   Recently Deleted → Trash, Previous 7 Days → This week, Previous 30 Days → Earlier this month,
   "Select a note" → "Pick a note, or press ⌘N", "No additional text" → "Just a title, so far".
   Update the README screenshots.

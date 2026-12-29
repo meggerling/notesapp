@@ -5,6 +5,17 @@ import {
   ASSISTANT_NAMES,
   FOLDER_INKS,
   NOTE_ROLES,
+  cleanFieldDef,
+  cleanListRules,
+  cleanNoteFields,
+  fieldKey,
+  parseListRules,
+  findOption,
+  sortFields,
+  type FieldDef,
+  type NoteFields,
+  isFolderIcon,
+  sortFolders,
   type Assistant,
   type Folder,
   type FolderInk,
@@ -21,7 +32,10 @@ import {
   type SyncPushResponse,
   type SyncPushResponseV2,
   htmlToText,
+  noteTags,
   noteTitle,
+  tagKey,
+  tagWithin,
 } from "@quill/shared";
 import { migrate } from "./migrations.ts";
 
@@ -49,6 +63,8 @@ export interface User {
   emailVerified: boolean;
   /** Shown to people the user shares notes with. null: the username is shown. */
   displayName: string | null;
+  /** False for accounts made with Google (or another provider) that never set a password. */
+  hasPassword: boolean;
 }
 
 export interface AppleLink {
@@ -58,6 +74,7 @@ export interface AppleLink {
   refreshToken: string | null;
 }
 
+/** passwordHash is "" when the account has no password. */
 export type UserWithHash = User & { passwordHash: string };
 /** A note's public page (publish to web). */
 export interface PublishedLink {
@@ -65,7 +82,30 @@ export interface PublishedLink {
   createdAt: number;
   views: number;
 }
-export type CodePurpose = "verify" | "reset";
+export type CodePurpose = "verify" | "reset" | "confirm";
+
+/** A sign-in provider account (Google, later Apple and Microsoft) linked to a user. */
+export interface Identity {
+  provider: string;
+  subject: string;
+  userId: string;
+  email: string | null;
+  createdAt: number;
+}
+
+export interface OAuthState {
+  provider: string;
+  codeVerifier: string;
+  nonce: string;
+  returnTo: string;
+  /** Set when a signed-in user is adding this provider to their account. */
+  linkUserId: string | null;
+}
+
+/** Sync v2 with field definitions, which are each person's own (as in sync v1). */
+export type PullV2 = SyncPullResponseV2 & { fields: FieldDef[] };
+export type PushRequestV2 = SyncPushRequestV2 & { fields?: FieldDef[] };
+export type PushResponseV2 = SyncPushResponseV2 & { rejected: SyncPushResponseV2["rejected"] & { fields: FieldDef[] } };
 
 const toUser = (r: any): UserWithHash => ({
   id: r.id,
@@ -74,7 +114,16 @@ const toUser = (r: any): UserWithHash => ({
   email: r.email ?? null,
   emailVerified: !!r.email_verified,
   displayName: r.display_name ?? null,
+  hasPassword: !!r.password_hash,
   passwordHash: r.password_hash,
+});
+
+const toIdentity = (r: any): Identity => ({
+  provider: r.provider,
+  subject: r.subject,
+  userId: r.user_id,
+  email: r.email ?? null,
+  createdAt: r.created_at,
 });
 
 /**
@@ -87,6 +136,17 @@ const toUser = (r: any): UserWithHash => ({
  * to an id owned by another user is ignored, so ids can't be used to reach
  * someone else's notes.
  */
+export interface OAuthTokenRow {
+  kind: "access" | "refresh";
+  /** Tokens from one "Allow" share a grant, so refreshing or revoking acts on all of them. */
+  grantId: string;
+  clientId: string;
+  userId: string;
+  scopes: string[];
+  resource: string | null;
+  expiresAt: number;
+}
+
 export class NotesDB {
   private db: DatabaseSync;
   /** Set by the app to send push notifications to the user's devices. */
@@ -181,6 +241,15 @@ export class NotesDB {
     addColumn("users", "email", "TEXT");
     addColumn("users", "email_verified", "INTEGER NOT NULL DEFAULT 0");
     addColumn("notes", "remind_at", "INTEGER");
+    addColumn("notes", "template", "INTEGER NOT NULL DEFAULT 0");
+    // Where a folder goes in the sidebar, and its symbol.
+    addColumn("folders", "sort_order", "REAL");
+    addColumn("folders", "icon", "TEXT");
+    addColumn("folders", "query", "TEXT");
+    // Field values on notes (JSON: field id → option ids), and the fields themselves (see fields.ts).
+    addColumn("notes", "fields", "TEXT");
+    // A note's own list rules, where they differ from the owner's defaults (JSON; see listRules.ts).
+    addColumn("notes", "list_rules", "TEXT");
     this.db.exec(`
       -- A verified address belongs to one account; unverified claims can overlap until one is verified.
       CREATE UNIQUE INDEX IF NOT EXISTS users_verified_email ON users(email) WHERE email_verified = 1;
@@ -195,8 +264,85 @@ export class NotesDB {
         attempts INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, purpose)
       );
+      -- Sign-in providers. Keyed by the provider's own account id, never by email.
+      CREATE TABLE IF NOT EXISTS identities (
+        provider TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, subject),
+        UNIQUE (user_id, provider)
+      );
+      -- A sign-in in progress (a few minutes at most). Kept here, not in a cookie, because
+      -- Apple returns with a cross-site POST that drops SameSite cookies.
+      CREATE TABLE IF NOT EXISTS oauth_states (
+        state_hash TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        code_verifier TEXT NOT NULL,
+        nonce TEXT NOT NULL,
+        return_to TEXT NOT NULL,
+        link_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
+      -- One-time codes the app swaps for a session after a provider sign-in, so session
+      -- tokens never appear in a URL.
+      CREATE TABLE IF NOT EXISTS login_codes (
+        code_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS notes_user_seq ON notes(user_id, seq);
       CREATE INDEX IF NOT EXISTS folders_user_seq ON folders(user_id, seq);
+      CREATE TABLE IF NOT EXISTS fields (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        multi INTEGER NOT NULL DEFAULT 0,
+        options TEXT NOT NULL DEFAULT '[]',
+        sort_order REAL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        seq INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS fields_user_seq ON fields(user_id, seq);
+
+      -- OAuth for AI connectors (ChatGPT apps, Claude connectors). Secrets are stored as SHA-256 only.
+      -- Apps that registered themselves (dynamic client registration); info is the registration as JSON.
+      CREATE TABLE IF NOT EXISTS oauth_clients (
+        client_id TEXT PRIMARY KEY,
+        info TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      -- An app asked to connect and the person hasn't answered yet. params: the authorize request as JSON.
+      CREATE TABLE IF NOT EXISTS oauth_requests (
+        id_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+        params TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      -- One-time codes handed back to the app after the person allows it.
+      CREATE TABLE IF NOT EXISTS oauth_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        params TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      -- Access and refresh tokens. A grant is one "Allow": its tokens are refreshed and revoked together.
+      CREATE TABLE IF NOT EXISTS oauth_tokens (
+        token_hash TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        scopes TEXT NOT NULL,
+        resource TEXT,
+        expires_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens(grant_id);
+      CREATE INDEX IF NOT EXISTS oauth_tokens_user ON oauth_tokens(user_id);
     `);
     migrate(this.db);
   }
@@ -266,7 +412,7 @@ export class NotesDB {
         const claimed = this.db.prepare("SELECT * FROM notes WHERE user_id = ?").all(id) as any[];
         for (const n of claimed) this.claimNote(n, id);
       }
-      return { id, username, createdAt: now, email, emailVerified: false, displayName: null };
+      return { id, username, createdAt: now, email, emailVerified: false, displayName: null, hasPassword: !!passwordHash };
     });
   }
 
@@ -330,9 +476,10 @@ export class NotesDB {
     this.db.prepare("DELETE FROM email_codes WHERE user_id = ? AND purpose = ?").run(userId, purpose);
   }
 
-  /** Signs out every device (after a password reset). */
+  /** Signs out every device (after a password reset), and every app connected with OAuth. */
   deleteAllSessions(userId: string) {
     this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+    this.db.prepare("DELETE FROM oauth_tokens WHERE user_id = ?").run(userId);
   }
 
   /** The earliest account: the owner of data from the single-user days. */
@@ -381,11 +528,17 @@ export class NotesDB {
       this.db.prepare("DELETE FROM note_members WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM note_user_state WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM folders WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM fields WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM devices WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM apple_accounts WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM email_codes WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM identities WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM oauth_states WHERE link_user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM login_codes WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM oauth_codes WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM oauth_tokens WHERE user_id = ?").run(userId);
       this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     });
   }
@@ -452,6 +605,67 @@ export class NotesDB {
     this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
   }
 
+  /** When the session was created (signed in), to allow sensitive changes soon after a fresh sign-in. */
+  sessionCreatedAt(tokenHash: string): number | undefined {
+    return (this.db.prepare("SELECT created_at FROM sessions WHERE token_hash = ?").get(tokenHash) as any)?.created_at;
+  }
+
+  // ---- sign-in providers ------------------------------------------------------------
+
+  findIdentity(provider: string, subject: string): Identity | undefined {
+    const r = this.db.prepare("SELECT * FROM identities WHERE provider = ? AND subject = ?").get(provider, subject) as any;
+    return r ? toIdentity(r) : undefined;
+  }
+
+  identitiesFor(userId: string): Identity[] {
+    return (this.db.prepare("SELECT * FROM identities WHERE user_id = ? ORDER BY created_at").all(userId) as any[]).map(toIdentity);
+  }
+
+  /** Links a provider account. Fails (throws) if it's linked elsewhere or the user already has this provider. */
+  addIdentity(provider: string, subject: string, userId: string, email: string | null) {
+    this.db
+      .prepare("INSERT INTO identities (provider, subject, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(provider, subject, userId, email, Date.now());
+  }
+
+  /** Keeps the shown address current (people change their Google email). */
+  updateIdentityEmail(provider: string, subject: string, email: string | null) {
+    this.db.prepare("UPDATE identities SET email = ? WHERE provider = ? AND subject = ?").run(email, provider, subject);
+  }
+
+  removeIdentity(userId: string, provider: string): boolean {
+    return this.db.prepare("DELETE FROM identities WHERE user_id = ? AND provider = ?").run(userId, provider).changes > 0;
+  }
+
+  putOAuthState(stateHash: string, s: OAuthState, ttlMs: number) {
+    const now = Date.now();
+    this.db.prepare("DELETE FROM oauth_states WHERE expires_at < ?").run(now);
+    this.db
+      .prepare(
+        "INSERT INTO oauth_states (state_hash, provider, code_verifier, nonce, return_to, link_user_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(stateHash, s.provider, s.codeVerifier, s.nonce, s.returnTo, s.linkUserId, now + ttlMs);
+  }
+
+  /** Returns and removes the state (each can be used once), or undefined if unknown or expired. */
+  takeOAuthState(stateHash: string): OAuthState | undefined {
+    const r = this.db.prepare("DELETE FROM oauth_states WHERE state_hash = ? RETURNING *").get(stateHash) as any;
+    if (!r || r.expires_at < Date.now()) return undefined;
+    return { provider: r.provider, codeVerifier: r.code_verifier, nonce: r.nonce, returnTo: r.return_to, linkUserId: r.link_user_id };
+  }
+
+  putLoginCode(codeHash: string, userId: string, ttlMs: number) {
+    const now = Date.now();
+    this.db.prepare("DELETE FROM login_codes WHERE expires_at < ?").run(now);
+    this.db.prepare("INSERT INTO login_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)").run(codeHash, userId, now + ttlMs);
+  }
+
+  /** Single use: the code is gone after this, whether or not it had expired. */
+  takeLoginCode(codeHash: string): string | undefined {
+    const r = this.db.prepare("DELETE FROM login_codes WHERE code_hash = ? RETURNING user_id, expires_at").get(codeHash) as any;
+    return r && r.expires_at >= Date.now() ? r.user_id : undefined;
+  }
+
   /** Signs out every device except the one making the request. */
   deleteOtherSessions(userId: string, keepTokenHash: string) {
     this.db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(userId, keepTokenHash);
@@ -476,6 +690,91 @@ export class NotesDB {
 
   userForConnectorKey(keyHash: string): string | undefined {
     return (this.db.prepare("SELECT user_id FROM connector_keys WHERE key_hash = ?").get(keyHash) as any)?.user_id;
+  }
+
+  // ---- OAuth (AI connectors) ---------------------------------------------------------
+
+  getOAuthClient(clientId: string): unknown | undefined {
+    const r = this.db.prepare("SELECT info FROM oauth_clients WHERE client_id = ?").get(clientId) as any;
+    return r ? JSON.parse(r.info) : undefined;
+  }
+
+  putOAuthClient(clientId: string, info: unknown) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO oauth_clients (client_id, info, created_at) VALUES (?, ?, ?)")
+      .run(clientId, JSON.stringify(info), Date.now());
+  }
+
+  putOAuthRequest(idHash: string, clientId: string, params: unknown, expiresAt: number) {
+    this.db.prepare("DELETE FROM oauth_requests WHERE expires_at < ?").run(Date.now());
+    this.db
+      .prepare("INSERT INTO oauth_requests (id_hash, client_id, params, expires_at) VALUES (?, ?, ?, ?)")
+      .run(idHash, clientId, JSON.stringify(params), expiresAt);
+  }
+
+  /** A pending request that hasn't expired. `take` removes it, so it can be answered only once. */
+  oauthRequest(idHash: string, take = false): { clientId: string; params: any } | undefined {
+    const r = this.db.prepare("SELECT * FROM oauth_requests WHERE id_hash = ?").get(idHash) as any;
+    if (take && r) this.db.prepare("DELETE FROM oauth_requests WHERE id_hash = ?").run(idHash);
+    if (!r || r.expires_at < Date.now()) return undefined;
+    return { clientId: r.client_id, params: JSON.parse(r.params) };
+  }
+
+  putOAuthCode(codeHash: string, clientId: string, userId: string, params: unknown, expiresAt: number) {
+    this.db.prepare("DELETE FROM oauth_codes WHERE expires_at < ?").run(Date.now());
+    this.db
+      .prepare("INSERT INTO oauth_codes (code_hash, client_id, user_id, params, expires_at) VALUES (?, ?, ?, ?, ?)")
+      .run(codeHash, clientId, userId, JSON.stringify(params), expiresAt);
+  }
+
+  /** An unexpired code. `take` uses it up. */
+  oauthCode(codeHash: string, take = false): { clientId: string; userId: string; params: any } | undefined {
+    const r = this.db.prepare("SELECT * FROM oauth_codes WHERE code_hash = ?").get(codeHash) as any;
+    if (take && r) this.db.prepare("DELETE FROM oauth_codes WHERE code_hash = ?").run(codeHash);
+    if (!r || r.expires_at < Date.now()) return undefined;
+    return { clientId: r.client_id, userId: r.user_id, params: JSON.parse(r.params) };
+  }
+
+  putOAuthToken(t: OAuthTokenRow & { tokenHash: string }) {
+    this.db
+      .prepare(
+        `INSERT INTO oauth_tokens (token_hash, kind, grant_id, client_id, user_id, scopes, resource, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(t.tokenHash, t.kind, t.grantId, t.clientId, t.userId, t.scopes.join(" "), t.resource, t.expiresAt, Date.now());
+  }
+
+  /** An unexpired token of the given kind. */
+  oauthToken(tokenHash: string, kind: "access" | "refresh"): OAuthTokenRow | undefined {
+    const r = this.db.prepare("SELECT * FROM oauth_tokens WHERE token_hash = ? AND kind = ?").get(tokenHash, kind) as any;
+    if (!r || r.expires_at < Date.now()) return undefined;
+    return {
+      kind: r.kind,
+      grantId: r.grant_id,
+      clientId: r.client_id,
+      userId: r.user_id,
+      scopes: r.scopes ? r.scopes.split(" ") : [],
+      resource: r.resource,
+      expiresAt: r.expires_at,
+    };
+  }
+
+  /** Ends a grant: its access and refresh tokens stop working. */
+  revokeOAuthGrant(grantId: string) {
+    this.db.prepare("DELETE FROM oauth_tokens WHERE grant_id = ?").run(grantId);
+    this.db.prepare("DELETE FROM oauth_tokens WHERE expires_at < ?").run(Date.now());
+  }
+
+  /** Apps the person has connected with OAuth: one entry per grant still in use. */
+  oauthGrants(userId: string): { grantId: string; clientId: string; connectedAt: number }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT grant_id, client_id, MIN(created_at) AS connected_at FROM oauth_tokens
+           WHERE user_id = ? AND kind = 'refresh' AND expires_at >= ? GROUP BY grant_id ORDER BY connected_at`,
+        )
+        .all(userId, Date.now()) as any[]
+    ).map((r) => ({ grantId: r.grant_id, clientId: r.client_id, connectedAt: r.connected_at }));
   }
 
   // ---- push devices -------------------------------------------------------------------
@@ -514,7 +813,16 @@ export class NotesDB {
   // ---- rows <-> objects ---------------------------------------------------
 
   private static folder(r: any): Folder {
-    return { id: r.id, name: r.name, color: inkOrNull(r.color), updatedAt: r.updated_at, deleted: !!r.deleted };
+    return {
+      id: r.id,
+      name: r.name,
+      color: inkOrNull(r.color),
+      sortOrder: typeof r.sort_order === "number" ? r.sort_order : null,
+      icon: isFolderIcon(r.icon) ? r.icon : null,
+      query: queryOrNull(r.query),
+      updatedAt: r.updated_at,
+      deleted: !!r.deleted,
+    };
   }
 
   /**
@@ -534,6 +842,9 @@ export class NotesDB {
       remindAt: gone ? null : (r.remind_at ?? null),
       deleted: gone,
       editedBy: assistantOrNull(r.edited_by),
+      fields: gone ? null : parseNoteFields(r.fields),
+      lists: gone ? null : parseListRules(r.list_rules),
+      template: !gone && !!r.template,
       role: roleOrViewer(r.role),
       ownerId: r.owner_id,
       lastEditorId: r.last_editor_id ?? null,
@@ -546,6 +857,56 @@ export class NotesDB {
     return note;
   }
 
+  private static field(r: any): FieldDef {
+    let options: unknown = [];
+    try {
+      options = JSON.parse(r.options);
+    } catch {
+      /* stored by this class, so always JSON */
+    }
+    return cleanFieldDef({
+      id: r.id,
+      name: r.name,
+      multi: !!r.multi,
+      options,
+      sortOrder: r.sort_order,
+      updatedAt: r.updated_at,
+      deleted: !!r.deleted,
+    })!;
+  }
+
+  /**
+   * A field definition, last-writer-wins on updatedAt like a folder. Returns the stored one if it was
+   * newer (the push is rejected). Writes to an id owned by someone else are dropped.
+   */
+  putField(userId: string, pushed: FieldDef, origin: string | null = null): FieldDef | null {
+    const f = cleanFieldDef(pushed);
+    if (!f) return null;
+    const existing = this.db.prepare("SELECT * FROM fields WHERE id = ?").get(f.id) as any;
+    if (existing && existing.user_id !== userId) return null;
+    if (existing && existing.updated_at > f.updatedAt) return NotesDB.field(existing);
+    this.db
+      .prepare(
+        `INSERT INTO fields (id, user_id, name, multi, options, sort_order, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, multi=excluded.multi, options=excluded.options,
+           sort_order=excluded.sort_order, updated_at=excluded.updated_at, deleted=excluded.deleted, seq=excluded.seq`,
+      )
+      .run(f.id, userId, f.name, f.multi ? 1 : 0, JSON.stringify(f.options), f.sortOrder, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
+    this.onChange?.(userId, origin, []);
+    return null;
+  }
+
+  /** The user's fields, in the apps' order. */
+  listFields(userId: string): FieldDef[] {
+    return sortFields(this.db.prepare("SELECT * FROM fields WHERE user_id = ? AND deleted = 0").all(userId).map(NotesDB.field));
+  }
+
+  /** A field by id or name (case ignored). */
+  findField(userId: string, idOrName: string): FieldDef | undefined {
+    const key = fieldKey(idOrName);
+    return this.listFields(userId).find((f) => f.id === idOrName || f.name.toLowerCase() === idOrName.trim().toLowerCase() || fieldKey(f.name) === key);
+  }
+
   // ---- folder writes (private to each user; last writer wins) -------------------
 
   /**
@@ -556,15 +917,20 @@ export class NotesDB {
     const existing = this.db.prepare("SELECT * FROM folders WHERE id = ?").get(f.id) as any;
     if (existing && existing.user_id !== userId) return null;
     if (existing && existing.updated_at > f.updatedAt) return NotesDB.folder(existing);
-    // Clients from before folder colours leave `color` out: keep the stored one.
+    // Clients from before folder colours, order or icons leave those out: keep the stored ones.
     const color = f.color === undefined ? inkOrNull(existing?.color) : inkOrNull(f.color);
+    const order = f.sortOrder === undefined ? (existing?.sort_order ?? null) : f.sortOrder;
+    const sortOrder = typeof order === "number" && Number.isFinite(order) ? order : null;
+    const icon = f.icon === undefined ? (isFolderIcon(existing?.icon) ? existing.icon : null) : isFolderIcon(f.icon) ? f.icon : null;
+    // A Smart Folder's search. Clients from before Smart Folders leave it out: it stays one.
+    const query = f.query === undefined ? queryOrNull(existing?.query) : queryOrNull(f.query);
     this.db
       .prepare(
-        `INSERT INTO folders (id, user_id, name, color, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, updated_at=excluded.updated_at,
-           deleted=excluded.deleted, seq=excluded.seq`,
+        `INSERT INTO folders (id, user_id, name, color, sort_order, icon, query, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order,
+           icon=excluded.icon, query=excluded.query, updated_at=excluded.updated_at, deleted=excluded.deleted, seq=excluded.seq`,
       )
-      .run(f.id, userId, f.name, color, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
+      .run(f.id, userId, f.name, color, sortOrder, icon, query, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
     this.onChange?.(userId, origin, []);
     return null;
   }
@@ -646,18 +1012,24 @@ export class NotesDB {
       now.folderId === (n.folderId ?? null) &&
       now.pinned === !!n.pinned &&
       now.trashedAt === (n.trashedAt ?? null) &&
-      (n.remindAt === undefined || now.remindAt === n.remindAt);
+      (n.remindAt === undefined || now.remindAt === n.remindAt) &&
+      (n.fields === undefined || sameJson(now.fields, cleanNoteFields(n.fields))) &&
+      (n.lists === undefined || sameJson(now.lists, cleanListRules(n.lists))) &&
+      (n.template === undefined || now.template === (n.template === true));
     return stale || !asSent ? now : null;
   }
 
   private insertNote(userId: string, n: Note) {
     const body = n.deleted ? "" : n.body;
+    const fields = n.deleted ? null : jsonOrNull(cleanNoteFields(n.fields));
+    const lists = n.deleted ? null : jsonOrNull(cleanListRules(n.lists));
+    const template = n.template === true ? 1 : 0;
     const seq = this.nextSeq();
     this.db
       .prepare(
         `INSERT INTO notes (id, user_id, folder_id, body, title, plain, pinned, created_at, updated_at, trashed_at, deleted,
-           edited_by, last_editor_id, remind_at, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           edited_by, last_editor_id, remind_at, fields, list_rules, template, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         n.id,
@@ -674,6 +1046,9 @@ export class NotesDB {
         assistantOrNull(n.editedBy),
         userId,
         n.deleted ? null : reminderOrNull(n.remindAt),
+        fields,
+        lists,
+        template,
         seq,
       );
     this.claimNote(
@@ -684,15 +1059,32 @@ export class NotesDB {
         pinned: n.pinned,
         trashed_at: n.trashedAt,
         remind_at: n.deleted ? null : reminderOrNull(n.remindAt),
+        fields,
+        list_rules: lists,
+        template,
         updated_at: n.updatedAt,
       },
       userId,
     );
   }
 
-  /** Makes `userId` the sole owner of a note row, keeping its folder, pin and trash as theirs. */
+  /**
+   * Makes `userId` the sole owner of a note row, keeping its folder, pin, trash, reminder, field values,
+   * list rules and template mark as theirs.
+   */
   private claimNote(
-    n: { id: string; created_at: number; folder_id: string | null; pinned: unknown; trashed_at: number | null; remind_at?: number | null; updated_at: number },
+    n: {
+      id: string;
+      created_at: number;
+      folder_id: string | null;
+      pinned: unknown;
+      trashed_at: number | null;
+      remind_at?: number | null;
+      fields?: string | null;
+      list_rules?: string | null;
+      template?: unknown;
+      updated_at: number;
+    },
     userId: string,
   ) {
     this.db
@@ -703,51 +1095,76 @@ export class NotesDB {
       .run(n.id, userId, n.created_at, this.nextSeq());
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO note_user_state (note_id, user_id, folder_id, pinned, trashed_at, remind_at, updated_at, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO note_user_state (note_id, user_id, folder_id, pinned, trashed_at, remind_at, fields, list_rules, template,
+           updated_at, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(n.id, userId, n.folder_id ?? null, n.pinned ? 1 : 0, n.trashed_at ?? null, n.remind_at ?? null, n.updated_at, this.nextSeq());
+      .run(
+        n.id,
+        userId,
+        n.folder_id ?? null,
+        n.pinned ? 1 : 0,
+        n.trashed_at ?? null,
+        n.remind_at ?? null,
+        n.fields ?? null,
+        n.list_rules ?? null,
+        n.template ? 1 : 0,
+        n.updated_at,
+        this.nextSeq(),
+      );
   }
 
   /**
-   * Stores one person's folder, pin, trash and reminder for a note, unless what's stored was set
-   * later (`at` is the device's clock, as before). The owner's are also copied to the notes table.
-   * Returns whether anything changed.
+   * Stores one person's folder, pin, trash, reminder, field values, list rules and template mark for a
+   * note, unless what's stored was set later (`at` is the device's clock, as before). The owner's are
+   * also copied to the notes table. Returns whether anything changed.
    */
   private putState(
     userId: string,
     noteId: string,
     isOwner: boolean,
-    s: { folderId: string | null; pinned: boolean; trashedAt: number | null; remindAt?: number | null },
+    s: Pick<Note, "folderId" | "pinned" | "trashedAt" | "remindAt" | "fields" | "lists" | "template">,
     at: number,
   ): boolean {
     const cur = this.db
-      .prepare("SELECT folder_id, pinned, trashed_at, remind_at, updated_at FROM note_user_state WHERE note_id = ? AND user_id = ?")
+      .prepare(
+        "SELECT folder_id, pinned, trashed_at, remind_at, fields, list_rules, template, updated_at FROM note_user_state WHERE note_id = ? AND user_id = ?",
+      )
       .get(noteId, userId) as any;
     const folderId = s.folderId ?? null;
     const pinned = s.pinned ? 1 : 0;
     const trashedAt = s.trashedAt ?? null;
-    // Clients from before reminders leave the field out: keep the stored reminder.
+    // Clients from before reminders, fields, list rules or templates leave those out: keep the stored ones.
     const remindAt = s.remindAt === undefined ? (cur?.remind_at ?? null) : reminderOrNull(s.remindAt);
+    const fields = s.fields === undefined ? (cur?.fields ?? null) : jsonOrNull(cleanNoteFields(s.fields));
+    const lists = s.lists === undefined ? (cur?.list_rules ?? null) : jsonOrNull(cleanListRules(s.lists));
+    const template = s.template === undefined ? (cur?.template ? 1 : 0) : s.template === true ? 1 : 0;
     if (
       cur &&
       (cur.updated_at > at ||
-        (cur.folder_id === folderId && cur.pinned === pinned && cur.trashed_at === trashedAt && (cur.remind_at ?? null) === remindAt))
+        (cur.folder_id === folderId &&
+          cur.pinned === pinned &&
+          cur.trashed_at === trashedAt &&
+          (cur.remind_at ?? null) === remindAt &&
+          (cur.fields ?? null) === fields &&
+          (cur.list_rules ?? null) === lists &&
+          (cur.template ? 1 : 0) === template))
     ) {
       return false;
     }
     this.db
       .prepare(
-        `INSERT INTO note_user_state (note_id, user_id, folder_id, pinned, trashed_at, remind_at, updated_at, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO note_user_state (note_id, user_id, folder_id, pinned, trashed_at, remind_at, fields, list_rules, template, updated_at, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(note_id, user_id) DO UPDATE SET folder_id = excluded.folder_id, pinned = excluded.pinned,
-           trashed_at = excluded.trashed_at, remind_at = excluded.remind_at, updated_at = excluded.updated_at, seq = excluded.seq`,
+           trashed_at = excluded.trashed_at, remind_at = excluded.remind_at, fields = excluded.fields,
+           list_rules = excluded.list_rules, template = excluded.template, updated_at = excluded.updated_at, seq = excluded.seq`,
       )
-      .run(noteId, userId, folderId, pinned, trashedAt, remindAt, at, this.nextSeq());
+      .run(noteId, userId, folderId, pinned, trashedAt, remindAt, fields, lists, template, at, this.nextSeq());
     if (isOwner) {
       this.db
-        .prepare("UPDATE notes SET folder_id = ?, pinned = ?, trashed_at = ?, remind_at = ? WHERE id = ?")
-        .run(folderId, pinned, trashedAt, remindAt, noteId);
+        .prepare("UPDATE notes SET folder_id = ?, pinned = ?, trashed_at = ?, remind_at = ?, fields = ?, list_rules = ?, template = ? WHERE id = ?")
+        .run(folderId, pinned, trashedAt, remindAt, fields, lists, template, noteId);
     }
     return true;
   }
@@ -1168,28 +1585,42 @@ export class NotesDB {
       .map(NotesDB.folder);
   }
 
+  /** Field definitions are each person's own, like folders. */
+  private changedFields(userId: string, since: number): FieldDef[] {
+    return this.db
+      .prepare("SELECT * FROM fields WHERE user_id = ? AND seq > ? ORDER BY seq")
+      .all(userId, since)
+      .map(NotesDB.field);
+  }
+
   /** Sync v1: only notes the user owns, as older clients can't handle shared ones. */
   pull(userId: string, since: number): SyncPullResponse {
     const cursor = this.cursor();
     return {
       folders: this.changedFolders(userId, since),
       notes: this.changedNotes(userId, since, true).map(NotesDB.plainNote),
+      fields: this.changedFields(userId, since),
       cursor,
     };
   }
 
   /** Sync v2: every note the user has access to, with their role and the members of shared ones. */
-  pullV2(userId: string, since: number): SyncPullResponseV2 {
+  pullV2(userId: string, since: number): PullV2 {
     const cursor = this.cursor();
     const notes = this.changedNotes(userId, since, false);
     this.attachMembers(userId, notes);
-    return { folders: this.changedFolders(userId, since), notes, cursor };
+    return { folders: this.changedFolders(userId, since), notes, fields: this.changedFields(userId, since), cursor };
   }
 
   /** `origin`: the pushing device's session hash, so it isn't notified of its own edits. */
-  private pushAll(userId: string, req: SyncPushRequest | SyncPushRequestV2, origin: string | null): SyncPushResponseV2 {
+  private pushAll(userId: string, req: SyncPushRequest | PushRequestV2, origin: string | null): PushResponseV2 {
     return this.tx(() => {
-      const rejected: SyncPushResponseV2["rejected"] = { folders: [], notes: [] };
+      const rejected: PushResponseV2["rejected"] = { folders: [], notes: [], fields: [] };
+      // Fields first, so notes pushed with them refer to fields that exist.
+      for (const f of Array.isArray(req.fields) ? req.fields : []) {
+        const r = this.putField(userId, f, origin);
+        if (r) rejected.fields.push(r);
+      }
       for (const f of req.folders ?? []) {
         const r = this.putFolder(userId, f, origin);
         if (r) rejected.folders.push(r);
@@ -1204,10 +1635,11 @@ export class NotesDB {
 
   push(userId: string, req: SyncPushRequest, origin: string | null = null): SyncPushResponse {
     const res = this.pushAll(userId, req, origin);
-    return { rejected: { folders: res.rejected.folders, notes: res.rejected.notes.map(NotesDB.plainNote) }, cursor: res.cursor };
+    const { folders, notes, fields } = res.rejected;
+    return { rejected: { folders, notes: notes.map(NotesDB.plainNote), fields }, cursor: res.cursor };
   }
 
-  pushV2(userId: string, req: SyncPushRequestV2, origin: string | null = null): SyncPushResponseV2 {
+  pushV2(userId: string, req: PushRequestV2, origin: string | null = null): PushResponseV2 {
     const res = this.pushAll(userId, req, origin);
     this.attachMembers(userId, res.rejected.notes);
     return res;
@@ -1215,17 +1647,18 @@ export class NotesDB {
 
   // ---- queries used by the MCP tools ---------------------------------------
 
+  /** In sidebar order. */
   listFolders(userId: string): Folder[] {
-    return this.db
-      .prepare("SELECT * FROM folders WHERE user_id = ? AND deleted = 0 ORDER BY name COLLATE NOCASE")
-      .all(userId)
-      .map(NotesDB.folder);
+    return sortFolders(this.db.prepare("SELECT * FROM folders WHERE user_id = ? AND deleted = 0").all(userId).map(NotesDB.folder));
   }
 
   findFolder(userId: string, idOrName: string): Folder | undefined {
     const r = this.db
-      .prepare("SELECT * FROM folders WHERE user_id = ? AND deleted = 0 AND (id = ? OR name = ? COLLATE NOCASE) LIMIT 1")
-      .get(userId, idOrName, idOrName);
+      // The id first; then a folder before a Smart Folder of the same name (a name usually means a place).
+      .prepare(
+        "SELECT * FROM folders WHERE user_id = ? AND deleted = 0 AND (id = ? OR name = ? COLLATE NOCASE) ORDER BY id = ? DESC, (query IS NOT NULL) LIMIT 1",
+      )
+      .get(userId, idOrName, idOrName, idOrName);
     return r ? NotesDB.folder(r) : undefined;
   }
 
@@ -1243,8 +1676,12 @@ export class NotesDB {
     return n;
   }
 
-  listNotes(userId: string, opts: { folderId?: string | null; limit?: number; includeTrashed?: boolean } = {}): SharedNote[] {
-    const where = ["m.user_id = ?", "m.removed = 0", "n.deleted = 0"];
+  /** Notes, newest first; templates only with `templates` (and then nothing else). Template is each person's own. */
+  listNotes(
+    userId: string,
+    opts: { folderId?: string | null; limit?: number; includeTrashed?: boolean; templates?: boolean } = {},
+  ): SharedNote[] {
+    const where = ["m.user_id = ?", "m.removed = 0", "n.deleted = 0", opts.templates ? "s.template = 1" : "COALESCE(s.template, 0) = 0"];
     const args: (string | number)[] = [userId];
     if (!opts.includeTrashed) where.push("s.trashed_at IS NULL");
     if (opts.folderId !== undefined) {
@@ -1261,27 +1698,63 @@ export class NotesDB {
       .map(NotesDB.sharedNote);
   }
 
+  /**
+   * Every word must be in the note's text. A "#tag" must be one of its tags (or under it: #work finds
+   * #work/clients, not #workshop, and not "#work" in code), as the apps' search reads it.
+   */
   searchNotes(userId: string, query: string, limit = 20): SharedNote[] {
-    const terms = query.trim().split(/\s+/).filter(Boolean);
-    if (terms.length === 0) return this.listNotes(userId, { limit });
-    const where = terms.map(() => "n.plain LIKE ? ESCAPE '\\'").join(" AND ");
+    let terms = query.trim().split(/\s+/).filter(Boolean);
+    // "owner:alice": a field value. They're checked below, like tags; the text match skips them.
+    const defs = this.listFields(userId);
+    const picks: { field: FieldDef; option: string }[] = [];
+    terms = terms.filter((t) => {
+      const m = /^([^:]+):(.+)$/.exec(t);
+      const field = m && defs.find((d) => fieldKey(d.name) === fieldKey(m[1]));
+      if (!field) return true;
+      picks.push({ field, option: m![2].replace(/^"|"$/g, "") });
+      return false;
+    });
+    if (terms.length === 0 && !picks.length) return this.listNotes(userId, { limit });
+    const tags = terms.filter((t) => /^#\p{L}/u.test(t)).map((t) => tagKey(t.slice(1)));
+    const where = terms.map(() => "n.plain LIKE ? ESCAPE '\\'").join(" AND ") || "1";
     const args = terms.map((t) => `%${t.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
-    return this.db
+    const found = this.db
       .prepare(
         `SELECT ${NOTE_COLUMNS} ${NOTE_FROM}
-         WHERE m.user_id = ? AND m.removed = 0 AND n.deleted = 0 AND s.trashed_at IS NULL AND ${where}
+         WHERE m.user_id = ? AND m.removed = 0 AND n.deleted = 0 AND s.trashed_at IS NULL AND COALESCE(s.template, 0) = 0 AND ${where}
          ORDER BY (n.title LIKE ? ESCAPE '\\') DESC, n.updated_at DESC LIMIT ?`,
       )
-      .all(userId, ...args, args[0], limit)
+      // With tags, the text match only narrows it down: they're checked below, then it's cut to size.
+      .all(userId, ...args, args[0] ?? "", tags.length || picks.length ? -1 : limit)
       .map(NotesDB.sharedNote);
+    if (!tags.length && !picks.length) return found;
+    return found
+      .filter((n) => {
+        const has = noteTags(n.body).map(tagKey);
+        return tags.every((key) => has.some((t) => tagWithin(t, key))) && picks.every((p) => noteHasValue(n.fields, p.field, p.option));
+      })
+      .slice(0, limit);
   }
 }
 
-/** A note as one member sees it: shared fields from `notes`, theirs from `note_user_state`. */
+/**
+ * A note as one member sees it: shared fields from `notes`, theirs from `note_user_state` (folder, pin,
+ * trash, reminder, field values, list rules and whether it's a template).
+ */
 const NOTE_COLUMNS = `n.id, n.user_id AS owner_id, n.body, n.created_at, n.updated_at, n.deleted, n.edited_by, n.last_editor_id,
-  m.role, m.removed, s.folder_id, COALESCE(s.pinned, 0) AS pinned, s.trashed_at, s.remind_at`;
+  m.role, m.removed, s.folder_id, COALESCE(s.pinned, 0) AS pinned, s.trashed_at, s.remind_at,
+  s.fields, s.list_rules, COALESCE(s.template, 0) AS template`;
 const NOTE_FROM = `FROM note_members m JOIN notes n ON n.id = m.note_id
   LEFT JOIN note_user_state s ON s.note_id = m.note_id AND s.user_id = m.user_id`;
+
+/** JSON for a cleaned value, or null for none. */
+function jsonOrNull(v: unknown): string | null {
+  return v == null ? null : JSON.stringify(v);
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
 
 function reminderOrNull(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -1291,10 +1764,34 @@ function roleOrViewer(v: unknown): NoteRole {
   return typeof v === "string" && (NOTE_ROLES as readonly string[]).includes(v) ? (v as NoteRole) : "viewer";
 }
 
+/** A Smart Folder's search: some text, not too long. Anything else means an ordinary folder. */
+function queryOrNull(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : null;
+}
+
 function inkOrNull(v: unknown): FolderInk | null {
   return typeof v === "string" && (FOLDER_INKS as readonly string[]).includes(v) ? (v as FolderInk) : null;
 }
 
 function assistantOrNull(v: unknown): Assistant | null {
   return typeof v === "string" && v in ASSISTANT_NAMES ? (v as Assistant) : null;
+}
+
+function parseNoteFields(v: unknown): NoteFields | null {
+  if (typeof v !== "string") return null;
+  try {
+    return cleanNoteFields(JSON.parse(v));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a note has this value of a field: an option's name, or "any" / "none". */
+export function noteHasValue(fields: NoteFields | null | undefined, field: FieldDef, value: string): boolean {
+  const ids = (fields?.[field.id] ?? []).filter((id) => field.options.some((o) => o.id === id));
+  const v = value.trim().toLowerCase();
+  if (v === "any" && !findOption(field, v)) return ids.length > 0;
+  if (v === "none" && !findOption(field, v)) return ids.length === 0;
+  const option = findOption(field, value);
+  return !!option && ids.includes(option.id);
 }

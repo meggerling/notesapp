@@ -6,6 +6,12 @@
       "runtimeExecutable": "npx",
       "runtimeArgs": ["vite", "apps/web", "--port", "5191", "--strictPort"],
       "port": 5191
+    },
+    {
+      "name": "site",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "5192", "--directory", "apps/site"],
+      "port": 5192
     }
   ]
 }

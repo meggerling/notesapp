@@ -7,6 +7,7 @@ import { createApp } from "./app.ts";
 import { ApnsSender, apnsConfigFromEnv } from "./push.ts";
 import { AppleAuth } from "./apple.ts";
 import { consoleMailer, resendMailer, type Mailer } from "./mail.ts";
+import { googleProvider, type OAuthProvider } from "./oauth.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const PORT = Number(process.env.PORT ?? 8787);
@@ -44,6 +45,24 @@ if (process.env.RESEND_API_KEY && process.env.MAIL_FROM) mailer = resendMailer(p
 else if (!hosted) mailer = consoleMailer();
 const MAIL_STATUS = process.env.RESEND_API_KEY && process.env.MAIL_FROM ? `Resend, from ${process.env.MAIL_FROM}` : mailer ? "printed to this log (dev)" : "off (set RESEND_API_KEY and MAIL_FROM)";
 
+// Sign in with Google: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET from a Google Cloud OAuth client
+// (type "Web application") whose authorised redirect URI is PUBLIC_URL/api/auth/oauth/google/callback.
+const oauthProviders: OAuthProvider[] = [];
+if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+  oauthProviders.push(
+    googleProvider({
+      clientId: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      redirectUri: `${PUBLIC_URL}/api/auth/oauth/google/callback`,
+    }),
+  );
+}
+// Other web origins a sign-in may return to (comma-separated). Locally, the Vite dev server.
+const APP_ORIGINS = (process.env.APP_ORIGINS ?? (hosted ? "" : "http://localhost:5173"))
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 mkdirSync(DATA_DIR, { recursive: true });
 
 const db = new NotesDB(join(DATA_DIR, "notes.db"));
@@ -64,6 +83,9 @@ const app = createApp({
   mailer,
   // Sharing with edit access needs notes that merge: only with live editing.
   editSharing: LIVE_EDITING,
+  mcpLog: (line) => console.log(line),
+  oauthProviders,
+  appOrigins: APP_ORIGINS,
 });
 
 const collab = LIVE_EDITING ? createCollab({ db, sessionTtlMs: 182 * 86_400_000 }) : undefined;
@@ -71,15 +93,16 @@ const collab = LIVE_EDITING ? createCollab({ db, sessionTtlMs: 182 * 86_400_000 
 const httpServer = app.listen(PORT, () => {
   const users = db.userCount();
   console.log(`
-  Quill Notes server running at ${PUBLIC_URL}
+  ProperNotes server running at ${PUBLIC_URL}
     Accounts: ${users}${users === 0 ? " (open the app and create the first account; it takes ownership of existing notes)" : ""}
     Sign-ups: ${ALLOW_SIGNUPS ? "open" : "closed"}
     Push: ${apns ? `APNs ${apns.production ? "production" : "sandbox"} (${apns.bundleId})` : "off (set APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY_PATH or APNS_KEY)"}
     Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
     Email: ${MAIL_STATUS}
+    Sign in with: ${oauthProviders.map((p) => p.name).join(", ") || "password only (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google)"}
     Live editing: ${LIVE_EDITING ? `on, at ${PUBLIC_URL.replace(/^http/, "ws")}${COLLAB_PATH}` : "off (LIVE_EDITING=1 turns on the Yjs spike)"}
     Published notes: ${PUBLISH_URL === PUBLIC_URL ? `${PUBLISH_URL}/p/… (set PUBLISH_URL to give them a domain of their own)` : `${PUBLISH_URL}/p/…`}
-    AI connector links are created per account in the app: Settings → Claude & ChatGPT.
+    AI connector links are created per account in the app: Settings → Connected Apps (or Connector Link).
 `);
 });
 if (collab) collab.attach(httpServer);

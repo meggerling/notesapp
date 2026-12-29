@@ -28,3 +28,9 @@ services:
         sync: false
       - key: MAIL_FROM
         sync: false
+      # Sign in with Google: a Google Cloud OAuth client (Web application) whose authorised
+      # redirect URI is <PUBLIC_URL>/api/auth/oauth/google/callback. Set both in the dashboard.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false

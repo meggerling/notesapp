@@ -1,11 +1,12 @@
 import {
+  type FieldDef,
   type Folder,
   type PushNoteV2,
   type SharedNote,
   type SyncPullResponseV2,
   type SyncPushResponseV2,
 } from "@quill/shared";
-import { db, getCursor, setCursor, type LocalFolder, type LocalNote } from "./db";
+import { db, getCursor, setCursor, type LocalField, type LocalFolder, type LocalNote } from "./db";
 import { settings } from "./settings";
 import { AuthError, ServerError, api } from "./api";
 import { CONFLICT_SUFFIX, UNSHARED_SUFFIX, keepCopy } from "./conflicts";
@@ -39,14 +40,20 @@ export const syncStatus = {
  * Remote changes from a pull. A note with unsynced local edits is left alone: the next push sends
  * those edits with their base version, and the server decides (see resolveRejected).
  */
-async function applyRemote(folders: Folder[], notes: SharedNote[]) {
+async function applyRemote(folders: Folder[], notes: SharedNote[], fields: FieldDef[] = []) {
   // Live notes edited here offline: their text here has changes the server hasn't got yet (they go
   // through /collab, see localDocs.ts), so the list keeps showing it until they're sent. And a live
   // note open here: its text follows its document, which is never older than the server's copy.
   const unsent = await pendingDocIds();
   for (const id of openDocIds()) unsent.add(id);
   const removed: LocalNote[] = [];
-  await db.transaction("rw", db.notes, db.folders, async () => {
+  await db.transaction("rw", db.notes, db.folders, db.fields, async () => {
+    for (const f of fields) {
+      const local = await db.fields.get(f.id);
+      if (local?.dirty && local.updatedAt > f.updatedAt) continue;
+      if (f.deleted) await db.fields.delete(f.id);
+      else await db.fields.put({ ...f, dirty: 0 });
+    }
     for (const f of folders) {
       const local = await db.folders.get(f.id);
       if (local?.dirty && local.updatedAt > f.updatedAt) continue;
@@ -142,6 +149,7 @@ const BATCH = 20;
 async function push(v2: boolean) {
   const dirtyFolders = await db.folders.where("dirty").equals(1).toArray();
   const dirtyNotes = await db.notes.where("dirty").equals(1).toArray();
+  const dirtyFields = await db.fields.where("dirty").equals(1).toArray();
   const toPush = (n: LocalNote): PushNoteV2 => {
     const { dirty: _d, bodyDirty, role: _r, ownerId: _o, lastEditorId: _l, members: _m, ...rest } = n;
     // Text unchanged since the last sync: leave it out, so someone else's edit meanwhile isn't a conflict.
@@ -152,19 +160,28 @@ async function push(v2: boolean) {
     return rest;
   };
   const stripFolder = ({ dirty: _, ...rest }: LocalFolder): Folder => rest;
+  const stripField = ({ dirty: _, ...rest }: LocalField): FieldDef => rest;
 
   for (let i = 0; i === 0 || i < dirtyNotes.length; i += BATCH) {
     const notes = dirtyNotes.slice(i, i + BATCH);
     const folders = i === 0 ? dirtyFolders : [];
-    if (!notes.length && !folders.length) return;
+    // Fields go with the first batch, so the notes that use them arrive with or after them.
+    const fields = i === 0 ? dirtyFields : [];
+    if (!notes.length && !folders.length && !fields.length) return;
     const res = await api<SyncPushResponseV2>(v2 ? "/api/v2/sync" : "/api/sync", {
-      body: { folders: folders.map(stripFolder), notes: notes.map(toPush) },
+      body: { folders: folders.map(stripFolder), notes: notes.map(toPush), fields: fields.map(stripField) },
     });
     const rejected = new Set(res.rejected.notes.map((n) => n.id));
     const gone: string[] = [];
     // Mark what the server took as synced. A record edited again during the upload stays dirty, but
     // its base moves to the version just uploaded, so its next push isn't mistaken for a conflict.
-    await db.transaction("rw", db.notes, db.folders, async () => {
+    await db.transaction("rw", db.notes, db.folders, db.fields, async () => {
+      for (const s of fields) {
+        const cur = await db.fields.get(s.id);
+        if (!cur || cur.updatedAt !== s.updatedAt) continue;
+        if (cur.deleted) await db.fields.delete(s.id);
+        else await db.fields.update(s.id, { dirty: 0 });
+      }
       for (const s of notes) {
         if (rejected.has(s.id)) continue;
         const cur = await db.notes.get(s.id);
@@ -184,7 +201,7 @@ async function push(v2: boolean) {
       }
     });
     for (const id of gone) await dropLocalDoc(id);
-    await applyRemote(res.rejected.folders, []);
+    await applyRemote(res.rejected.folders, [], res.rejected.fields ?? []);
     await resolveRejected(res.rejected.notes, notes);
   }
 }
@@ -198,13 +215,17 @@ export function syncNow(): Promise<void> {
     again = true;
     return running;
   }
-  running = (async () => {
+  const rounds = async () => {
     do {
       again = false;
       await syncOnce();
     } while (again);
-  })().finally(() => (running = null));
-  return running;
+  };
+  // One window at a time: the Mac app can have several, and its Quick Note window saves notes too.
+  const locked: Promise<void> = navigator.locks ? navigator.locks.request("propernotes-sync", rounds).then(() => {}) : rounds();
+  const run = locked.finally(() => (running = null));
+  running = run;
+  return run;
 }
 
 // After a failure, try again soon, then less often: 2s, 5s, 15s, 30s, then every minute.
@@ -239,7 +260,7 @@ async function syncOnce() {
       await db.meta.put({ key: "syncProtocol", value: SYNC_PROTOCOL });
     }
     const pulled = await api<SyncPullResponseV2>(`${v2 ? "/api/v2/sync" : "/api/sync"}?since=${await getCursor()}`);
-    await applyRemote(pulled.folders, pulled.notes);
+    await applyRemote(pulled.folders, pulled.notes, pulled.fields ?? []);
     await setCursor(pulled.cursor);
     failures = 0;
     setState({ kind: "synced", at: Date.now() });
@@ -271,6 +292,7 @@ export async function resetForNewServer() {
   await setCursor(0);
   await db.notes.toCollection().modify({ dirty: 1 });
   await db.folders.toCollection().modify({ dirty: 1 });
+  await db.fields.toCollection().modify({ dirty: 1 });
 }
 
 export function startSyncLoop() {

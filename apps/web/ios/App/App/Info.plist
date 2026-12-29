@@ -12,7 +12,19 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>Quill Notes</string>
+        <string>ProperNotes</string>
+	<!-- propernotes:// links, which the widgets open the app with (src/captureText.ts parseAppLink). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.meggerling.notes</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>propernotes</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

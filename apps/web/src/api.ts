@@ -50,9 +50,17 @@ export async function api<T = unknown>(
   }
   const message = data.error && data.error !== "signed_out" ? data.error : (data.message ?? `Server returned ${res.status}`);
   if (res.status === 401) throw new AuthError(message);
-  if (!res.ok) throw new ServerError(message);
+  if (!res.ok) throw new ServerError(message, res.status);
   return data as T;
 }
 
 /** The server answered with an error (not a connection problem). */
-export class ServerError extends Error {}
+export class ServerError extends Error {
+  constructor(
+    message: string,
+    /** The HTTP status, e.g. 404 from a server too old to have the feature. */
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}

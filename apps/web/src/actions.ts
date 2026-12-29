@@ -1,5 +1,23 @@
-import { escapeHtml, htmlToText, newId, type FolderInk } from "@quill/shared";
+import {
+  cleanListRules,
+  escapeHtml,
+  htmlToText,
+  isBlankBody,
+  isListSort,
+  isPriority,
+  newId,
+  rulesForList,
+  sortFolders,
+  sortedIndices,
+  type FolderIcon,
+  type FolderInk,
+  type ListRules,
+  type ListSort,
+  type NoteListRules,
+  type Priority,
+} from "@quill/shared";
 import { db, type LocalNote } from "./db";
+import { listRulesOf } from "./settings";
 import { scheduleSync } from "./sync";
 import { acquire, applyHtmlTo, dropLocalDoc, hasLocalDoc, htmlOf, release, sendPendingDocs } from "./localDocs";
 
@@ -12,8 +30,11 @@ function now() {
   return last;
 }
 
-/** Reverses an action, for the Undo button on a toast. */
-export type Undo = () => Promise<void>;
+/** For records edited elsewhere (noteFields.ts): the same clock. */
+export const stamp = () => now();
+
+/** Reverses an action, for ⌘Z and the Undo button on a toast (see undo.ts). False: nothing left to undo. */
+export type Undo = () => Promise<boolean | void>;
 
 async function patchNote(id: string, patch: Partial<LocalNote>) {
   await db.notes.update(id, { ...patch, updatedAt: now(), dirty: 1 });
@@ -21,14 +42,16 @@ async function patchNote(id: string, patch: Partial<LocalNote>) {
 }
 
 /** Applies `patch`, and returns how to put the changed fields back. */
-async function undoablePatch(id: string, patch: Partial<LocalNote>): Promise<Undo> {
+export async function undoablePatch(id: string, patch: Partial<LocalNote>): Promise<Undo> {
   const before = await db.notes.get(id);
   await patchNote(id, patch);
-  if (!before) return async () => {};
+  if (!before) return async () => false;
   const restore = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof LocalNote]])) as Partial<LocalNote>;
   return async () => {
     const cur = await db.notes.get(id);
-    if (cur && !cur.deleted) await patchNote(id, restore);
+    // Deleted for good since (Empty Trash, or on another device): there's nothing to put back.
+    if (!cur || cur.deleted) return false;
+    await patchNote(id, restore);
   };
 }
 
@@ -37,7 +60,15 @@ export const justCreated = new Set<string>();
 
 export const EMPTY_BODY = "<h1></h1>";
 
-export async function createNote(folderId: string | null, body = EMPTY_BODY): Promise<string> {
+/**
+ * Adds a note. `template` makes it a template; `open: false` is for one that isn't about to open (the
+ * cursor goes to the end of a note that is).
+ */
+export async function createNote(
+  folderId: string | null,
+  body = EMPTY_BODY,
+  opts: { template?: boolean; open?: boolean; lists?: NoteListRules | null } = {},
+): Promise<string> {
   const t = now();
   const id = newId();
   await db.notes.add({
@@ -50,11 +81,14 @@ export async function createNote(folderId: string | null, body = EMPTY_BODY): Pr
     trashedAt: null,
     deleted: false,
     editedBy: null,
+    ...(opts.template ? { template: true } : {}),
+    // A copy (Duplicate, a template, a note from a template) keeps the list rules it was set to.
+    ...(cleanListRules(opts.lists) ? { lists: cleanListRules(opts.lists) } : {}),
     dirty: 1,
     bodyDirty: 1,
     baseUpdatedAt: null,
   });
-  justCreated.add(id);
+  if (opts.open !== false) justCreated.add(id);
   scheduleSync();
   return id;
 }
@@ -86,12 +120,37 @@ export async function saveNoteBody(id: string, body: string) {
 export async function setLiveBody(id: string, body: string) {
   await db.notes.update(id, { body });
 }
-export const setPinned = (id: string, pinned: boolean) => patchNote(id, { pinned });
+
+/** The open note's editor, while it has edits waiting to be saved (Editor.tsx). */
+let openNoteSaver: (() => Promise<void>) | null = null;
+export function setOpenNoteSaver(save: () => Promise<void>): () => void {
+  openNoteSaver = save;
+  return () => {
+    if (openNoteSaver === save) openNoteSaver = null;
+  };
+}
+/**
+ * Saves what's just been typed in the open note now, rather than in a moment. Anything that changes
+ * notes' text from outside the editor (renaming a tag, checking an item in Flagged) does this first,
+ * so it works on the latest text and the editor's own save doesn't put the old text back after.
+ */
+export const saveOpenNote = async () => {
+  await openNoteSaver?.();
+};
+export const setPinned = (id: string, pinned: boolean) => undoablePatch(id, { pinned });
+/** Sets a note's own list rules (Flagged Items on Top and the like); null: it follows your defaults. */
+export const setNoteLists = (id: string, lists: NoteListRules | null) => undoablePatch(id, { lists: cleanListRules(lists) });
 /** Reminder time in ms, or null to remove it. Each iPhone schedules it locally (see notifications.ts). */
 export const setReminder = (id: string, remindAt: number | null) => patchNote(id, { remindAt });
 export const moveNote = (id: string, folderId: string | null) => undoablePatch(id, { folderId });
 export const trashNote = (id: string) => undoablePatch(id, { trashedAt: Date.now(), pinned: false });
-export const restoreNote = (id: string) => patchNote(id, { trashedAt: null });
+export const restoreNote = (id: string) => undoablePatch(id, { trashedAt: null });
+
+/** Does `action` to each note, and returns one Undo that reverses them all. */
+export async function forEach(ids: string[], action: (id: string) => Promise<Undo>): Promise<Undo> {
+  const undos = await Promise.all(ids.map(action));
+  return async () => (await Promise.all(undos.map((u) => u()))).some((r) => r !== false);
+}
 /**
  * Permanent delete: leaves a tombstone so the deletion reaches other devices. On a note someone else
  * shared, it removes it from this account only (the server treats it as leaving).
@@ -101,17 +160,88 @@ export async function deleteForever(id: string) {
   await patchNote(id, { deleted: true, body: "", bodyDirty: 1 });
 }
 
+const isBlank = (n: LocalNote) => isBlankBody(n.body);
+
+/** Notes started here with tags in them (a new note in a tag's view): only those tags is still blank. */
+export const startedWithTags = new Set<string>();
+const onlyTags = (n: LocalNote) => htmlToText(n.body).replace(/(^|\s)#\p{L}[\p{L}\p{N}_\-/]*/gu, "").trim() === "";
+
 /** Notes you created and left blank are dropped when you leave them. */
 export async function discardIfEmpty(id: string) {
   const n = await db.notes.get(id);
-  if (n && !n.deleted && htmlToText(n.body).trim() === "") await deleteForever(id);
+  if (n && !n.deleted && (isBlank(n) || (startedWithTags.has(id) && onlyTags(n)))) await deleteForever(id);
 }
 
-export async function createFolder(name: string): Promise<string> {
+/**
+ * Drops blank notes left behind when the app was closed (or killed in the background) with a new note
+ * still empty. Leaves `keep` (the open note) alone, and anything changed in the last 10 minutes, which
+ * another device may still have open.
+ */
+export async function discardEmptyNotes(keep: string | null) {
+  const cutoff = Date.now() - 10 * 60_000;
+  const blank = await db.notes
+    .filter((n) => !n.deleted && n.trashedAt === null && !n.pinned && !n.editedBy && n.id !== keep && n.updatedAt < cutoff && isBlank(n))
+    .toArray();
+  for (const n of blank) await deleteForever(n.id);
+}
+
+/**
+ * A new folder goes at the end of the sidebar (once folders have been put in order; until then they go
+ * by name). With a `query`, it's a Smart Folder: that search, saved.
+ */
+export async function createFolder(name: string, query: string | null = null): Promise<string> {
   const id = newId();
-  await db.folders.add({ id, name: name.trim() || "New Folder", color: null, updatedAt: now(), deleted: false, dirty: 1 });
+  const orders = (await db.folders.filter((f) => !f.deleted).toArray()).map((f) => f.sortOrder).filter((o) => typeof o === "number");
+  const sortOrder = orders.length ? Math.max(...orders) + 1 : null;
+  await db.folders.add({
+    id,
+    name: name.trim() || (query ? "Smart Folder" : "New Folder"),
+    color: null,
+    sortOrder,
+    icon: null,
+    query: query?.trim() || null,
+    updatedAt: now(),
+    deleted: false,
+    dirty: 1,
+  });
   scheduleSync();
   return id;
+}
+
+/** Changes a Smart Folder's search. */
+export async function setFolderQuery(id: string, query: string) {
+  await db.folders.update(id, { query: query.trim(), updatedAt: now(), dirty: 1 });
+  scheduleSync();
+}
+
+/**
+ * Puts a folder at `index` among the others (as they are without it). The first time, every folder
+ * gets a place, in the order the sidebar shows; after that only the moved one changes, to halfway
+ * between its new neighbours, so two devices moving different folders don't undo each other.
+ */
+export async function moveFolder(id: string, index: number) {
+  const all = sortFolders(await db.folders.filter((f) => !f.deleted).toArray());
+  const moving = all.find((f) => f.id === id);
+  if (!moving) return;
+  const rest = all.filter((f) => f.id !== id);
+  const at = Math.max(0, Math.min(index, rest.length));
+  const before = rest[at - 1]?.sortOrder;
+  const after = rest[at]?.sortOrder;
+  const placed = rest.every((f) => typeof f.sortOrder === "number");
+  // No room left between two neighbours (after very many moves): number them all again.
+  const cramped = typeof before === "number" && typeof after === "number" && after - before < 1e-6;
+  await db.transaction("rw", db.folders, async () => {
+    if (!placed || cramped) {
+      const order = [...rest];
+      order.splice(at, 0, moving);
+      for (const [i, f] of order.entries()) if (f.sortOrder !== i) await db.folders.update(f.id, { sortOrder: i, updatedAt: now(), dirty: 1 });
+      return;
+    }
+    const sortOrder =
+      typeof before === "number" && typeof after === "number" ? (before + after) / 2 : typeof before === "number" ? before + 1 : (after ?? 0) - 1;
+    await db.folders.update(id, { sortOrder, updatedAt: now(), dirty: 1 });
+  });
+  scheduleSync();
 }
 
 export async function renameFolder(id: string, name: string) {
@@ -122,6 +252,12 @@ export async function renameFolder(id: string, name: string) {
 /** null goes back to the ink picked from the folder's id. */
 export async function setFolderColor(id: string, color: FolderInk | null) {
   await db.folders.update(id, { color, updatedAt: now(), dirty: 1 });
+  scheduleSync();
+}
+
+/** null goes back to a plain ink dot. */
+export async function setFolderIcon(id: string, icon: FolderIcon | null) {
+  await db.folders.update(id, { icon, updatedAt: now(), dirty: 1 });
   scheduleSync();
 }
 
@@ -167,7 +303,7 @@ export interface FlaggedItem {
   noteId: string;
   /** Position among the note's flagged items, in document order. */
   index: number;
-  priority: "red" | "yellow" | "green";
+  priority: Priority;
   text: string;
   /** A checklist item (can be ticked off), not a bullet. */
   task: boolean;
@@ -195,12 +331,15 @@ export function flaggedItems(note: Pick<LocalNote, "id" | "body">): FlaggedItem[
       task: li.getAttribute("data-type") === "taskItem",
       checked: li.getAttribute("data-checked") === "true",
     }))
-    .filter((i) => !i.checked && ["red", "yellow", "green"].includes(i.priority))
+    .filter((i) => !i.checked && isPriority(i.priority))
     .map(({ checked: _, ...i }) => i);
 }
 
-/** `body` with the item ticked or unticked, or null if it isn't there. */
-function tick(body: string, item: FlaggedItem, checked: boolean): string | null {
+/**
+ * `body` with the item ticked or unticked, or null if it isn't there. With `rules`, its list is re-sorted
+ * the way the editor does after a tick: by the note's rules, or the list's own Keep Sorted.
+ */
+function tick(body: string, item: FlaggedItem, checked: boolean, rules: ListRules | null): string | null {
   const doc = new DOMParser().parseFromString(body, "text/html");
   const lis = flaggedLis(doc);
   // The note may have changed since the list was drawn: find the item by its text if it moved.
@@ -210,20 +349,38 @@ function tick(body: string, item: FlaggedItem, checked: boolean): string | null 
   const box = li.querySelector(":scope > label > input");
   if (checked) box?.setAttribute("checked", "checked");
   else box?.removeAttribute("checked");
-  // The item stays where it is in the note; the editor shows done items last (listTools.ts).
+  const list = li.parentElement;
+  if (list && rules) {
+    const sort = list.getAttribute("data-sort");
+    const own: ListSort | null = list.hasAttribute("data-sort-auto") ? (isListSort(sort) ? sort : "priority") : null;
+    const items = [...list.children];
+    const order = sortedIndices(
+      items.map((el) => ({
+        text: ownText(el),
+        created: Number(el.getAttribute("data-created")) || 0,
+        updated: Number(el.getAttribute("data-updated")) || 0,
+        priority: el.getAttribute("data-priority"),
+        checked: el.getAttribute("data-checked") === "true",
+      })),
+      rulesForList(rules, own),
+    );
+    for (const i of order) list.appendChild(items[i]);
+  }
   return doc.body.innerHTML;
 }
 
 /** Ticks a flagged checklist item (or unticks it) without opening the note. Returns how to undo it. */
 export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean): Promise<Undo | null> {
+  await saveOpenNote();
   const n = await db.notes.get(item.noteId);
   if (!n || n.role === "viewer") return null;
   if (await hasLocalDoc(n.id)) {
     // A live note: change its Yjs document, which merges with everyone's edits. (Uploading the HTML
-    // as well would add this device's offline edits to the note a second time.)
+    // as well would add this device's offline edits to the note a second time.) The item stays where it
+    // is: a re-sort here, merged with someone else's edits, could move items twice.
     const ld = await acquire(n.id);
     try {
-      const body = tick(htmlOf(ld.doc), item, checked);
+      const body = tick(htmlOf(ld.doc), item, checked, null);
       if (body === null) return null;
       applyHtmlTo(ld.doc, body);
       await ld.save();
@@ -233,7 +390,7 @@ export async function setFlaggedItemChecked(item: FlaggedItem, checked: boolean)
     }
     void sendPendingDocs();
   } else {
-    const body = tick(n.body, item, checked);
+    const body = tick(n.body, item, checked, listRulesOf(n));
     if (body === null) return null;
     await saveNoteBody(n.id, body);
   }

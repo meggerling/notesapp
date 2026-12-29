@@ -1,6 +1,6 @@
-# Quill Notes
+# ProperNotes
 
-A notes app in ultramarine ink, with flagged lists, folder colours and notes your AI assistants can write in. It has:
+A calm notes app from the makers of ProperCal, with flagged lists, folder colours and notes your AI assistants can write in. It has:
 
 - **Web app** (installable PWA) and an **iOS app** that share one codebase
 - **Offline-first**: every note lives on the device and syncs when it can
@@ -12,6 +12,8 @@ A notes app in ultramarine ink, with flagged lists, folder colours and notes you
 apps/server   Node sync server + MCP endpoint + hosts the web app (SQLite, no native deps)
 apps/web      React app (TipTap editor, IndexedDB via Dexie, service worker)
 apps/web/ios  Capacitor iOS project wrapping the web app
+apps/desktop  Electron Mac app wrapping the web app
+apps/site     The propernotes.app website and brand files (static, on Cloudflare)
 packages/shared  Types, sync protocol, HTML <-> Markdown/text helpers
 ```
 
@@ -57,7 +59,7 @@ which people can hide or change. A new Apple ID gets a new account with a userna
 first name Apple shares (e.g. `michael`, or `michael-4821` if taken) and no password.
 
 To delete an Apple account, the app asks for Sign in with Apple again, and the server tells Apple to
-revoke Quill's access (App Store guideline 5.1.1(v)). Revoking needs a **Sign in with Apple key**:
+revoke ProperNotes' access (App Store guideline 5.1.1(v)). Revoking needs a **Sign in with Apple key**:
 
 1. developer.apple.com → Certificates, Identifiers & Profiles → **Keys** → **+** → name it, tick
    **Sign in with Apple**, Configure → primary App ID `com.meggerling.notes` → Save → Continue → Register.
@@ -98,11 +100,13 @@ when you first connect.
 ## Claude & ChatGPT (MCP)
 
 The server exposes an MCP endpoint with these tools:
-`search`, `fetch` (ChatGPT deep-research shape), `list_folders`, `list_notes`, `search_notes`, `get_note`,
+`search`, `fetch` (ChatGPT deep-research shape), `list_folders`, `list_notes`,
 `create_note`, `update_note` (append or replace), `delete_note`, `create_folder`.
-Content goes in and out as Markdown (headings, lists, `- [ ]` checklists, bold/italic).
+Content goes in and out as Markdown: headings, bullets, numbered lists, `- [ ]` checklists, flags (🔴 🟡 🟢),
+quotes, code blocks, `---` dividers, links, **bold**, *italic*, ~~strike~~, `==highlight==`, `<u>underline</u>`
+and `` `code` ``. A note read with `fetch` (its `content`) can be edited and sent back with `replace` without losing anything.
 
-Each account creates its own private connector link in the app under **Settings → Claude & ChatGPT**
+Each account creates its own private connector link in the app under **Settings → Connector Link**
 (assistants can't type a password, so they use this link instead). The link is shown once; you can
 replace it (the old one stops working) or turn it off at any time.
 AI connectors need to reach your server over **public HTTPS** (deploy it, or use a tunnel such as
@@ -115,9 +119,17 @@ your connector link.
 with your connector link as the URL and authentication *No authentication*
 (the key in the link is the secret).
 
+**Signing in with OAuth instead of a link:** give the assistant `https://YOUR-SERVER/mcp` with
+authentication *OAuth*. It registers itself, opens a ProperNotes page where you sign in and choose
+**Allow**, and then keeps itself signed in (access tokens last an hour and refresh for 90 days).
+Connected apps are listed under **Settings → Connected Apps**, where each can be disconnected (API:
+`GET /api/connected-apps`, `DELETE /api/connected-apps/:id`); resetting a forgotten password or deleting the account disconnects them all.
+OAuth turns on by itself when the server's public URL is HTTPS (or localhost). The code is in
+`apps/server/src/mcpAuth.ts`.
+
 **Claude Code:**
 ```bash
-claude mcp add --transport http quill https://YOUR-SERVER/mcp --header "Authorization: Bearer YOUR-CONNECTOR-KEY"
+claude mcp add --transport http propernotes https://YOUR-SERVER/mcp --header "Authorization: Bearer YOUR-CONNECTOR-KEY"
 ```
 
 Notes the assistant creates sync to all your devices; links it returns (`https://YOUR-SERVER/#/note/<id>`)
@@ -200,15 +212,19 @@ This repo includes a Render Blueprint (`render.yaml`).
    the service with a 1 GB disk for your notes.
 3. Open `https://<your-service>.onrender.com` and create your account.
 
+The hosted ProperNotes runs this way as the `quill-notes` service, at `https://app.propernotes.app` (a custom
+domain, with `PUBLIC_URL` set to match). The website at propernotes.app is separate: see
+[apps/site/README.md](apps/site/README.md).
+
 The Blueprint uses the **Starter** plan because a persistent disk requires a paid plan. On the free plan,
 the filesystem is wiped on every restart and deploy, so you would lose notes stored on the server.
 
 ## Deploying elsewhere
 
 ```bash
-docker build -t quill-notes .
+docker build -t propernotes .
 docker run -d -p 8787:8787 -v quill-data:/data \
-  -e PUBLIC_URL=https://notes.example.com quill-notes
+  -e PUBLIC_URL=https://notes.example.com propernotes
 
 ```
 
@@ -222,7 +238,9 @@ Then open the site and create your account.
 | `ALLOW_SIGNUPS` | `true` | Set to `false` to stop new accounts (the first account always can be created) |
 | `QUILL_TOKEN` | unset | Legacy shared token, still accepted on `/mcp` as the first account |
 | `RESEND_API_KEY`, `MAIL_FROM` | unset | Turn on email: verification codes and "Forgot password?". Without them, a local server prints emails to its log and a hosted one (Render, or `NODE_ENV=production`) leaves email off |
-| `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset | Turn on "Continue with Google" in the web app. Create an OAuth client (type *Web application*) in Google Cloud and add `PUBLIC_URL/api/auth/oauth/google/callback` as an authorised redirect URI |
+| `APP_ORIGINS` | `http://localhost:5173` locally, none when hosted | Other web addresses a Google sign-in may return to, comma-separated (the server's own address always can) |
+| `PUBLIC_URL` | `http://localhost:PORT` | Used in links returned to AI assistants, and for the Google sign-in callback |
 | `PUBLISH_URL` | `PUBLIC_URL` | Where published notes are served (`/p/<token>`). Point a domain of their own at the same server (e.g. `https://pages.example.com`): that domain then serves pages only, and page links on the app's domain redirect there |
 | `REPORT_EMAIL` | unset | Shown as "Report this page" on published notes |
 | `LIVE_EDITING` | unset | `1` turns on live editing (Yjs, at `/collab`), sharing with edit access and edit links. Experimental: see docs/yjs-spike.md. Devices keep live notes offline, so once on, keep it on (docs/sharing-plan.md §9c) |

@@ -1,4 +1,15 @@
 import { Capacitor } from "@capacitor/core";
+import {
+  BUILT_IN_LIST_RULES,
+  MAX_FLAGS,
+  MIN_FLAGS,
+  PRIORITY_NAMES,
+  cleanListRules,
+  flagColours,
+  noteListRules,
+  type ListRules,
+  type NoteListRules,
+} from "@quill/shared";
 
 export interface Settings {
   /** Sync server base URL, e.g. https://notes.example.com. */
@@ -14,8 +25,15 @@ export interface Settings {
   offline: boolean;
   /** User chose to use the app without an account (notes stay on this device). */
   localOnly: boolean;
-  /** Checked checklist items move to the bottom of their list. */
-  sinkChecked: boolean;
+  /**
+   * How lists keep their order in notes that haven't chosen for themselves (Settings ▸ Lists). Kept on
+   * this device for now (docs/settings-plan.md phase 2 makes it follow the account).
+   */
+  listDefaults: ListRules;
+  /** Return in a flagged list item gives the new item the same flag (sub-items start plain either way). */
+  carryFlags: boolean;
+  /** Letter keys (N, /, ?, G then E…) work as shortcuts when you aren't typing. */
+  singleKeys: boolean;
   /** iPhone: show a notification when a note changes on another device (it syncs either way). */
   changeAlerts: boolean;
 }
@@ -45,7 +63,13 @@ function read(): Settings {
     appleAccount: !!s.appleAccount,
     offline: !!s.offline,
     localOnly: !!s.localOnly,
-    sinkChecked: s.sinkChecked ?? true,
+    // Before list defaults, Move Checked Items to Bottom was the one list setting.
+    listDefaults: noteListRules(
+      { ...BUILT_IN_LIST_RULES, checkedLast: (s as { sinkChecked?: boolean }).sinkChecked ?? BUILT_IN_LIST_RULES.checkedLast },
+      cleanListRules(s.listDefaults),
+    ),
+    carryFlags: s.carryFlags ?? true,
+    singleKeys: s.singleKeys ?? true,
     changeAlerts: !!s.changeAlerts,
   };
 }
@@ -68,3 +92,16 @@ export const settings = {
     return () => void listeners.delete(l);
   },
 };
+
+/** The rules a note's lists follow: its own, then your defaults. */
+export const listRulesOf = (note: { lists?: NoteListRules | null } | null | undefined): ListRules =>
+  noteListRules(current.listDefaults, note?.lists);
+
+/** The choices for Flag Colours: 3 to 6. */
+export const FLAG_COUNTS: readonly number[] = Array.from({ length: MAX_FLAGS - MIN_FLAGS + 1 }, (_, i) => MIN_FLAGS + i);
+
+/** "Red, yellow, green and blue": the colours offered with `count` of them, most urgent first. */
+export function flagColourList(count: number): string {
+  const names = flagColours(count).map((p, i) => (i ? PRIORITY_NAMES[p].toLowerCase() : PRIORITY_NAMES[p]));
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}

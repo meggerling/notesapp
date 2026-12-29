@@ -133,6 +133,25 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 6,
+    name: "sharing: field values, list rules and templates are each person's own",
+    up(db) {
+      // Field values point at the person's own field definitions, and list rules and the template mark
+      // are how they keep the note, so they live with the folder and pin. The notes table keeps the
+      // owner's copy (the baseline adds those columns there). Existing values are the owner's.
+      db.exec(`
+        ALTER TABLE note_user_state ADD COLUMN fields TEXT;
+        ALTER TABLE note_user_state ADD COLUMN list_rules TEXT;
+        ALTER TABLE note_user_state ADD COLUMN template INTEGER NOT NULL DEFAULT 0;
+        UPDATE note_user_state SET
+          fields = (SELECT n.fields FROM notes n WHERE n.id = note_user_state.note_id),
+          list_rules = (SELECT n.list_rules FROM notes n WHERE n.id = note_user_state.note_id),
+          template = COALESCE((SELECT n.template FROM notes n WHERE n.id = note_user_state.note_id), 0)
+        WHERE user_id = (SELECT n.user_id FROM notes n WHERE n.id = note_user_state.note_id);
+      `);
+    },
+  },
 ];
 
 /** Applies the migrations this database hasn't had yet. */
