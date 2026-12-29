@@ -1,5 +1,15 @@
 import { Capacitor } from "@capacitor/core";
-import { BUILT_IN_LIST_RULES, cleanListRules, noteListRules, type ListRules, type NoteListRules } from "@quill/shared";
+import {
+  BUILT_IN_LIST_RULES,
+  MAX_FLAGS,
+  MIN_FLAGS,
+  PRIORITY_NAMES,
+  cleanListRules,
+  flagColours,
+  noteListRules,
+  type ListRules,
+  type NoteListRules,
+} from "@quill/shared";
 
 export interface Settings {
   /** Sync server base URL, e.g. https://notes.example.com. */
@@ -83,3 +93,12 @@ export const settings = {
 /** The rules a note's lists follow: its own, then your defaults. */
 export const listRulesOf = (note: { lists?: NoteListRules | null } | null | undefined): ListRules =>
   noteListRules(current.listDefaults, note?.lists);
+
+/** The choices for Flag Colours: 3 to 6. */
+export const FLAG_COUNTS: readonly number[] = Array.from({ length: MAX_FLAGS - MIN_FLAGS + 1 }, (_, i) => MIN_FLAGS + i);
+
+/** "Red, yellow, green and blue": the colours offered with `count` of them, most urgent first. */
+export function flagColourList(count: number): string {
+  const names = flagColours(count).map((p, i) => (i ? PRIORITY_NAMES[p].toLowerCase() : PRIORITY_NAMES[p]));
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}

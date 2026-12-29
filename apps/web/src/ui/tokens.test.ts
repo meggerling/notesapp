@@ -123,7 +123,7 @@ const pagePairs: Pair[] = [
     [ink, "--paper", TEXT],
     [ink, "--desk", TEXT],
   ]),
-  ...["--flag-red", "--flag-yellow", "--flag-green"].flatMap((f): Pair[] => [
+  ...["--flag-red", "--flag-yellow", "--flag-green", "--flag-blue", "--flag-purple", "--flag-gray"].flatMap((f): Pair[] => [
     [f, "--paper", UI],
     [f, "--desk", UI],
   ]),

@@ -16,16 +16,19 @@
  *    move out, change kind, delete, move elsewhere), for the picked items or the items a selection touches.
  * The drag handle and the touch gestures are in listHandle.ts.
  */
-import { Extension, InputRule } from "@tiptap/react";
+import { Extension, InputRule, type Editor } from "@tiptap/react";
 import { Fragment, Slice, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { canJoin } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
+  BUILT_IN_LIST_RULES,
   PRIORITIES,
   PRIORITY_EMOJI,
   PRIORITY_RANK,
+  flagColours,
   isIsoDay,
+  isPriority,
   isListSort,
   itemGroup,
   markdownToHtml,
@@ -286,6 +289,21 @@ export function checklistCounts(list: PMNode): { done: number; total: number } {
     return true;
   });
   return { done, total };
+}
+
+/** The list rules of the note open in `editor` (its own, then your defaults). */
+export function editorRules(editor: Editor): ListRules {
+  const ext = editor.extensionManager.extensions.find((e) => e.name === "listTools");
+  return (ext?.options as ListToolsOptions | undefined)?.rules() ?? BUILT_IN_LIST_RULES;
+}
+
+/**
+ * The flags to offer, most urgent first: the note's Flag Colours, and any flag in `current` beyond them
+ * (an item flagged before the note offered fewer), so it shows as chosen and can be taken off.
+ */
+export function flagChoices(rules: ListRules, current: readonly unknown[] = []): Priority[] {
+  const shown = new Set<Priority>([...flagColours(rules.flagCount), ...current.filter(isPriority)]);
+  return PRIORITIES.filter((p) => shown.has(p));
 }
 
 /** Exposed for the format bar: the flag of the item holding the cursor. */
@@ -943,7 +961,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
   priority: 900,
 
   addOptions() {
-    return { rules: () => ({ flagsFirst: false, checkedLast: true, order: "manual" }), onOpenMenu: () => {}, noteId: null };
+    return { rules: () => BUILT_IN_LIST_RULES, onOpenMenu: () => {}, noteId: null };
   },
 
   addGlobalAttributes() {

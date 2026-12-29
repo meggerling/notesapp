@@ -3,12 +3,13 @@
  * for its Lists submenu, and from ⌘K ▸ List Options… anywhere. It changes this note only; Settings ▸ Lists
  * holds the defaults for notes that haven't chosen for themselves.
  */
-import { LIST_ORDERS, LIST_ORDER_NAMES, noteTitle } from "@quill/shared";
+import { LIST_ORDERS, LIST_ORDER_NAMES, flagColours, noteTitle } from "@quill/shared";
 import type { LocalNote } from "./db";
-import { currentContext, run } from "./commands";
-import { listRulesOf } from "./settings";
+import { currentContext, keysOf, run } from "./commands";
+import { FLAG_COUNTS, flagColourList, listRulesOf } from "./settings";
 import { Sheet, SheetHeader } from "./ui";
 import * as I from "./icons";
+import { FlagDots } from "./SettingsSheet";
 
 export function ListOptionsSheet({ note, onClose }: { note: LocalNote; onClose: () => void }) {
   const rules = listRulesOf(note);
@@ -23,7 +24,7 @@ export function ListOptionsSheet({ note, onClose }: { note: LocalNote; onClose: 
         <label className="switch-row">
           <span>
             Flagged Items on Top
-            <small>Red, then yellow, then green, above the rest of each list.</small>
+            <small>Most urgent colour first (red, then yellow…), above the rest of each list.</small>
           </span>
           <input type="checkbox" checked={rules.flagsFirst} onChange={() => go("note.flagsFirst")} data-command="note.flagsFirst" />
         </label>
@@ -34,6 +35,30 @@ export function ListOptionsSheet({ note, onClose }: { note: LocalNote; onClose: 
           </span>
           <input type="checkbox" checked={rules.checkedLast} onChange={() => go("note.checkedLast")} data-command="note.checkedLast" />
         </label>
+      </section>
+      <section className="sheet-section">
+        <h3>Flag Colours</h3>
+        <div className="flag-counts" role="radiogroup" aria-label="Flag colours">
+          {FLAG_COUNTS.map((n) => (
+            <button
+              key={n}
+              className="flag-count"
+              role="radio"
+              aria-checked={rules.flagCount === n}
+              data-command="note.flagCount"
+              onClick={() => go("note.flagCount", n)}
+            >
+              {n}
+            </button>
+          ))}
+        </div>
+        <p className="muted flag-count-hint">
+          <FlagDots count={rules.flagCount} /> {flagColourList(rules.flagCount)}.
+          <span className="hide-touch">
+            {" "}
+            {keysOf("list.flag.red")} to {keysOf(`list.flag.${flagColours(rules.flagCount).at(-1)}`)} flag an item.
+          </span>
+        </p>
       </section>
       <section className="sheet-section">
         <h3>Keep Lists Sorted</h3>

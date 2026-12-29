@@ -38,6 +38,16 @@ test("flagged bullet and numbered items round-trip", () => {
   assert.match(markdownToHtml("1. 🔴 First"), /<ol><li data-priority="red"><p>First<\/p><\/li><\/ol>/);
 });
 
+test("blue, purple and gray flags round-trip too", () => {
+  const md = "- [ ] 🔵 Later\n- [ ] 🟣 Someday\n\n- ⚪ Maybe";
+  const html = markdownToHtml(md);
+  assert.match(html, /data-priority="blue"/);
+  assert.match(html, /data-priority="purple"/);
+  assert.match(html, /<li data-priority="gray"><p>Maybe<\/p>/);
+  assert.equal(htmlToMarkdown(html).trim(), md);
+  assert.match(htmlToText(html), /^- \[ \] 🔵 Later\n- \[ \] 🟣 Someday\n+- ⚪ Maybe$/);
+});
+
 test("editor HTML with attributes in any order converts to text", () => {
   const html =
     '<ul data-type="taskList"><li data-priority="red" data-checked="true" data-type="taskItem"><label><input type="checkbox" checked><span></span></label><div><p>Done</p></div></li></ul>';
@@ -47,13 +57,13 @@ test("editor HTML with attributes in any order converts to text", () => {
 test("noteStats counts checklist progress, open flags and words", () => {
   const html =
     "<h1>Packing</h1>" +
-    markdownToHtml("- [ ] 🔴 Passport\n- [x] 🔴 Tickets\n- [ ] 🟡 Adapters\n- [x] Shoes\n\nOne bag each.\n\n- 🟢 Ask about the flat");
+    markdownToHtml("- [ ] 🔴 Passport\n- [x] 🔴 Tickets\n- [ ] 🟡 Adapters\n- [x] Shoes\n\nOne bag each.\n\n- 🟢 Ask about the flat\n- 🔵 Book a cab");
   const s = noteStats(html);
   assert.equal(s.tasks, 4);
   assert.equal(s.done, 2);
-  assert.deepEqual(s.flags, { red: 1, yellow: 1, green: 1 }, "checked items don't count as open flags");
-  assert.equal(s.words, 12);
-  assert.deepEqual(noteStats("<h1></h1>"), { tasks: 0, done: 0, flags: { red: 0, yellow: 0, green: 0 }, due: [], tags: [], words: 0 });
+  assert.deepEqual(s.flags, { red: 1, yellow: 1, green: 1, blue: 1, purple: 0, gray: 0 }, "checked items don't count as open flags");
+  assert.equal(s.words, 15);
+  assert.deepEqual(noteStats("<h1></h1>"), { tasks: 0, done: 0, flags: { red: 0, yellow: 0, green: 0, blue: 0, purple: 0, gray: 0 }, due: [], tags: [], words: 0 });
 });
 
 test("folderInk keeps a chosen ink and otherwise picks a stable one from the id", () => {
@@ -287,10 +297,11 @@ test("renaming and removing a tag changes whole tags only", () => {
 });
 
 test("list rules: a note's own over your defaults, and a list's own Keep Sorted over the note's", () => {
-  assert.deepEqual(BUILT_IN_LIST_RULES, { flagsFirst: false, checkedLast: true, order: "manual" }, "nothing moves but checked items");
-  const defaults = { flagsFirst: false, checkedLast: true, order: "manual" as const };
+  assert.deepEqual(BUILT_IN_LIST_RULES, { flagsFirst: false, checkedLast: true, order: "manual", flagCount: 3 }, "nothing moves but checked items; three flag colours");
+  const defaults = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3 };
   assert.deepEqual(noteListRules(defaults, null), defaults);
-  assert.deepEqual(noteListRules(defaults, { flagsFirst: true }), { flagsFirst: true, checkedLast: true, order: "manual" });
+  assert.deepEqual(noteListRules(defaults, { flagsFirst: true }), { ...defaults, flagsFirst: true });
+  assert.deepEqual(noteListRules(defaults, { flagCount: 5 }), { ...defaults, flagCount: 5 }, "a note can offer more colours than your default");
   const note = noteListRules(defaults, { order: "alpha" });
   assert.deepEqual(rulesForList(note, null), note, "a list follows its note");
   assert.deepEqual(rulesForList(note, "manual"), { ...note, order: "manual" }, "or stays in its own order");
@@ -299,6 +310,8 @@ test("list rules: a note's own over your defaults, and a list's own Keep Sorted 
 
 test("list rules: only known rules with valid values are kept", () => {
   assert.deepEqual(cleanListRules({ flagsFirst: true, checkedLast: "yes", order: "sideways", extra: 1 }), { flagsFirst: true });
+  assert.deepEqual(cleanListRules({ flagCount: 6 }), { flagCount: 6 });
+  for (const bad of [2, 7, 4.5, "4"]) assert.equal(cleanListRules({ flagCount: bad }), null, `flagCount ${bad}`);
   assert.equal(cleanListRules({}), null);
   assert.equal(cleanListRules([true]), null);
   assert.equal(cleanListRules("alpha"), null);
@@ -311,12 +324,16 @@ test("sorting a list: flags first only when asked, checked last when asked, then
   const item = (text: string, priority: string | null = null, checked = false, created = 0) => ({ text, priority, checked, created, updated: 0 });
   const items = [item("Milk"), item("Bread", "yellow"), item("Apples", null, true), item("Coffee", "red"), item("Eggs")];
   const names = (rules: Parameters<typeof sortedIndices>[1]) => sortedIndices(items, rules).map((i) => items[i].text);
-  const base = { flagsFirst: false, checkedLast: true, order: "manual" as const };
+  const base = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3 };
   assert.deepEqual(names(base), ["Milk", "Bread", "Coffee", "Eggs", "Apples"], "flags stay put; the checked item sinks");
   assert.deepEqual(names({ ...base, flagsFirst: true }), ["Coffee", "Bread", "Milk", "Eggs", "Apples"]);
   assert.deepEqual(names({ ...base, checkedLast: false }), ["Milk", "Bread", "Apples", "Coffee", "Eggs"], "nothing moves");
   assert.deepEqual(names({ ...base, order: "alpha" }), ["Bread", "Coffee", "Eggs", "Milk", "Apples"]);
-  assert.deepEqual(names({ flagsFirst: true, checkedLast: false, order: "alpha-desc" }), ["Coffee", "Bread", "Milk", "Eggs", "Apples"]);
+  assert.deepEqual(names({ ...base, flagsFirst: true, checkedLast: false, order: "alpha-desc" }), ["Coffee", "Bread", "Milk", "Eggs", "Apples"]);
   assert.equal(itemGroup({ priority: "red" }, base), itemGroup({ priority: null }, base), "without flags first, a flag is no group");
   assert.ok(itemGroup({ priority: "red" }, { ...base, flagsFirst: true }) < itemGroup({ priority: "green" }, { ...base, flagsFirst: true }));
+  const on = { ...base, flagsFirst: true };
+  const ladder = ["red", "yellow", "green", "blue", "purple", "gray", null].map((p) => itemGroup({ priority: p }, on));
+  assert.deepEqual([...ladder].sort((x, y) => x - y), ladder, "red, yellow, green, blue, purple, gray, then unflagged");
+  assert.ok(itemGroup({ priority: "gray", checked: true }, on) > itemGroup({ priority: null }, on), "checked items below every flag");
 });

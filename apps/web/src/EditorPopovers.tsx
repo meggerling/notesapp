@@ -18,8 +18,8 @@ import { BLOCK_KIND_NAMES, blockAtPos, cursorKind, deleteBlockAt, duplicateAt, k
 import { normalizeHref, noteIdOf, openLink, shortHref } from "./links";
 import { haptic } from "./haptics";
 import { TABLE_DELETES, TABLE_HEADERS, TABLE_ROWS, cursorInTable, hasHeaderColumn, hasHeaderRow, tableAt } from "./tables";
-import { dueLabel, dueLongLabel, parseDue } from "@quill/shared";
-import { selectedItems, type Priority } from "./listTools";
+import { PRIORITY_NAMES, dueLabel, dueLongLabel, parseDue } from "@quill/shared";
+import { editorRules, flagChoices, selectedItems, type Priority } from "./listTools";
 import { checklistItems, toggleChecked } from "./editorKeys";
 
 /** Each command's state (pressed, enabled), kept up to date as the editor changes. */
@@ -513,15 +513,10 @@ export function FormatPanel({ editor }: { editor: TEditor }) {
 const canHover = window.matchMedia("(hover: hover) and (pointer: fine)");
 const BUBBLE_IDS = ["format.bold", "format.italic", "format.underline", "format.strike", "format.highlight", "format.code", "format.link"];
 const TURN_INTO: BlockKind[] = ["title", "heading", "subheading", "body", "mono", "quote", "bullets", "numbered", "checklist"];
-const SEL_FLAGS: { p: Priority; label: string }[] = [
-  { p: "red", label: "Red" },
-  { p: "yellow", label: "Yellow" },
-  { p: "green", label: "Green" },
-];
 
 /**
  * The list items the selection touches: how many, their flag if they all share one ("mixed" if not),
- * and how many of them are checkboxes and how many of those are checked.
+ * which flags they have, and how many of them are checkboxes and how many of those are checked.
  */
 function selectionItems(e: TEditor) {
   const items = e.state.selection.empty ? [] : selectedItems(e.state);
@@ -530,6 +525,7 @@ function selectionItems(e: TEditor) {
   return {
     items: items.length,
     flag: flags.size === 1 ? [...flags][0] : flags.size ? ("mixed" as const) : null,
+    flags: [...flags].filter((f): f is Priority => !!f),
     tasks: tasks.length,
     done: tasks.filter((t) => t.checked).length,
   };
@@ -572,13 +568,13 @@ export function SelectionToolbar({ editor, hidden }: { editor: TEditor; hidden?:
     >
       {flagging ? (
         <div className="sel-flags" role="group" aria-label={`Flag ${list.items} ${list.items === 1 ? "item" : "items"}`}>
-          {SEL_FLAGS.map(({ p, label }) => (
+          {flagChoices(editorRules(editor), list.flags).map((p) => (
             <button
               key={p}
               className={`flag-swatch flag-${p}` + (list.flag === p ? " on" : "")}
               aria-pressed={list.flag === p}
               data-command={`list.flag.${p}`}
-              title={keysOf(`list.flag.${p}`) ? `${label} flag (${keysOf(`list.flag.${p}`)})` : `${label} flag`}
+              title={keysOf(`list.flag.${p}`) ? `${PRIORITY_NAMES[p]} flag (${keysOf(`list.flag.${p}`)})` : `${PRIORITY_NAMES[p]} flag`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => setFlag(list.flag === p ? null : p)}
             >
