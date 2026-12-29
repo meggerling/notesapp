@@ -16,7 +16,7 @@
  *    move out, change kind, delete, move elsewhere), for the picked items or the items a selection touches.
  * The drag handle and the touch gestures are in listHandle.ts.
  */
-import { Extension, InputRule, type Editor } from "@tiptap/react";
+import { Extension, InputRule, type CommandProps, type Editor, type RawCommands } from "@tiptap/react";
 import { Fragment, Slice, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { canJoin } from "@tiptap/pm/transform";
@@ -99,6 +99,11 @@ export interface ListToolsOptions {
   noteId: string | null;
   /** Return in a flagged item gives the new item the same flag (Settings ▸ Lists ▸ New Items Keep the Flag). */
   carryFlags: () => boolean;
+  /**
+   * Sort lists on screen only (see "Screen order" below): for a note edited live, where moving items in
+   * the note would merge badly with other people's edits. Read once, when the editor is made.
+   */
+  screenOrder?: boolean;
 }
 
 declare module "@tiptap/core" {
@@ -416,11 +421,16 @@ function keepers(order: number[]): Set<number> {
  * selection stays inside the item it was in. False if nothing had to move.
  */
 export function reorderList(tr: Transaction, listPos: number, order: number[]): boolean {
+  return !!reorderListRemap(tr, listPos, order);
+}
+
+/** reorderList, returning where a position in the list went (null if nothing had to move). */
+function reorderListRemap(tr: Transaction, listPos: number, order: number[]): ((pos: number) => number) | null {
   // listPos -1 is the document itself: its blocks are reordered the same way.
   const list = listPos < 0 ? tr.doc : tr.doc.nodeAt(listPos)!;
   const items = children(list);
   const keep = keepers(order);
-  if (keep.size === items.length) return false;
+  if (keep.size === items.length) return null;
   const oldStarts: number[] = [];
   let p = listPos + 1;
   for (const c of items) {
@@ -451,7 +461,7 @@ export function reorderList(tr: Transaction, listPos: number, order: number[]): 
   // The items were only moved: say where each went (for picked items).
   recordRemap(tr, step, remap);
   if (sel instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, remap(sel.anchor), remap(sel.head)));
-  return true;
+  return remap;
 }
 
 export function moveTo(tr: Transaction, item: ItemRef, target: number) {
@@ -620,6 +630,354 @@ function checkedCount(doc: PMNode): number {
 }
 
 /** After deleting what held the cursor (at `head` before), puts it at the end of the line before. */
+// ---------- Screen order ----------------------------------------------------
+//
+// In a note edited live (Yjs), ticking or flagging an item never moves it in the note: a move is a
+// delete and an insert, and merged with someone else's edits it doubles the item, or loses what they
+// typed in it (docs/yjs-spike.md). Lists are drawn in sorted order instead (CSS `order`), and a list
+// is put in that order in the note only when its order starts to matter: dragging or moving an item,
+// Tab and Shift-Tab, joining lines with Backspace or Delete, opening an item's menu, or selecting
+// across items. The line being typed in stays where it is on screen, as main's sort holds it.
+
+/** Plugin state: whether lists are sorted on screen only, and the item held in place while it's typed in. */
+interface ScreenState {
+  on: boolean;
+  rules: () => ListRules;
+  /** The held item (its start), and the item shown just below it (null: it's shown last). */
+  hold: { item: number; before: number | null } | null;
+  /** The selection was just moved by the user, not mapped through an edit. */
+  userSel: boolean;
+}
+export const screenKey = new PluginKey<ScreenState>("screenOrder");
+/** Marks a transaction that put lists in their screen order (see settleRange). */
+const SETTLED = "quill:settled";
+
+/** Start of each child of the node whose content starts at `contentStart`. */
+function childStarts(node: PMNode, contentStart: number): number[] {
+  const out: number[] = [];
+  let p = contentStart;
+  node.forEach((c) => {
+    out.push(p);
+    p += c.nodeSize;
+  });
+  return out;
+}
+
+/** The index of the child of the list at `listPos` that starts at `pos`, or -1. */
+function childAt(list: PMNode, listPos: number, pos: number | null): number {
+  if (pos === null) return -1;
+  return childStarts(list, listPos + 1).indexOf(pos);
+}
+
+/** The order (old indices) the list at `pos` is shown in, or null if that's the note's order. */
+function shownOrder(list: PMNode, pos: number, s: ScreenState): number[] | null {
+  let order = sortedOrder(list, listRules(list, s.rules()));
+  if (inOrder(order)) return null;
+  const h = s.hold;
+  const held = h ? childAt(list, pos, h.item) : -1;
+  if (held >= 0) {
+    // The held item stays just above the item shown below it; the others sort around it.
+    order = order.filter((i) => i !== held);
+    const below = childAt(list, pos, h!.before);
+    order.splice(below >= 0 ? order.indexOf(below) : order.length, 0, held);
+  }
+  return inOrder(order) ? null : order;
+}
+
+/**
+ * How the lists of `state` are shown: a function giving a list's order (old indices), or null where it's
+ * the note's order. Always null when lists aren't sorted on screen only.
+ */
+export function screenOrderOf(state: EditorState): (list: PMNode, pos: number) => number[] | null {
+  const s = screenKey.getState(state);
+  if (!s?.on) return () => null;
+  return (list, pos) => (LIST_TYPES.has(list.type.name) ? shownOrder(list, pos, s) : null);
+}
+
+/** A position mapped through `tr`, if an item of the same list still starts there. */
+function mapItem(tr: Transaction, pos: number | null, listOf: (p: number) => number | null): number | null {
+  if (pos === null) return null;
+  // After a change of the item's attributes (a tick, a stamp), only the left side still finds its start.
+  for (const assoc of [1, -1]) {
+    const to = tr.mapping.map(pos, assoc);
+    const node = tr.doc.nodeAt(to);
+    if (node && ITEM_TYPES.has(node.type.name) && listOf(to) !== null) return to;
+  }
+  return null;
+}
+
+/** The start of the list holding the item at `pos`. */
+function listOfItem(doc: PMNode, pos: number): number | null {
+  const item = findItem(doc, 0, pos);
+  return item ? item.listPos : null;
+}
+
+/** The item held while typing, as of `newState`, after the transaction `tr` (see ScreenState). */
+function nextHold(tr: Transaction, prev: ScreenState, oldState: EditorState, newState: EditorState): ScreenState["hold"] {
+  const cur = findItem(newState.doc, newState.selection.head);
+  if (tr.getMeta(SETTLED)) {
+    // Lists were put in their screen order: the held item keeps its place, now the note's.
+    if (!cur) return null;
+    const mapped = prev.hold && mapItem(tr, prev.hold.item, (p) => listOfItem(tr.doc, p));
+    if (mapped === cur.pos) return { item: cur.pos, before: mapItem(tr, prev.hold!.before, (p) => (listOfItem(tr.doc, p) === cur.listPos ? p : null)) };
+    const next = cur.index + 1 < cur.list.childCount ? childStarts(cur.list, cur.listPos + 1)[cur.index + 1] : null;
+    return { item: cur.pos, before: next };
+  }
+  if (isRemote(tr) || tr.getMeta("preventUpdate") || tr.getMeta(stampKey)) {
+    // Someone else's edit (or the app's own stamping of edit times): the held item and its neighbour move with it.
+    if (!prev.hold) return null;
+    const item = mapItem(tr, prev.hold.item, (p) => listOfItem(tr.doc, p));
+    if (item === null) return null;
+    const list = listOfItem(tr.doc, item);
+    return { item, before: mapItem(tr, prev.hold.before, (p) => (listOfItem(tr.doc, p) === list ? p : null)) };
+  }
+  // A flag or a check (not the one Return carries over) sorts at once, as does a change of the rules or
+  // an indent; typing holds the item, as does moving the cursor into one (as main's sort does).
+  const marked = tr.docChanged && !tr.getMeta(CARRIED_FLAG) && marksOf(tr.before) !== marksOf(tr.doc);
+  const line = (st: EditorState) => {
+    const item = findItem(st.doc, st.selection.head);
+    return item ? lineText(item.node) : null;
+  };
+  const typing = !tr.docChanged || line(newState) === "" || line(oldState) !== line(newState);
+  if (!cur || marked || tr.getMeta(LIST_RULES_CHANGED) || !typing) return null;
+  // The same item as before: it stays where it was held.
+  const was = findItem(oldState.doc, tr.docChanged ? oldState.selection.head : newState.selection.head);
+  if (prev.hold && was && prev.hold.item === was.pos) {
+    const item = mapItem(tr, prev.hold.item, (p) => listOfItem(tr.doc, p));
+    if (item === cur.pos) return { item, before: mapItem(tr, prev.hold.before, (p) => (listOfItem(tr.doc, p) === cur.listPos ? p : null)) };
+  }
+  // A new hold: the item stays below whatever it (or, after Return, the item it came from) is shown above now.
+  if (!was) return { item: cur.pos, before: null };
+  const order = shownOrder(was.list, was.listPos, prev) ?? was.list.content.content.map((_, i) => i);
+  const below = order[order.indexOf(was.index) + 1];
+  const before = below === undefined ? null : childStarts(was.list, was.listPos + 1)[below];
+  return { item: cur.pos, before: mapItem(tr, before, (p) => (listOfItem(tr.doc, p) === cur.listPos ? p : null)) };
+}
+
+/**
+ * Puts every list overlapping [from, to] in the order it's shown (outer lists first; the range moves along).
+ * With `partialOnly`, lists the range covers completely are left alone. Returns where a position went, or
+ * null if nothing moved or lists aren't sorted on screen only.
+ */
+export function settleRange(tr: Transaction, state: EditorState, from: number, to: number, partialOnly = false): ((pos: number) => number) | null {
+  const s = screenKey.getState(state);
+  if (!s?.on) return null;
+  const remaps: ((pos: number) => number)[] = [];
+  let hold = s.hold;
+  for (let guard = 0; guard < 50; guard++) {
+    let found: { pos: number; order: number[] } | null = null;
+    const a = Math.max(0, from);
+    const b = Math.min(tr.doc.content.size, Math.max(to, a + 1));
+    tr.doc.nodesBetween(a, b, (node, pos) => {
+      if (found) return false;
+      if (!LIST_TYPES.has(node.type.name)) return true;
+      if (partialOnly && from <= pos && to >= pos + node.nodeSize) return false;
+      const order = shownOrder(node, pos, { ...s, hold });
+      if (order) {
+        found = { pos, order };
+        return false;
+      }
+      return true;
+    });
+    if (!found) break;
+    const { pos, order } = found as { pos: number; order: number[] };
+    const remap = reorderListRemap(tr, pos, order);
+    if (!remap) break;
+    remaps.push(remap);
+    from = remap(from);
+    to = remap(to);
+    if (hold) hold = { item: remap(hold.item), before: hold.before === null ? null : remap(hold.before) };
+  }
+  if (!remaps.length) return null;
+  tr.setMeta(SETTLED, true);
+  return (p) => remaps.reduce((q, r) => r(q), p);
+}
+
+/** settleRange for the lists holding the item at `pos` (or the cursor), dispatched. Returns where `pos` went. */
+export function toScreenOrder(view: EditorView, pos: number): number {
+  if (!view.editable) return pos;
+  const tr = view.state.tr;
+  const remap = settleRange(tr, view.state, pos, pos + 1);
+  if (!remap) return pos;
+  view.dispatch(tr);
+  return remap(pos);
+}
+
+/** Puts every list in the note in the order it's shown (before dragging picked items, which may go to any list). */
+export function allToScreenOrder(view: EditorView, pos: number): number {
+  if (!view.editable) return pos;
+  const tr = view.state.tr;
+  const remap = settleRange(tr, view.state, 0, view.state.doc.content.size);
+  if (!remap) return pos;
+  view.dispatch(tr);
+  return remap(pos);
+}
+
+/** Lists drawn in another order than the note's: each item placed by its `order`, numbered lists renumbered. */
+function screenDecorations(state: EditorState): DecorationSet {
+  const orderOf = screenOrderOf(state);
+  const decos: Decoration[] = [];
+  state.doc.descendants((node, pos) => {
+    if (!LIST_TYPES.has(node.type.name)) return true;
+    const order = orderOf(node, pos);
+    if (!order) return true;
+    decos.push(Decoration.node(pos, pos + node.nodeSize, { class: "visual-sort" }));
+    const starts = childStarts(node, pos + 1);
+    const start = (node.attrs.start as number | undefined) ?? 1;
+    order.forEach((old, shown) => {
+      const attrs: Record<string, string> = { style: `order: ${2 * shown}` };
+      if (node.type.name === "orderedList") attrs.value = String(start + shown);
+      decos.push(Decoration.node(starts[old], starts[old] + node.child(old).nodeSize, attrs));
+    });
+    return true;
+  });
+  return DecorationSet.create(state.doc, decos);
+}
+
+/** Indexes of a node's children in the order they're shown. */
+function shownChildren(node: PMNode, pos: number, orderOf: (list: PMNode, pos: number) => number[] | null): number[] {
+  return orderOf(node, pos) ?? Array.from({ length: node.childCount }, (_, i) => i);
+}
+
+/** The first (or last) textblock shown inside `node` at `pos`: its content start. */
+function edgeTextblock(node: PMNode, pos: number, last: boolean, orderOf: (list: PMNode, pos: number) => number[] | null): number | null {
+  if (node.isTextblock) return pos + 1;
+  if (node.isLeaf || node.childCount === 0) return null;
+  const order = shownChildren(node, pos, orderOf);
+  const starts = childStarts(node, pos + 1);
+  for (const i of last ? [...order].reverse() : order) {
+    const found = edgeTextblock(node.child(i), starts[i], last, orderOf);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** The textblock shown above (or below) the cursor's: its content start, or null at the edge of the note. */
+function shownNeighbour(state: EditorState, dir: "up" | "down"): number | null {
+  const orderOf = screenOrderOf(state);
+  const $pos = state.selection.$head;
+  for (let k = $pos.depth - 1; k >= 0; k--) {
+    const parent = $pos.node(k);
+    const parentPos = k === 0 ? -1 : $pos.before(k);
+    const order = shownChildren(parent, parentPos, orderOf);
+    const at = order.indexOf($pos.index(k));
+    const next = dir === "down" ? at + 1 : at - 1;
+    if (next < 0 || next >= order.length) continue; // the edge of this level: look outside it
+    const i = order[next];
+    const starts = childStarts(parent, k === 0 ? 0 : $pos.start(k));
+    const found = edgeTextblock(parent.child(i), starts[i], dir === "up", orderOf);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/**
+ * Up/Down off the top or bottom line of a block goes to the block shown above or below it, keeping the
+ * caret's x. Handled only where that differs from the note's order; elsewhere the browser does it.
+ */
+function moveVertically(view: EditorView, dir: "up" | "down", extend: boolean): boolean {
+  const { state } = view;
+  const sel = state.selection;
+  if (!(sel instanceof TextSelection) || !view.endOfTextblock(dir)) return false;
+  const target = shownNeighbour(state, dir);
+  if (target === null) return false;
+  const $head = sel.$head;
+  const natural = dir === "down" ? Selection.findFrom(state.doc.resolve($head.after()), 1, true) : Selection.findFrom(state.doc.resolve($head.before()), -1, true);
+  const targetBlock = state.doc.resolve(target).before();
+  if (natural && natural.$head.before() === targetBlock) return false;
+  let pos = dir === "down" ? target : target + state.doc.resolve(target).parent.content.size;
+  const dom = view.nodeDOM(targetBlock) as HTMLElement | null;
+  if (dom) {
+    const rect = dom.getBoundingClientRect();
+    const x = view.coordsAtPos($head.pos).left;
+    const hit = view.posAtCoords({ left: x, top: dir === "down" ? rect.top + 4 : rect.bottom - 4 });
+    if (hit && hit.pos >= target && hit.pos <= target + state.doc.resolve(target).parent.content.size) pos = hit.pos;
+  }
+  view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, extend ? sel.anchor : pos, pos)).scrollIntoView());
+  return true;
+}
+
+/** The selection reaches across items of a list (or out of one), so the note's order matters. */
+function spansItems(state: EditorState): boolean {
+  const sel = state.selection;
+  return sel instanceof TextSelection && !sel.empty && sel.$from.parent !== sel.$to.parent;
+}
+
+function screenOrderPlugin(opts: ListToolsOptions) {
+  let cache: { state: EditorState; set: DecorationSet } | null = null;
+  let pointerDown = false;
+  // Selecting across items: once the selection is made (not while the pointer still drags it), and only
+  // when it's the selection that changed: ticking an item with a selection still there moves nothing.
+  const settleSelection = (view: EditorView) => {
+    const s = screenKey.getState(view.state);
+    if (!s?.on || !view.editable || pointerDown || !s.userSel || !spansItems(view.state)) return;
+    const { from, to } = view.state.selection;
+    const tr = view.state.tr;
+    if (settleRange(tr, view.state, from, to, true)) view.dispatch(tr);
+  };
+  return new Plugin<ScreenState>({
+    key: screenKey,
+    state: {
+      init: () => ({ on: !!opts.screenOrder, rules: opts.rules, hold: null, userSel: false }),
+      apply: (tr, prev, oldState, newState) => {
+        if (!prev.on) return prev;
+        const userSel = tr.docChanged ? false : tr.selectionSet ? true : prev.userSel;
+        if (!tr.docChanged && !tr.selectionSet && !tr.getMeta(LIST_RULES_CHANGED)) return userSel === prev.userSel ? prev : { ...prev, userSel };
+        return { ...prev, userSel, hold: nextHold(tr, prev, oldState, newState) };
+      },
+    },
+    props: {
+      decorations(state) {
+        if (!screenKey.getState(state)?.on) return null;
+        // Recomputed for each new state (the rules are read each time, so a change of them shows at once).
+        if (cache?.state !== state) cache = { state, set: screenDecorations(state) };
+        return cache.set;
+      },
+      handleKeyDown(view, event) {
+        if (!screenKey.getState(view.state)?.on) return false;
+        if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.altKey && !event.metaKey && !event.ctrlKey) {
+          return moveVertically(view, event.key === "ArrowUp" ? "up" : "down", event.shiftKey);
+        }
+        if (!view.editable || (event.key !== "Backspace" && event.key !== "Delete")) return false;
+        const { selection } = view.state;
+        if (!(selection instanceof TextSelection)) return false;
+        const { $from, $to } = selection;
+        // Joining lines (at the start or end of one), or deleting across them: the line before or after
+        // must be the one on screen. Typing within a line needs nothing.
+        const joins = selection.empty
+          ? event.key === "Backspace"
+            ? $from.parentOffset === 0
+            : $to.parentOffset === $to.parent.content.size
+          : $from.parent !== $to.parent;
+        if (!joins) return false;
+        const tr = view.state.tr;
+        // A little either side reaches the list just before or after the cursor's paragraph.
+        if (settleRange(tr, view.state, $from.pos - 4, $to.pos + 4)) view.dispatch(tr);
+        return false; // the key then does its usual thing, in screen order
+      },
+      handleDOMEvents: {
+        mousedown: () => {
+          pointerDown = true;
+          return false;
+        },
+      },
+    },
+    view(view) {
+      const up = () => {
+        if (!pointerDown) return;
+        pointerDown = false;
+        // After ProseMirror has read the final selection.
+        setTimeout(() => settleSelection(view), 0);
+      };
+      window.addEventListener("mouseup", up);
+      return {
+        update: (v) => queueMicrotask(() => !v.isDestroyed && settleSelection(v)),
+        destroy: () => window.removeEventListener("mouseup", up),
+      };
+    },
+  });
+}
+
 function cursorBefore(tr: Transaction, head: number) {
   tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.map(head, -1)), -1));
 }
@@ -767,20 +1125,29 @@ interface Checklist {
   index: number;
   pos: number;
   node: PMNode;
-  /** The checked items at its bottom, and where the first of them starts. */
+  /** The checked items at its bottom (as shown), and where the first of them starts. */
   done: { pos: number; node: PMNode }[];
+  /** Where the fold row goes among the items shown (its CSS `order`), when the list is drawn out of order. */
+  rowOrder: number | null;
 }
 
 /** The note's checklists (not ones inside another checklist), each with the checked items at its bottom. */
-function checklists(doc: PMNode): Checklist[] {
+function checklists(state: EditorState): Checklist[] {
   const out: Checklist[] = [];
-  doc.descendants((node, pos) => {
+  const orderOf = screenOrderOf(state);
+  state.doc.descendants((node, pos) => {
     if (node.type.name !== "taskList") return true;
-    const items: { pos: number; node: PMNode }[] = [];
-    node.forEach((item, off) => items.push({ pos: pos + 1 + off, node: item }));
+    const inDoc: { pos: number; node: PMNode }[] = [];
+    node.forEach((item, off) => inDoc.push({ pos: pos + 1 + off, node: item }));
+    // A list drawn sorted on screen only (see "Screen order"): its bottom as shown.
+    const order = orderOf(node, pos);
+    const items = order ? order.map((i) => inDoc[i]) : inDoc;
     let i = items.length;
     while (i > 0 && items[i - 1].node.attrs.checked) i--;
-    out.push({ index: out.length, pos, node, done: items.slice(i) });
+    const done = items.slice(i);
+    // The row's widget sits before the done item first in the note; drawn out of order, it's placed by `order`.
+    if (order) done.sort((a, b) => a.pos - b.pos);
+    out.push({ index: out.length, pos, node, done, rowOrder: order ? 2 * i - 1 : null });
     return false;
   });
   return out;
@@ -790,7 +1157,7 @@ function checklists(doc: PMNode): Checklist[] {
 function foldedAt(state: EditorState, pos: number, sink: boolean): number | null {
   const fold = foldKey.getState(state);
   if (!fold?.folded.size || !sink) return null;
-  for (const c of checklists(state.doc)) {
+  for (const c of checklists(state)) {
     if (!fold.folded.has(c.index)) continue;
     for (const d of c.done) {
       if (pos > d.pos && pos < d.pos + d.node.nodeSize && !(d.node.firstChild && fold.linger.has(d.node.firstChild))) return c.index;
@@ -799,10 +1166,11 @@ function foldedAt(state: EditorState, pos: number, sink: boolean): number | null
   return null;
 }
 
-function foldRow(index: number, count: number, folded: boolean) {
+function foldRow(index: number, count: number, folded: boolean, order: number | null) {
   return (view: EditorView) => {
     const row = document.createElement("div");
     row.className = "li-fold-row" + (folded ? " folded" : "");
+    if (order !== null) row.style.order = String(order);
     row.contentEditable = "false";
     const btn = document.createElement("button");
     btn.type = "button";
@@ -987,6 +1355,54 @@ export function moveItemsTo(tr: Transaction, positions: number[], listPos: numbe
   ];
 }
 
+/**
+ * Commands whose result depends on the note's order (the item above, the line before, the order to
+ * reverse): first put the lists they act on in the order they're shown (see "Screen order"). The value
+ * says which argument holds the item's position (or positions); null, the cursor.
+ */
+const SETTLE_FIRST: Record<string, number | null> = {
+  moveListItem: 1,
+  indentItem: 0,
+  outdentListItem: 0,
+  shiftItems: 1,
+  reverseList: 0,
+  nestUnderPreviousList: null,
+  nestUnderList: null,
+  outdentItem: null,
+  unbulletItem: null,
+  joinLineBackward: null,
+};
+
+function settleFirst(commands: Partial<RawCommands>, state: () => EditorState): Partial<RawCommands> {
+  const out: Record<string, unknown> = { ...commands };
+  for (const [name, argIndex] of Object.entries(SETTLE_FIRST)) {
+    const cmd = (commands as Record<string, (...a: unknown[]) => (p: CommandProps) => boolean>)[name];
+    if (!cmd) continue;
+    out[name] =
+      (...args: unknown[]) =>
+      (props: CommandProps) => {
+        if (props.dispatch && screenKey.getState(state())?.on) {
+          const { tr } = props;
+          const arg = argIndex === null ? undefined : args[argIndex];
+          const at: number[] = Array.isArray(arg) ? (arg as number[]) : typeof arg === "number" ? [arg] : [tr.selection.from];
+          const moved: number[] = [...at];
+          for (let i = 0; i < moved.length; i++) {
+            const remap = settleRange(tr, state(), moved[i], moved[i] + 1);
+            if (remap) for (let j = 0; j < moved.length; j++) moved[j] = remap(moved[j]);
+          }
+          if (argIndex !== null && arg !== undefined) {
+            args = [...args];
+            args[argIndex] = Array.isArray(arg) ? moved : moved[0];
+          }
+          // TipTap's command state reads the transaction's document when it was made: refresh it.
+          void props.state.tr;
+        }
+        return cmd(...args)(props);
+      };
+  }
+  return out as Partial<RawCommands>;
+}
+
 export const ListTools = Extension.create<ListToolsOptions>({
   name: "listTools",
   // Ahead of the list extensions, so its input rules and paste handling come first.
@@ -998,7 +1414,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
 
   addCommands() {
     const rules = () => this.options.rules();
-    return {
+    const commands: Partial<RawCommands> = {
       setItemPriority:
         (priority, pos) =>
         ({ tr, state, dispatch }) => {
@@ -1093,7 +1509,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
         ({ tr, state, dispatch }) => {
           const list = checklistAt(state, pos);
           if (!list || !rules().checkedLast) return false;
-          const c = checklists(state.doc).find((x) => x.pos === list.pos);
+          const c = checklists(state).find((x) => x.pos === list.pos);
           if (!c || (!c.done.length && !foldKey.getState(state)?.folded.has(c.index))) return false;
           if (dispatch) tr.setMeta(foldKey, { toggle: c.index } satisfies FoldMeta);
           return true;
@@ -1418,6 +1834,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
           return true;
         },
     };
+    return settleFirst(commands, () => this.editor.state);
   },
 
   addKeyboardShortcuts() {
@@ -1519,8 +1936,10 @@ export const ListTools = Extension.create<ListToolsOptions>({
     const editor = this.editor;
     let motion: ListMotion | null = null;
     let foldView: { lingerTimer?: ReturnType<typeof setTimeout> } = {};
+    const screen = !!opts.screenOrder;
     return [
       MultiSelectPlugin(),
+      screenOrderPlugin(opts),
       // Return in a flagged item: the new item gets the same flag, if you keep that setting on (Settings ▸
       // Lists), and always in a list that keeps flagged items on top, so the new line shows up next instead
       // of dropping below the flagged ones. Recognised by its shape: one more item in the list, right after
@@ -1560,6 +1979,11 @@ export const ListTools = Extension.create<ListToolsOptions>({
       new Plugin({
         key: new PluginKey("listSort"),
         appendTransaction: (trs, oldState, newState) => {
+          // Sorted on screen only: the screen-order plugin draws lists sorted; nothing moves in the note.
+          if (screen) {
+            if (checkedCount(newState.doc) > checkedCount(oldState.doc) && trs.some((t) => !isRemote(t))) haptic.success();
+            return null;
+          }
           // An Undo of a re-sort puts items back where they were: leave them there.
           if (trs.some((t) => t.getMeta(NO_SORT))) return null;
           const rulesChanged = trs.some((t) => t.getMeta(LIST_RULES_CHANGED));
@@ -1634,8 +2058,8 @@ export const ListTools = Extension.create<ListToolsOptions>({
             if (tr.docChanged && folded.size && opts.rules().checkedLast) {
               // Items that just joined a folded run stay visible while they move there.
               const was = new Set<PMNode>();
-              for (const c of checklists(oldState.doc)) if (folded.has(c.index)) for (const d of c.done) if (d.node.firstChild) was.add(d.node.firstChild);
-              for (const c of checklists(newState.doc)) {
+              for (const c of checklists(oldState)) if (folded.has(c.index)) for (const d of c.done) if (d.node.firstChild) was.add(d.node.firstChild);
+              for (const c of checklists(newState)) {
                 if (!folded.has(c.index)) continue;
                 for (const d of c.done) {
                   const p = d.node.firstChild;
@@ -1657,7 +2081,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
             return !!meta && "lingerDone" in meta;
           };
           if (trs.some((t) => t.docChanged || lingered(t))) {
-            const c = checklists(state.doc)[index];
+            const c = checklists(state)[index];
             const first = c.done.find((d) => !(d.node.firstChild && foldKey.getState(state)?.linger.has(d.node.firstChild)));
             if (first) return state.tr.setSelection(Selection.near(state.doc.resolve(first.pos), -1));
           }
@@ -1668,12 +2092,12 @@ export const ListTools = Extension.create<ListToolsOptions>({
             const fold = foldKey.getState(state);
             if (!fold || !opts.rules().checkedLast) return null;
             const decos: Decoration[] = [];
-            for (const c of checklists(state.doc)) {
+            for (const c of checklists(state)) {
               if (!c.done.length) continue;
               const folded = fold.folded.has(c.index);
               decos.push(
-                Decoration.widget(c.done[0].pos, foldRow(c.index, c.done.length, folded), {
-                  key: `fold-${c.index}-${c.done.length}-${folded}`,
+                Decoration.widget(c.done[0].pos, foldRow(c.index, c.done.length, folded, c.rowOrder), {
+                  key: `fold-${c.index}-${c.done.length}-${folded}-${c.rowOrder}`,
                   side: -1,
                   ignoreSelection: true,
                   stopEvent: () => true,
@@ -1872,7 +2296,7 @@ export function itemPosOf(view: EditorView, li: Element): number | null {
 export function completedFold(state: EditorState): { count: number; folded: boolean } | null {
   const list = checklistAt(state);
   if (!list || !foldKey.getState(state)?.sink) return null;
-  const c = checklists(state.doc).find((x) => x.pos === list.pos);
+  const c = checklists(state).find((x) => x.pos === list.pos);
   const folded = !!c && !!foldKey.getState(state)?.folded.has(c.index);
   return c && (c.done.length || folded) ? { count: c.done.length, folded } : null;
 }

@@ -248,6 +248,8 @@ function NoteEditor({
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
         noteId: note.id,
         carryFlags: () => settings.get().carryFlags,
+        // Edited live: ticks and flags reorder lists on screen only (moving items would merge badly).
+        screenOrder: !!liveDoc,
       }),
       EditorKeys,
       Placeholder.configure({

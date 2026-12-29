@@ -205,8 +205,9 @@ describe("2. two devices editing the same checklist offline, then merging", () =
 // duplicated it and typing into an item another device moved was lost (docs/yjs-spike.md).
 
 describe("3. the automatic sort (checked items last) moving items in the note", () => {
-  // The spike's answer was to sort on screen only (docs/yjs-spike.md). Main's list tools still move
-  // items in the note; these record what that costs in a live note, for the decision on porting.
+  // Why a live note sorts its lists on screen only: what moving items in the note would cost. The
+  // app's list tools don't, in a live note (apps/web/src/screenOrder.test.ts checks that, and these
+  // same merges with them, which keep every item once and every edit).
   test("FINDING: two devices checking the same item offline, each sorting: the item is doubled", () => {
     const [a, b] = devices(GROCERIES);
     check(a.ed, "milk");
