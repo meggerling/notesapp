@@ -460,6 +460,7 @@ Next in phase B: version history, migrating existing notes, presence (avatars of
 5. **Published pages' domain:** a subdomain of propernotes.app served by the Node server, or the
    Cloudflare Pages site.
 6. **Can editors re-share?** Recommended: off by default, owner can allow it per note.
-7. ~~**Auto-sort in shared notes**~~ **Decided: sorted on screen only**, in every note: flagged items
-   first and checked items last are drawn that way without moving them in the note. See
-   [yjs-spike.md](yjs-spike.md#3-auto-sort-with-two-clients).
+7. ~~**Auto-sort in shared notes**~~ **Decided: sorted on screen only**, in notes edited live: flagged
+   items first and checked items last are drawn that way without moving them in the note. See
+   [yjs-spike.md](yjs-spike.md#3-auto-sort-with-two-clients). Other notes keep sorting in the note,
+   with motion (decided 2026-12-29, when it was ported onto the redesigned list tools).
