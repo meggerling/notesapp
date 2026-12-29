@@ -86,6 +86,8 @@ export interface ListToolsOptions {
   onOpenMenu: (pos: number, anchor: DOMRect) => void;
   /** The note being edited: which checklists are folded is remembered per note, on this device. */
   noteId: string | null;
+  /** Return in a flagged item gives the new item the same flag (Settings ▸ Lists ▸ New Items Keep the Flag). */
+  carryFlags: () => boolean;
 }
 
 declare module "@tiptap/core" {
@@ -965,7 +967,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
   priority: 900,
 
   addOptions() {
-    return { rules: () => ({ flagsFirst: false, checkedLast: true, order: "manual" }), onOpenMenu: () => {}, noteId: null };
+    return { rules: () => ({ flagsFirst: false, checkedLast: true, order: "manual" }), onOpenMenu: () => {}, noteId: null, carryFlags: () => true };
   },
 
   addGlobalAttributes() {
@@ -1555,10 +1557,12 @@ export const ListTools = Extension.create<ListToolsOptions>({
     let foldView: { lingerTimer?: ReturnType<typeof setTimeout> } = {};
     return [
       MultiSelectPlugin(),
-      // Return in a flagged item of a list that keeps flagged items on top: the new item gets the same
-      // flag, so it shows up as the next line instead of dropping below the flagged ones. (Elsewhere a
-      // new item starts plain.) Recognised by its shape: one more item in the list, right after the one
-      // the cursor was in, the two lines together holding that line's text.
+      // Return in a flagged item: the new item gets the same flag, if you keep that setting on (Settings ▸
+      // Lists), and always in a list that keeps flagged items on top, so the new line shows up next instead
+      // of dropping below the flagged ones. Recognised by its shape: one more item in the list, right after
+      // the one the cursor was in, the two lines together holding that line's text.
+      // And Tab on that new, still-empty line makes a sub-item, which starts plain: a sub-item never takes
+      // its parent's flag.
       new Plugin({
         key: new PluginKey("carryFlag"),
         appendTransaction: (trs, oldState, newState) => {
@@ -1566,9 +1570,18 @@ export const ListTools = Extension.create<ListToolsOptions>({
           if (!oldState.selection.empty || !newState.selection.empty) return null;
           const was = findItem(oldState.doc, oldState.selection.from);
           const flag = was?.node.attrs.priority as Priority | null | undefined;
-          if (!was || !flag || !lineText(was.node).trim()) return null;
-          if (!listRules(was.list, opts.rules()).flagsFirst) return null;
+          if (!was || !flag) return null;
           const now = findItem(newState.doc, newState.selection.from);
+          if (!lineText(was.node).trim()) {
+            // Tab: the empty item is now the first sub-item of the one above, which has the same flag.
+            if (!now || now.node.attrs.priority !== flag || lineText(now.node) || now.index !== 0) return null;
+            const $item = newState.doc.resolve(now.pos);
+            if ($item.depth <= oldState.doc.resolve(was.pos).depth || $item.depth < 2) return null;
+            const parent = $item.node($item.depth - 1);
+            if (!ITEM_TYPES.has(parent.type.name) || parent.attrs.priority !== flag) return null;
+            return newState.tr.setNodeAttribute(now.pos, "priority", null).setMeta(CARRIED_FLAG, true);
+          }
+          if (!opts.carryFlags() && !listRules(was.list, opts.rules()).flagsFirst) return null;
           if (!now || now.index === 0 || now.node.attrs.priority || now.node.type !== was.node.type) return null;
           const listPos = trs.reduce((p, t) => t.mapping.map(p), was.listPos);
           if (now.listPos !== listPos || now.list.childCount !== was.list.childCount + 1) return null;
