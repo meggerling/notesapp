@@ -89,6 +89,8 @@ export interface ListToolsOptions {
   onOpenMenu: (pos: number, anchor: DOMRect) => void;
   /** The note being edited: which checklists are folded is remembered per note, on this device. */
   noteId: string | null;
+  /** Return in a flagged item gives the new item the same flag (Settings ▸ Lists ▸ New Items Keep the Flag). */
+  carryFlags: () => boolean;
 }
 
 declare module "@tiptap/core" {
@@ -350,16 +352,16 @@ function sortedOrder(list: PMNode, rules: ListRules): number[] {
 
 const inOrder = (order: number[]) => order.every((v, i) => v === i);
 
-/** Whether the cursor (`head`) is in the own text of one of the items of the list at `pos`. */
-function typingIn(list: PMNode, pos: number, head: number): boolean {
-  let inside = false;
+/** The index of the item of the list at `pos` whose own line holds the cursor (`head`), if one does. */
+function typingIn(list: PMNode, pos: number, head: number): number | null {
+  let at: number | null = null;
   let p = pos + 1;
-  list.forEach((item) => {
+  list.forEach((item, _, i) => {
     const ownEnd = p + 1 + (item.firstChild?.nodeSize ?? 0);
-    if (head > p && head < ownEnd) inside = true;
+    if (head > p && head < ownEnd) at = i;
     p += item.nodeSize;
   });
-  return inside;
+  return at;
 }
 
 function children(node: PMNode): PMNode[] {
@@ -547,7 +549,7 @@ function moveBlock(tr: Transaction | null, b: Block, dir: MoveDir, rules: ListRu
 function sortAllLists(
   tr: Transaction,
   note: ListRules,
-  skip?: (list: PMNode, pos: number) => boolean,
+  hold?: (list: PMNode, pos: number) => number | null,
   applied?: { pos: number; order: number[] }[],
 ): boolean {
   let moved = false;
@@ -556,8 +558,16 @@ function sortAllLists(
     tr.doc.descendants((node, pos) => {
       if (found) return false;
       if (!LIST_TYPES.has(node.type.name)) return true;
-      const order = sortedOrder(node, listRules(node, note));
-      if (inOrder(order) || skip?.(node, pos)) return true;
+      let order = sortedOrder(node, listRules(node, note));
+      // An item held in place (being typed in) stays just above the item now below it (or last, if
+      // none is); the others sort around it.
+      const held = inOrder(order) ? null : hold?.(node, pos);
+      if (held != null) {
+        order = order.filter((i) => i !== held);
+        const below = held + 1 < node.childCount ? order.indexOf(held + 1) : order.length;
+        order.splice(below, 0, held);
+      }
+      if (inOrder(order)) return true;
       found = { pos, order };
       return false;
     });
@@ -573,12 +583,26 @@ function sortAllLists(
 
 /** Marks a transaction made after a note's list rules changed: its lists sort to the new rules. */
 export const LIST_RULES_CHANGED = "quill:listRules";
+/** Marks the flag Return gave a new item (see carryFlag): it's still a line being typed, not a flag to sort by now. */
+const CARRIED_FLAG = "quill:carriedFlag";
 /** Marks a transaction whose order must stand as it is (an Undo of a re-sort): lists aren't sorted for it. */
 const NO_SORT = "quill:noSort";
 /** The last re-sort for a change of rules, per editor: what it moved, and the note it made (see undoListRulesSort). */
 const rulesSorts = new WeakMap<object, { after: PMNode; applied: { pos: number; order: number[] }[] }>();
 
-/** Counts of each (priority, checked) combination: changes only when a flag or check changes. */
+/** How many items have each flag, and how many are checked: changes when a flag or a check does. */
+function marksOf(doc: PMNode): string {
+  const n: Record<string, number> = { red: 0, yellow: 0, green: 0, checked: 0 };
+  doc.descendants((node) => {
+    if (!ITEM_TYPES.has(node.type.name)) return;
+    const p = node.attrs.priority as string | null;
+    if (p && p in n) n[p]++;
+    if (node.attrs.checked) n.checked++;
+  });
+  return `${n.red}:${n.yellow}:${n.green}:${n.checked}`;
+}
+
+/** How many items are checked. */
 function checkedCount(doc: PMNode): number {
   let n = 0;
   doc.descendants((node) => {
@@ -961,7 +985,7 @@ export const ListTools = Extension.create<ListToolsOptions>({
   priority: 900,
 
   addOptions() {
-    return { rules: () => BUILT_IN_LIST_RULES, onOpenMenu: () => {}, noteId: null };
+    return { rules: () => BUILT_IN_LIST_RULES, onOpenMenu: () => {}, noteId: null, carryFlags: () => true };
   },
 
   addGlobalAttributes() {
@@ -1551,10 +1575,12 @@ export const ListTools = Extension.create<ListToolsOptions>({
     let foldView: { lingerTimer?: ReturnType<typeof setTimeout> } = {};
     return [
       MultiSelectPlugin(),
-      // Return in a flagged item of a list that keeps flagged items on top: the new item gets the same
-      // flag, so it shows up as the next line instead of dropping below the flagged ones. (Elsewhere a
-      // new item starts plain.) Recognised by its shape: one more item in the list, right after the one
-      // the cursor was in, the two lines together holding that line's text.
+      // Return in a flagged item: the new item gets the same flag, if you keep that setting on (Settings ▸
+      // Lists), and always in a list that keeps flagged items on top, so the new line shows up next instead
+      // of dropping below the flagged ones. Recognised by its shape: one more item in the list, right after
+      // the one the cursor was in, the two lines together holding that line's text.
+      // And Tab on that new, still-empty line makes a sub-item, which starts plain: a sub-item never takes
+      // its parent's flag.
       new Plugin({
         key: new PluginKey("carryFlag"),
         appendTransaction: (trs, oldState, newState) => {
@@ -1562,15 +1588,24 @@ export const ListTools = Extension.create<ListToolsOptions>({
           if (!oldState.selection.empty || !newState.selection.empty) return null;
           const was = findItem(oldState.doc, oldState.selection.from);
           const flag = was?.node.attrs.priority as Priority | null | undefined;
-          if (!was || !flag || !lineText(was.node).trim()) return null;
-          if (!listRules(was.list, opts.rules()).flagsFirst) return null;
+          if (!was || !flag) return null;
           const now = findItem(newState.doc, newState.selection.from);
+          if (!lineText(was.node).trim()) {
+            // Tab: the empty item is now the first sub-item of the one above, which has the same flag.
+            if (!now || now.node.attrs.priority !== flag || lineText(now.node) || now.index !== 0) return null;
+            const $item = newState.doc.resolve(now.pos);
+            if ($item.depth <= oldState.doc.resolve(was.pos).depth || $item.depth < 2) return null;
+            const parent = $item.node($item.depth - 1);
+            if (!ITEM_TYPES.has(parent.type.name) || parent.attrs.priority !== flag) return null;
+            return newState.tr.setNodeAttribute(now.pos, "priority", null).setMeta(CARRIED_FLAG, true);
+          }
+          if (!opts.carryFlags() && !listRules(was.list, opts.rules()).flagsFirst) return null;
           if (!now || now.index === 0 || now.node.attrs.priority || now.node.type !== was.node.type) return null;
           const listPos = trs.reduce((p, t) => t.mapping.map(p), was.listPos);
           if (now.listPos !== listPos || now.list.childCount !== was.list.childCount + 1) return null;
           const above = now.list.child(now.index - 1);
           if (above.attrs.priority !== flag || lineText(above) + lineText(now.node) !== lineText(was.node)) return null;
-          return newState.tr.setNodeAttribute(now.pos, "priority", flag);
+          return newState.tr.setNodeAttribute(now.pos, "priority", flag).setMeta(CARRIED_FLAG, true);
         },
       }),
       // Keep lists sorted after every change made here: a flag or a check, and also an indent, an
@@ -1583,8 +1618,9 @@ export const ListTools = Extension.create<ListToolsOptions>({
           if (trs.some((t) => t.getMeta(NO_SORT))) return null;
           const rulesChanged = trs.some((t) => t.getMeta(LIST_RULES_CHANGED));
           const changed = trs.some((t) => t.docChanged);
-          // A list kept sorted waits while an item of it is typed in (an item jumping away mid-word would
-          // be jarring): it falls into place once the cursor leaves the item.
+          // A list waits while an item of it is typed in (an item jumping away mid-word would be jarring):
+          // it falls into place once the cursor leaves the item, by Return, a click or an arrow key. A flag
+          // or a check moves its item at once, even while the cursor is in it.
           const moved = trs.some((t) => t.selectionSet && !t.getMeta("preventUpdate"));
           if (!changed && !moved && !rulesChanged) return null;
           const local =
@@ -1592,20 +1628,25 @@ export const ListTools = Extension.create<ListToolsOptions>({
           let tr: Transaction | null = null;
           if (local) {
             const sorting = newState.tr;
-            const head = newState.selection.head;
             const note = opts.rules();
-            // (A cursor that only moved re-sorts just the lists kept in an order.)
-            const skip = (list: PMNode, pos: number) => {
-              const fixed = fixedOrder(listRules(list, note));
-              return (!changed && !fixed) || (fixed && typingIn(list, pos, head));
+            // Typing: the line holding the cursor changed, or is a new, empty one (Return). A change that
+            // leaves that line as it was (an indent, an outdent) sorts at once, like a flag or a check.
+            // (Each change on its own: the flag Return carries to a new line comes along with the Return.)
+            const marked = trs.some((t) => t.docChanged && !t.getMeta(CARRIED_FLAG) && marksOf(t.before) !== marksOf(t.doc));
+            const line = (s: EditorState) => {
+              const item = findItem(s.doc, s.selection.head);
+              return item ? lineText(item.node) : null;
             };
+            const typing = !changed || line(newState) === "" || line(oldState) !== line(newState);
+            // (Read from `sorting`, whose cursor stays in its item as lists before it are sorted.)
+            const hold = (list: PMNode, pos: number) => (!marked && typing ? typingIn(list, pos, sorting.selection.head) : null);
             if (rulesChanged) {
               // The note's rules changed (from its menu, or Settings): every list sorts now, as one step
               // that the app's Undo takes back (see undoListRulesSort), not the editor's.
               const applied: { pos: number; order: number[] }[] = [];
               if (sortAllLists(sorting, note, undefined, applied)) tr = sorting.setMeta("listSort", true).setMeta("addToHistory", false);
               rulesSorts.set(editor, { after: sorting.doc, applied });
-            } else if (sortAllLists(sorting, note, skip)) tr = sorting.setMeta("listSort", true);
+            } else if (sortAllLists(sorting, note, hold)) tr = sorting.setMeta("listSort", true);
             // Undo and redo put items back where they were, which needs no animation.
             const undoing = trs.some((t) => t.getMeta("history$"));
             if (!undoing && checkedCount(newState.doc) > checkedCount(oldState.doc)) haptic.success();

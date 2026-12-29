@@ -172,6 +172,7 @@ export function Editor({ note, folders, backLabel, reveal, searchTerm = null, li
         rules: () => rulesRef.current,
         onOpenMenu: (pos, anchor) => setMenu({ pos, anchor }),
         noteId: note.id,
+        carryFlags: () => settings.get().carryFlags,
       }),
       EditorKeys,
       Placeholder.configure({

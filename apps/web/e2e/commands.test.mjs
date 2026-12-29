@@ -1029,6 +1029,38 @@ test("a new item, or a sub-item, doesn't take the flag or highlight of the one a
   await context.close();
 });
 
+test("Return in a flagged item makes the next one with the same flag, unless that setting is off", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, `<h1>Plan</h1><ul><li data-priority="yellow"><p><mark>Call the printer</mark></p></li></ul><p>Notes</p>`);
+  });
+  await row(page, "Plan").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const end = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
+  const items = () =>
+    editor.evaluate((root) =>
+      [...root.querySelectorAll("li")].map((li) => [li.querySelector("p").textContent, li.dataset.priority ?? null, !!li.querySelector("p mark")]),
+    );
+
+  await editor.locator("li p", { hasText: "Call the printer" }).click();
+  await page.keyboard.press(end);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Order banners");
+  assert.deepEqual(await items(), [
+    ["Call the printer", "yellow", true],
+    ["Order banners", "yellow", false],
+  ], "the flag carries over; the highlight doesn't");
+
+  await page.evaluate(async () => (await import("/src/settings.ts")).settings.set({ carryFlags: false }));
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Book the booth");
+  assert.deepEqual((await items())[2], ["Book the booth", null, false], "with the setting off, a new item starts plain");
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("with flagged items on top, Return in a flagged item makes the next item with the same flag", async () => {
   const { context, page, errors } = await openApp();
   await page.evaluate(async () => {
@@ -1060,6 +1092,57 @@ test("with flagged items on top, Return in a flagged item makes the next item wi
   await page.keyboard.press("Enter");
   await page.keyboard.type("Pharmacy");
   assert.deepEqual((await top())[4], ["Pharmacy", null]);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a list kept sorted waits for the line being typed: Return or a click sorts it", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    const item = (t, flag) => `<li data-type="taskItem" data-checked="false"${flag ? ` data-priority="${flag}"` : ""}><p>${t}</p></li>`;
+    await createNote(
+      null,
+      `<h1>Pantry</h1><ul data-type="taskList" data-sort-auto="" data-sort="alpha">${item("Beans", "red")}${item("Apples")}${item("Cherries")}</ul><p>After</p>`,
+      { lists: { flagsFirst: true } },
+    );
+  });
+  await row(page, "Pantry").click();
+  const editor = page.locator(".editor-pane .ProseMirror");
+  const names = () => editor.evaluate((root) => [...root.querySelector("ul").children].map((li) => li.querySelector("p").textContent));
+  assert.deepEqual(await names(), ["Beans", "Apples", "Cherries"]);
+
+  // A new line after Apples: "Zucchini" stays where it's typed, though it sorts last.
+  await editor.locator("li p", { hasText: "Apples" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Zucchini");
+  assert.deepEqual(await names(), ["Beans", "Apples", "Zucchini", "Cherries"]);
+
+  // Return: Zucchini goes to its place; the new, empty line stays where the cursor is.
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await names(), ["Beans", "Apples", "", "Cherries", "Zucchini"]);
+  await page.keyboard.type("Almonds");
+  assert.deepEqual(await names(), ["Beans", "Apples", "Almonds", "Cherries", "Zucchini"]);
+
+  // A click outside the list: Almonds sorts too. (A flag still moves its item at once: the red one stayed on top.)
+  await editor.locator("p", { hasText: "After" }).click();
+  assert.deepEqual(await names(), ["Beans", "Almonds", "Apples", "Cherries", "Zucchini"]);
+
+  // Return in a red item, with another red one below: the new line takes the flag and stays right under
+  // it while it's typed, though an empty line sorts last; it sorts once the cursor leaves it.
+  await editor.locator("li p", { hasText: "Almonds" }).click();
+  await page.keyboard.press(`${mod}+Alt+1`);
+  assert.deepEqual(await names(), ["Almonds", "Beans", "Apples", "Cherries", "Zucchini"]);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await names(), ["Almonds", "", "Beans", "Apples", "Cherries", "Zucchini"]);
+  await page.keyboard.type("Rice");
+  assert.deepEqual(await names(), ["Almonds", "Rice", "Beans", "Apples", "Cherries", "Zucchini"]);
+  assert.equal(await editor.locator("li", { hasText: "Rice" }).getAttribute("data-priority"), "red");
+  await editor.locator("p", { hasText: "After" }).click();
+  assert.deepEqual(await names(), ["Almonds", "Beans", "Rice", "Apples", "Cherries", "Zucchini"]);
 
   assert.deepEqual(errors, []);
   await context.close();

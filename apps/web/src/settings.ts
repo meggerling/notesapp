@@ -30,6 +30,8 @@ export interface Settings {
    * this device for now (docs/settings-plan.md phase 2 makes it follow the account).
    */
   listDefaults: ListRules;
+  /** Return in a flagged list item gives the new item the same flag (sub-items start plain either way). */
+  carryFlags: boolean;
   /** Letter keys (N, /, ?, G then E…) work as shortcuts when you aren't typing. */
   singleKeys: boolean;
   /** iPhone: show a notification when a note changes on another device (it syncs either way). */
@@ -66,6 +68,7 @@ function read(): Settings {
       { ...BUILT_IN_LIST_RULES, checkedLast: (s as { sinkChecked?: boolean }).sinkChecked ?? BUILT_IN_LIST_RULES.checkedLast },
       cleanListRules(s.listDefaults),
     ),
+    carryFlags: s.carryFlags ?? true,
     singleKeys: s.singleKeys ?? true,
     changeAlerts: !!s.changeAlerts,
   };
