@@ -4,6 +4,7 @@ import {
   htmlToText,
   isBlankBody,
   isListSort,
+  isPriority,
   newId,
   rulesForList,
   sortFolders,
@@ -12,6 +13,7 @@ import {
   type FolderInk,
   type ListSort,
   type NoteListRules,
+  type Priority,
 } from "@quill/shared";
 import { db, type LocalNote } from "./db";
 import { listRulesOf } from "./settings";
@@ -281,7 +283,7 @@ export interface FlaggedItem {
   noteId: string;
   /** Position among the note's flagged items, in document order. */
   index: number;
-  priority: "red" | "yellow" | "green";
+  priority: Priority;
   text: string;
   /** A checklist item (can be ticked off), not a bullet. */
   task: boolean;
@@ -309,7 +311,7 @@ export function flaggedItems(note: Pick<LocalNote, "id" | "body">): FlaggedItem[
       task: li.getAttribute("data-type") === "taskItem",
       checked: li.getAttribute("data-checked") === "true",
     }))
-    .filter((i) => !i.checked && ["red", "yellow", "green"].includes(i.priority))
+    .filter((i) => !i.checked && isPriority(i.priority))
     .map(({ checked: _, ...i }) => i);
 }
 

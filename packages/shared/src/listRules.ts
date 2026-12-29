@@ -4,7 +4,7 @@
 // Each rule comes from the nearest layer that sets it: the list (its own Keep Sorted), the note,
 // your defaults in Settings, then the built-in ones below.
 
-import type { Priority } from "./priority";
+import { MAX_FLAGS, MIN_FLAGS, PRIORITIES, type Priority } from "./priority";
 
 /** How items are ordered within their group. "manual": where you put them. */
 export type ListOrder = "manual" | "alpha" | "alpha-desc" | "edited" | "edited-old" | "newest" | "oldest";
@@ -27,12 +27,16 @@ export interface ListRules {
   checkedLast: boolean;
   /** How the items are ordered within those groups. */
   order: ListOrder;
+  /** How many flag colours the note offers (MIN_FLAGS–MAX_FLAGS): red, yellow, green, then blue, purple, gray. */
+  flagCount: number;
 }
 
 /** A note's own rules: only the ones it changed. The rest follow your defaults. */
 export type NoteListRules = Partial<ListRules>;
 
-export const BUILT_IN_LIST_RULES: ListRules = { flagsFirst: false, checkedLast: true, order: "manual" };
+export const BUILT_IN_LIST_RULES: ListRules = { flagsFirst: false, checkedLast: true, order: "manual", flagCount: MIN_FLAGS };
+
+export const isFlagCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= MIN_FLAGS && (v as number) <= MAX_FLAGS;
 
 /** A note's own rules from untrusted input (a sync push, storage): known keys with valid values, or null if none. */
 export function cleanListRules(v: unknown): NoteListRules | null {
@@ -42,6 +46,7 @@ export function cleanListRules(v: unknown): NoteListRules | null {
   if (typeof r.flagsFirst === "boolean") out.flagsFirst = r.flagsFirst;
   if (typeof r.checkedLast === "boolean") out.checkedLast = r.checkedLast;
   if (isListOrder(r.order)) out.order = r.order;
+  if (isFlagCount(r.flagCount)) out.flagCount = r.flagCount;
   return Object.keys(out).length ? out : null;
 }
 
@@ -70,12 +75,13 @@ export function rulesForList(note: ListRules, own: ListSort | null): ListRules {
   return own ? { ...note, order: own } : note;
 }
 
-export const PRIORITY_RANK: Record<Priority, number> = { red: 0, yellow: 1, green: 2 };
+export const PRIORITY_RANK = Object.fromEntries(PRIORITIES.map((p, i) => [p, i])) as Record<Priority, number>;
 
 /** Which group an item sorts into, lowest first: flagged by colour (if on), then the rest, then checked (if on). */
 export function itemGroup(item: { priority?: string | null; checked?: boolean }, rules: ListRules): number {
-  const flag = rules.flagsFirst ? (PRIORITY_RANK[item.priority as Priority] ?? 3) : 3;
-  return (rules.checkedLast && item.checked ? 4 : 0) + flag;
+  const plain = PRIORITIES.length;
+  const flag = rules.flagsFirst ? (PRIORITY_RANK[item.priority as Priority] ?? plain) : plain;
+  return (rules.checkedLast && item.checked ? plain + 1 : 0) + flag;
 }
 
 /** What `compareItems` needs of an item: its own text (not its sub-items') and when it was made and last edited (ms, 0 if unknown). */

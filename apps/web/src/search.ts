@@ -6,14 +6,26 @@
  *   is:pinned                                  pinned notes
  *   has:checklist  has:link  has:reminder      what's in it
  *   todo:open  todo:done                       unchecked items left, or all checked
- *   flag:red  flag:yellow  flag:green  flag:any  an open flagged item
+ *   flag:red  flag:yellow … flag:gray  flag:any  an open flagged item
  *   due:today  due:overdue  due:week  due:any      an unchecked item due then (today includes overdue)
  *   #work  tag:work                            the tag, or one under it (#work/clients)
  *   owner:alice  status:"to do"                a field's value (by option name), or any / none
  *
  * Each note's text is kept lowercased, so a keystroke doesn't turn every note's HTML into text again.
  */
-import { daysUntil, fieldKey, findOption, htmlToText, tagKey, tagWithin, type FieldDef, type Folder, type Priority } from "@quill/shared";
+import {
+  PRIORITIES,
+  PRIORITY_NAMES,
+  daysUntil,
+  fieldKey,
+  findOption,
+  htmlToText,
+  tagKey,
+  tagWithin,
+  type FieldDef,
+  type Folder,
+  type Priority,
+} from "@quill/shared";
 import type { LocalNote } from "./db";
 import { openFlags, statsOf } from "./stats";
 
@@ -25,13 +37,13 @@ const VALUES: Record<Exclude<Op, "in" | "tag">, string[]> = {
   is: ["pinned"],
   has: ["checklist", "link", "reminder"],
   todo: ["open", "done"],
-  flag: ["red", "yellow", "green", "any"],
+  flag: [...PRIORITIES, "any"],
   due: ["today", "overdue", "week", "any"],
 };
 
 export type Token =
   | { kind: "word"; text: string; start: number; end: number }
-  /** `valid` is false for an unknown operator value (a folder that doesn't exist, flag:purple). */
+  /** `valid` is false for an unknown operator value (a folder that doesn't exist, flag:pink). */
   | { kind: "op"; op: Op; value: string; text: string; start: number; end: number; valid: boolean }
   /** A field's value, e.g. owner:alice. `option` is null for any / none (see `value`). */
   | { kind: "field"; field: FieldDef; value: string; text: string; start: number; end: number; valid: boolean };
@@ -162,9 +174,7 @@ const HINTS: Record<string, string> = {
   "has:reminder": "Notes with a reminder",
   "todo:open": "Unchecked items left",
   "todo:done": "Every item checked",
-  "flag:red": "Red flags",
-  "flag:yellow": "Yellow flags",
-  "flag:green": "Green flags",
+  ...Object.fromEntries(PRIORITIES.map((p) => [`flag:${p}`, `${PRIORITY_NAMES[p]} flags`])),
   "flag:any": "Any flag",
   "due:today": "Due today or overdue",
   "due:overdue": "Past their due date",

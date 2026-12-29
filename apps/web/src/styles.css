@@ -99,6 +99,9 @@ kbd {
 [data-flag="red"] { --flag: var(--flag-red); }
 [data-flag="yellow"] { --flag: var(--flag-yellow); }
 [data-flag="green"] { --flag: var(--flag-green); }
+[data-flag="blue"] { --flag: var(--flag-blue); }
+[data-flag="purple"] { --flag: var(--flag-purple); }
+[data-flag="gray"] { --flag: var(--flag-gray); }
 
 /* ---------- Layout: three panes on wide screens -------------------------- */
 .app {
@@ -2522,6 +2525,9 @@ mark.hit {
 .tiptap li[data-priority="red"] { --flag: var(--flag-red); }
 .tiptap li[data-priority="yellow"] { --flag: var(--flag-yellow); }
 .tiptap li[data-priority="green"] { --flag: var(--flag-green); }
+.tiptap li[data-priority="blue"] { --flag: var(--flag-blue); }
+.tiptap li[data-priority="purple"] { --flag: var(--flag-purple); }
+.tiptap li[data-priority="gray"] { --flag: var(--flag-gray); }
 .tiptap li[data-priority]::before {
   content: "";
   position: absolute;
@@ -2687,6 +2693,9 @@ mark.hit {
 .flag-btn.flag-red { color: var(--flag-red); }
 .flag-btn.flag-yellow { color: var(--flag-yellow); }
 .flag-btn.flag-green { color: var(--flag-green); }
+.flag-btn.flag-blue { color: var(--flag-blue); }
+.flag-btn.flag-purple { color: var(--flag-purple); }
+.flag-btn.flag-gray { color: var(--flag-gray); }
 
 .item-menu {
   position: fixed;
@@ -2768,6 +2777,9 @@ mark.hit {
 .flag-swatch.flag-red { color: var(--flag-red); }
 .flag-swatch.flag-yellow { color: var(--flag-yellow); }
 .flag-swatch.flag-green { color: var(--flag-green); }
+.flag-swatch.flag-blue { color: var(--flag-blue); }
+.flag-swatch.flag-purple { color: var(--flag-purple); }
+.flag-swatch.flag-gray { color: var(--flag-gray); }
 .flag-swatch.on {
   border-color: currentColor;
   background: color-mix(in srgb, currentColor 14%, transparent);
@@ -5138,4 +5150,43 @@ li[data-armed] .row-act.move {
   .item-menu .switch::after {
     transition: none;
   }
+}
+
+/* ---------- Flag Colours (Settings ▸ Lists, a note's List Options) ---------- */
+/* The colours on offer, as the small tabs flags are drawn with. */
+.flag-dots {
+  display: inline-flex;
+  gap: 2px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.flag-dots i {
+  width: 4px;
+  height: 11px;
+  border-radius: 1.5px;
+  background: var(--flag);
+}
+/* 3 4 5 6, as one row of buttons. */
+.flag-counts {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-lg);
+  background: var(--hover);
+}
+.flag-count {
+  flex: 1;
+  min-height: 36px;
+  border-radius: calc(var(--radius-lg) - 3px);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.flag-count[aria-checked="true"] {
+  background: var(--paper);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.flag-count-hint {
+  margin: 8px 2px 0;
+  font-size: 13px;
 }

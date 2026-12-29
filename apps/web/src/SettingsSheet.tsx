@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { LIST_ORDERS, LIST_ORDER_NAMES, isListOrder } from "@quill/shared";
-import { isNative, settings } from "./settings";
+import { LIST_ORDERS, LIST_ORDER_NAMES, flagColours, isFlagCount, isListOrder } from "@quill/shared";
+import { FLAG_COUNTS, flagColourList, isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { Sheet, SheetHeader, confirmDialog } from "./ui";
 import { keysOf, run } from "./commands";
@@ -95,13 +95,36 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
         <label className="switch-row">
           <span>
             Flagged Items on Top
-            <small>Red, then yellow, then green, above the rest of each list.</small>
+            <small>Most urgent colour first (red, then yellow…), above the rest of each list.</small>
           </span>
           <input
             type="checkbox"
             checked={s.listDefaults.flagsFirst}
             onChange={(e) => settings.set({ listDefaults: { ...s.listDefaults, flagsFirst: e.target.checked } })}
           />
+        </label>
+        <label className="switch-row">
+          <span>
+            Flag Colours
+            <small>
+              <FlagDots count={s.listDefaults.flagCount} /> {flagColourList(s.listDefaults.flagCount)}.
+            </small>
+          </span>
+          <select
+            className="keys-select"
+            aria-label="Flag colours"
+            value={s.listDefaults.flagCount}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (isFlagCount(n)) settings.set({ listDefaults: { ...s.listDefaults, flagCount: n } });
+            }}
+          >
+            {FLAG_COUNTS.map((n) => (
+              <option key={n} value={n}>
+                {n} Colours
+              </option>
+            ))}
+          </select>
         </label>
         <label className="switch-row">
           <span>
@@ -946,5 +969,16 @@ function QuickNoteSection() {
         </p>
       )}
     </section>
+  );
+}
+
+/** The flag colours offered with `count` of them, as a row of small tabs. */
+export function FlagDots({ count }: { count: number }) {
+  return (
+    <span className="flag-dots" aria-hidden="true">
+      {flagColours(count).map((p) => (
+        <i key={p} data-flag={p} />
+      ))}
+    </span>
   );
 }

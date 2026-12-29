@@ -52,7 +52,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         "ProperNotes is the user's personal notes app. " +
         "Use search or list_notes to find notes, fetch to read one, and create_note / update_note to write. " +
         "Note content is accepted as Markdown (headings, lists, '- [ ]' checklists, bold/italic). " +
-        "List and checklist items can be flagged by starting their text with 🔴 (urgent), 🟡 or 🟢, " +
+        "List and checklist items can be flagged by starting their text with 🔴 (most urgent), 🟡, 🟢, 🔵, 🟣 or ⚪ (least), " +
         "e.g. '- [ ] 🔴 Call the bank'. A note can be set to keep flagged items at the top of its lists; " +
         "write items in the order you want them, and the app sorts them where the note asks for it.",
     },
@@ -190,7 +190,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       description:
         "Read a note by id. 'text' is plain text; 'content' is Markdown: the title as a '# ' heading, then **bold**, " +
         "*italic*, <u>underline</u>, ~~strike~~, ==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- " +
-        "dividers, | pipe | tables |, lists, and '- [ ]' / '- [x]' checklists with 🔴 🟡 🟢 flags and '📅 YYYY-MM-DD' " +
+        "dividers, | pipe | tables |, lists, and '- [ ]' / '- [x]' checklists with 🔴 🟡 🟢 🔵 🟣 ⚪ flags and '📅 YYYY-MM-DD' " +
         "due dates; links to other notes point at …/#/note/<id>. To change the note, edit 'content' and send all of " +
         "it back with update_note mode 'replace': everything written this way is kept.",
       inputSchema: { id: z.string() },
@@ -333,7 +333,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       description: "Create a new note. Content is Markdown: headings, **bold**, *italic*, <u>underline</u>, ~~strike~~, " +
         "==highlight==, `code`, [links](url), > quotes, ``` code blocks, --- dividers, | pipe | tables | (a header " +
         "row, then | --- | --- |), lists and '- [ ] ' checklists. " +
-        "Flag a list item by starting it with 🔴 (urgent), 🟡 or 🟢. End a checklist item with '📅 YYYY-MM-DD' to give it " +
+        "Flag a list item by starting it with 🔴 (most urgent), 🟡, 🟢, 🔵, 🟣 or ⚪ (least). End a checklist item with '📅 YYYY-MM-DD' to give it " +
         "a due date. Link to another note with [[Its title]]. Tag the note by writing #tag anywhere in it. Indent by " +
         "two spaces to nest.",
       inputSchema: {

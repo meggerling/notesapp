@@ -1,7 +1,7 @@
 /**
  * Editing commands, with Apple Notes' shortcuts (docs/ux-plan.md §7). They're bound in the editor's
  * own keymap, ahead of TipTap's defaults, and take over the ones ProperNotes uses differently:
- *  - ⌥⌘1/2/3/0 flag list items; they no longer change heading level or make body text.
+ *  - ⌥⌘1–6 and ⌥⌘0 flag list items (as many colours as the note offers); they no longer change heading level or make body text.
  *  - ⇧⌘B is Body text, so Block Quote moves to ⌘'.
  *  - ⇧⌘7 / ⇧⌘9 are bulleted / numbered lists (TipTap: numbered / checklist); ⇧⌘L is a checklist.
  *  - ⌘Return checks a checklist item (elsewhere it's still a line break, as is ⇧Return).
@@ -17,7 +17,9 @@ import {
   checklistCounts,
   completedFold,
   currentItemPriority,
+  editorRules,
   findItem,
+  flagChoices,
   listKindOf,
   selectedItems,
   type ListKind,
@@ -26,7 +28,7 @@ import {
 } from "../listTools";
 import { pickUpItem } from "../listHandle";
 import { openDuePicker } from "../dueDates";
-import { noteTitle } from "@quill/shared";
+import { PRIORITIES, PRIORITY_NAMES, noteTitle } from "@quill/shared";
 import {
   BLOCK_KINDS,
   BLOCK_KIND_NAMES,
@@ -110,17 +112,18 @@ function style(id: string, title: string, keys: string[], isActive: (e: Editor) 
   return { id, title, group: "Format", keys, editor: true, when: hasEditor, checked: (ctx) => !!ctx.editor && isActive(ctx.editor), run: apply };
 }
 
-function flag(p: Priority, title: string, key: string): Command {
+/** A flag colour's command: ⌥⌘1 for red, ⌥⌘2 yellow… Only the colours the note offers (and one the item already has). */
+function flag(p: Priority, key: string): Command {
   return {
     id: `list.flag.${p}`,
-    title,
+    title: `${PRIORITY_NAMES[p]} Flag`,
     group: "List",
     keys: [key],
     editor: true,
     keepKeys: true,
     icon: I.Flag,
     keywords: "priority flag",
-    when: inItem,
+    when: (ctx) => inItem(ctx) && flagChoices(editorRules(ctx.editor!), [currentItemPriority(ctx.editor!.state)]).includes(p),
     checked: (ctx) => !!ctx.editor && currentItemPriority(ctx.editor.state) === p,
     // Every item the selection touches.
     run: (ctx) => void chain(ctx).toggleItemPriority(p).run(),
@@ -603,9 +606,7 @@ export const editorCommands: Command[] = [
     when: (ctx) => inItem(ctx) || (!!ctx.editor && !!cursorBlock(ctx.editor.state)),
     run: (ctx) => pickUpItem(ed(ctx).view),
   },
-  flag("red", "Red Flag", "Mod-Alt-1"),
-  flag("yellow", "Yellow Flag", "Mod-Alt-2"),
-  flag("green", "Green Flag", "Mod-Alt-3"),
+  ...PRIORITIES.map((p, i) => flag(p, `Mod-Alt-${i + 1}`)),
   {
     id: "list.due",
     title: (ctx) => (ctx.editor && selectedItems(ctx.editor.state).some((i) => i.node.attrs.due) ? "Change Due Date…" : "Due Date…"),

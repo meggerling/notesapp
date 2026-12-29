@@ -14,7 +14,7 @@ import { foldableItems } from "./itemFolds";
 import { isMobile } from "./panes";
 import * as I from "./icons";
 import { templateName } from "./templates";
-import { listRulesOf } from "./settings";
+import { FLAG_COUNTS, listRulesOf } from "./settings";
 
 const icon = (Icon: typeof I.Pin) => <Icon width={16} height={16} />;
 
@@ -36,6 +36,16 @@ function ListsSubmenu() {
         <MenuCheckboxItem command="note.checkedLast" checked={rules.checkedLast} onChange={() => run("note.checkedLast")}>
           Checked Items at Bottom
         </MenuCheckboxItem>
+      </MenuGroup>
+      <MenuSeparator />
+      <MenuGroup label="Flag Colours">
+        <MenuRadioGroup value={String(rules.flagCount)} onChange={(n: string) => run("note.flagCount", Number(n))}>
+          {FLAG_COUNTS.map((n) => (
+            <MenuChoice key={n} value={String(n)} command="note.flagCount">
+              {n} Colours
+            </MenuChoice>
+          ))}
+        </MenuRadioGroup>
       </MenuGroup>
       <MenuSeparator />
       <MenuGroup label="Keep Sorted By">

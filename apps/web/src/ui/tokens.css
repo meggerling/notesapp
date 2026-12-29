@@ -24,6 +24,9 @@
   --flag-red: #e0442f; /* vermilion */
   --flag-yellow: #b97c06; /* saffron */
   --flag-green: #23935f; /* jade */
+  --flag-blue: #2f6fdb; /* cobalt */
+  --flag-purple: #8a4fc4; /* violet */
+  --flag-gray: #7a776f; /* pewter */
   /* Folder inks. All pass 4.5:1 on paper and desk. */
   --ink-ultramarine: #2d47d6;
   --ink-oxblood: #9b2c3a;
@@ -83,6 +86,9 @@
     --flag-red: #ff6b57;
     --flag-yellow: #f4b740;
     --flag-green: #4cc98a;
+    --flag-blue: #6ea8ff;
+    --flag-purple: #c08cf0;
+    --flag-gray: #a8a49b;
     --ink-ultramarine: #8c9eff;
     --ink-oxblood: #f07a88;
     --ink-teal: #4fc3cc;

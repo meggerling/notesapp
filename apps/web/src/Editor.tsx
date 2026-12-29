@@ -7,7 +7,7 @@ import { Placeholder } from "@tiptap/extensions";
 import Highlight from "@tiptap/extension-highlight";
 import Typography from "@tiptap/extension-typography";
 import type { Slice } from "@tiptap/pm/model";
-import { ASSISTANT_NAMES, LIST_ORDER_NAMES, folderInk, htmlToMarkdown, noteListRules, type ListRules } from "@quill/shared";
+import { ASSISTANT_NAMES, LIST_ORDER_NAMES, PRIORITY_NAMES, folderInk, htmlToMarkdown, noteListRules, type ListRules } from "@quill/shared";
 import type { LocalFolder, LocalNote } from "./db";
 import { FieldsBar } from "./FieldsBar";
 import { useFields } from "./noteFields";
@@ -29,7 +29,9 @@ import {
   checklistCounts,
   completedFold,
   currentItemPriority,
+  editorRules,
   findItem,
+  flagChoices,
   ITEM_TYPES,
   listKindOf,
   type ListKind,
@@ -701,7 +703,7 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
       {btn("list.numbered", <I.NumberedList />)}
       {btn("list.checklist", <I.Checklist />)}
       {s.priority !== undefined && (
-        <Tip label="Flag Item" keys={[keysOf("list.flag.red"), keysOf("list.flag.yellow"), keysOf("list.flag.green")].join(" ")}>
+        <Tip label="Flag Item" keys={flagChoices(editorRules(editor)).map((p) => keysOf(`list.flag.${p}`)).join(" ")}>
           <button
             className={"cap-btn flag-btn" + (s.priority ? ` flag-${s.priority}` : "")}
             onMouseDown={(e) => e.preventDefault()}
@@ -756,11 +758,6 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
   );
 }
 
-const FLAGS: { p: Priority; label: string }[] = [
-  { p: "red", label: "Red" },
-  { p: "yellow", label: "Yellow" },
-  { p: "green", label: "Green" },
-];
 const withKeys = (label: string, keys?: string) => (keys ? `${label} (${keys})` : label);
 
 /** With several lines selected and a menu opened on one of them, all of them; otherwise none. */
@@ -813,14 +810,14 @@ function GroupMenu({
       <div className="menu-caption">{what} selected</div>
       {items.length > 0 && (
         <div className="flag-row">
-          {FLAGS.map(({ p, label }) => (
+          {flagChoices(editorRules(editor), flags).map((p) => (
             <button
               key={p}
               className={`flag-swatch flag-${p}` + (shared === p ? " on" : "")}
               onClick={act(() => ch().setItemsPriority(shared === p ? null : p, items).run())}
-              aria-label={`${label} flag on ${items.length} items`}
+              aria-label={`${PRIORITY_NAMES[p]} flag on ${items.length} items`}
               aria-pressed={shared === p}
-              title={withKeys(`${label} flag`, keysOf(`list.flag.${p}`))}
+              title={withKeys(`${PRIORITY_NAMES[p]} flag`, keysOf(`list.flag.${p}`))}
             >
               <I.Flag width={16} height={16} />
             </button>
@@ -1046,15 +1043,15 @@ function ItemMenu({ editor, pos, anchor, rules, onClose }: MenuState & { editor:
   return (
     <div className="item-menu editor-popup" ref={ref} style={style} role="menu" aria-label="Item options">
       <div className="flag-row">
-        {FLAGS.map(({ p, label }) => (
+        {flagChoices(rules, [priority]).map((p) => (
           <button
             key={p}
             className={`flag-swatch flag-${p}` + (priority === p ? " on" : "")}
             onClick={act(() => ch().setItemPriority(priority === p ? null : p, pos).run())}
-            aria-label={`${label} flag`}
+            aria-label={`${PRIORITY_NAMES[p]} flag`}
             aria-pressed={priority === p}
             data-command={`list.flag.${p}`}
-            title={withKeys(`${label} flag`, keysOf(`list.flag.${p}`))}
+            title={withKeys(`${PRIORITY_NAMES[p]} flag`, keysOf(`list.flag.${p}`))}
           >
             <I.Flag width={16} height={16} />
           </button>

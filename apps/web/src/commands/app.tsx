@@ -6,6 +6,7 @@ import {
   LIST_ORDER_NAMES,
   folderInk,
   htmlToMarkdown,
+  isFlagCount,
   isListOrder,
   noteListRules,
   noteTitle,
@@ -30,7 +31,7 @@ import {
   trashNote,
 } from "../actions";
 import { syncNow } from "../sync";
-import { listRulesOf, settings } from "../settings";
+import { FLAG_COUNTS, flagColourList, listRulesOf, settings } from "../settings";
 import { isMac } from "../platform";
 import { isMobile } from "../panes";
 import { lastUndo, remember, runUndo } from "../undo";
@@ -97,6 +98,7 @@ const listNote = (ctx: CommandContext) => (live(ctx) && one(ctx) ? ctx.targets[0
 function listRulesMessage(patch: Partial<ListRules>): string {
   if (patch.flagsFirst !== undefined) return patch.flagsFirst ? "Flagged items go to the top of this note's lists" : "Flagged items stay where you put them";
   if (patch.checkedLast !== undefined) return patch.checkedLast ? "Checked items go to the bottom of this note's checklists" : "Checked items stay where they are";
+  if (patch.flagCount) return `This note offers ${patch.flagCount} flag colours: ${flagColourList(patch.flagCount).toLowerCase()}`;
   if (patch.order) return patch.order === "manual" ? "This note's lists stay in your order" : `This note's lists are kept sorted ${LIST_ORDER_NAMES[patch.order]}`;
   return "This note's lists follow your defaults";
 }
@@ -291,6 +293,21 @@ export const appCommands: Command[] = [
       return LIST_ORDERS.filter((o) => o !== now).map((o) => ({ arg: o, title: `Keep Lists Sorted: ${LIST_ORDER_NAMES[o]}` }));
     },
     run: (ctx, arg) => (isListOrder(arg) ? setListRules(ctx, { order: arg }) : ctx.app.commandBar({ command: "note.listOrder" })),
+  },
+  {
+    id: "note.flagCount",
+    title: "Flag Colours…",
+    group: "Note",
+    icon: I.Flag,
+    keywords: "lists flags priority colours colors more blue purple gray grey",
+    when: (ctx) => !!listNote(ctx),
+    current: (ctx) => (listNote(ctx) ? listRulesOf(listNote(ctx)).flagCount : undefined),
+    variants: (ctx) => {
+      const note = listNote(ctx);
+      const now = note ? listRulesOf(note).flagCount : null;
+      return FLAG_COUNTS.filter((n) => n !== now).map((n) => ({ arg: n, title: `Flag Colours: ${n}` }));
+    },
+    run: (ctx, arg) => (isFlagCount(arg) ? setListRules(ctx, { flagCount: arg }) : ctx.app.commandBar({ command: "note.flagCount" })),
   },
   {
     id: "note.listDefaults",

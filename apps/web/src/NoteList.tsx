@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { PRIORITIES, dueLabel, dueLongLabel, folderInk, noteSnippet, noteTitle, type Assistant } from "@quill/shared";
+import { PRIORITIES, PRIORITY_EMOJI, dueLabel, dueLongLabel, folderInk, noteSnippet, noteTitle, type Assistant } from "@quill/shared";
 import type { LocalField, LocalFolder, LocalNote } from "./db";
 import { Pill } from "./FieldsBar";
 import { isUnread } from "./seen";
@@ -23,7 +23,8 @@ import { openFlags, statsOf } from "./stats";
 export { openFlags, statsOf };
 
 /** The preview line. Flags show as tabs in the row, so their emoji are left out here. */
-const snippet = (body: string, max?: number) => noteSnippet(body, max).replace(/[\u{1F534}\u{1F7E1}\u{1F7E2}]\s?/gu, "");
+const FLAG_EMOJI = new RegExp(`(?:${PRIORITIES.map((p) => PRIORITY_EMOJI[p]).join("|")})\\s?`, "gu");
+const snippet = (body: string, max?: number) => noteSnippet(body, max).replace(FLAG_EMOJI, "");
 
 interface RowText {
   body: string;

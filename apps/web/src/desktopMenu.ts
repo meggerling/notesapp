@@ -3,7 +3,7 @@
  * and shortcuts as the ⌘K bar and the shortcut list, enabled as they are right now. The Electron
  * shell (desktop/preload.cjs) builds the native menus from this and sends back what's chosen.
  */
-import { FOLDER_ICONS, FOLDER_INKS, folderInk } from "@quill/shared";
+import { FOLDER_ICONS, FOLDER_INKS, PRIORITIES, flagColours, folderInk, type Priority } from "@quill/shared";
 import {
   ICON_NAMES,
   INK_NAMES,
@@ -18,6 +18,7 @@ import {
   type Command,
   type CommandContext,
 } from "./commands";
+import { listRulesOf } from "./settings";
 
 export type MenuEntry =
   | { id: string; arg?: unknown; label: string; accelerator?: string; enabled: boolean; checked?: boolean }
@@ -114,9 +115,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       {
         submenu: "List Item",
         items: [
-          "list.flag.red",
-          "list.flag.yellow",
-          "list.flag.green",
+          ...PRIORITIES.map((p) => `list.flag.${p}`),
           "list.flag.clear",
           "-",
           "list.move.up",
@@ -139,7 +138,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "note.tag",
       "note.duplicate",
       "-",
-      { submenu: "Lists", items: ["note.flagsFirst", "note.checkedLast", "-", "note.listOrder", "-", "note.listDefaults"] },
+      { submenu: "Lists", items: ["note.flagsFirst", "note.checkedLast", "-", "note.flagCount", "note.listOrder", "-", "note.listDefaults"] },
       "-",
       "note.copyLink",
       "note.copyMarkdown",
@@ -189,7 +188,7 @@ function entry(c: Command, ctx: CommandContext): MenuEntry {
       submenu: all.map((v) => ({
         id: c.id,
         arg: v.arg,
-        label: v.title.replace(/^(Go to|Move Note to|Move \d+ Notes to|Sort by|Tag Note|Tag \d+ Notes|Keep Lists Sorted:) /, ""),
+        label: v.title.replace(/^(Go to|Move Note to|Move \d+ Notes to|Sort by|Tag Note|Tag \d+ Notes|Keep Lists Sorted:|Flag Colours:) /, ""),
         enabled,
         ...(current !== undefined ? { checked: v.arg === current } : {}),
       })),
@@ -206,9 +205,15 @@ function entry(c: Command, ctx: CommandContext): MenuEntry {
   };
 }
 
+/** A flag colour the open note doesn't offer (Flag Colours): left out of the menu bar. */
+function unoffered(id: string, ctx: CommandContext): boolean {
+  const m = /^list\.flag\.(\w+)$/.exec(id);
+  return !!m && m[1] !== "clear" && !flagColours(listRulesOf(ctx.note).flagCount).includes(m[1] as Priority);
+}
+
 function build(ctx: CommandContext): MenuModel {
   const items = (ids: (string | "-" | { submenu: string; items: string[] })[]): MenuEntry[] =>
-    ids.map((id) =>
+    ids.filter((id) => typeof id !== "string" || !unoffered(id, ctx)).map((id) =>
       id === "-"
         ? { separator: true }
         : typeof id === "object"
@@ -261,7 +266,7 @@ export function noteMenuEntries(ctx = currentContext()): MenuEntry[] {
     e("note.duplicate"),
     e("note.saveAsTemplate"),
     ...(ctx.targets.length === 1
-      ? [sep, { label: "Lists", enabled: true, submenu: [e("note.flagsFirst"), e("note.checkedLast"), sep, e("note.listOrder"), sep, e("note.listDefaults")] }]
+      ? [sep, { label: "Lists", enabled: true, submenu: [e("note.flagsFirst"), e("note.checkedLast"), sep, e("note.flagCount"), e("note.listOrder"), sep, e("note.listDefaults")] }]
       : []),
     sep,
     ...(ctx.signedIn ? [e("note.copyLink")] : []),

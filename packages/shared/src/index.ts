@@ -155,7 +155,17 @@ const ENTITIES: Record<string, string> = {
   "&nbsp;": " ",
 };
 
-export { escapeHtml, PRIORITIES, PRIORITY_EMOJI, type Priority } from "./priority";
+export {
+  escapeHtml,
+  flagColours,
+  isPriority,
+  MAX_FLAGS,
+  MIN_FLAGS,
+  PRIORITIES,
+  PRIORITY_EMOJI,
+  PRIORITY_NAMES,
+  type Priority,
+} from "./priority";
 export { appendMarkdown, htmlToMarkdown, linkNoteTitles, markdownToHtml, safeHref } from "./markdown";
 export { DUE_EMOJI, dayOf, daysUntil, dueLabel, dueLongLabel, isIsoDay, isoDay, parseDue, type DueState } from "./dates";
 export { cleanTag, noteTags, replaceTag, tagKey, tagRanges, tagWithin, tagsInText } from "./tags";
@@ -180,6 +190,7 @@ export {
   PRIORITY_RANK,
   cleanListRules,
   compareItems,
+  isFlagCount,
   isListOrder,
   isListSort,
   itemGroup,
@@ -194,8 +205,11 @@ export {
   type SortableItem,
 } from "./listRules";
 import type { NoteListRules } from "./listRules";
-import { escapeHtml, PRIORITY_EMOJI, type Priority } from "./priority";
+import { escapeHtml, PRIORITIES, PRIORITY_EMOJI, type Priority } from "./priority";
 import { htmlToMarkdown, markdownToHtml } from "./markdown";
+
+/** A list item's flag, in its opening tag's attributes. */
+const PRIORITY_ATTR = new RegExp(`data-priority="(${PRIORITIES.join("|")})"`, "i");
 
 /** Converts note HTML to readable plain text (checklists become [ ] / [x]). */
 export function htmlToText(html: string): string {
@@ -204,7 +218,7 @@ export function htmlToText(html: string): string {
   // List items. Checklist items carry data-checked; flagged items carry data-priority.
   s = s.replace(/<li([^>]*)>/gi, (_m, attrs: string) => {
     const checked = /data-checked="(true|false)"/i.exec(attrs);
-    const priority = /data-priority="(red|yellow|green)"/i.exec(attrs);
+    const priority = PRIORITY_ATTR.exec(attrs);
     let out = "\n- ";
     if (checked) out += checked[1] === "true" ? "[x] " : "[ ] ";
     if (priority) out += PRIORITY_EMOJI[priority[1] as Priority] + " ";
@@ -281,7 +295,7 @@ export interface NoteStats {
 
 /** What's inside a note, for list rows and the note footer. */
 export function noteStats(html: string): NoteStats {
-  const flags: Record<Priority, number> = { red: 0, yellow: 0, green: 0 };
+  const flags = Object.fromEntries(PRIORITIES.map((p) => [p, 0])) as Record<Priority, number>;
   let tasks = 0;
   let done = 0;
   const due: string[] = [];
@@ -294,7 +308,7 @@ export function noteStats(html: string): NoteStats {
       const d = /data-due="(\d{4}-\d{2}-\d{2})"/.exec(attrs);
       if (d && checked[1] === "false") due.push(d[1]);
     }
-    const p = /data-priority="(red|yellow|green)"/i.exec(attrs);
+    const p = PRIORITY_ATTR.exec(attrs);
     if (p && checked?.[1] !== "true") flags[p[1] as Priority]++;
   }
   const words = htmlToText(html)
