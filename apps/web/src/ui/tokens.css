@@ -111,7 +111,10 @@
   --hover: rgba(255, 255, 255, 0.06);
   --line: rgba(255, 255, 255, 0.09);
   --accent: #6cc3c9;
-  --mark-edge: #f1ece1; /* the logo's outline, light on the cover */
+  /* The logo keeps its dark outline; its cover is lifted a shade so it reads on the leather. */
+  --mark-edge: #0b161b;
+  --mark-cover: #2a4753;
+  --mark-spine: #34545f;
   --ink-ultramarine: #8c9eff;
   --ink-oxblood: #f07a88;
   --ink-teal: #4fc3cc;
