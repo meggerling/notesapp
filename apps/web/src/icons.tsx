@@ -215,16 +215,17 @@ export const Sync = (p: SVGProps<SVGSVGElement>) => (
 );
 /**
  * The app's mark: the ProperNotes notebook (navy leather, gold P, teal band, coral ribbon), as in the
- * app icon. Its outline follows --mark-edge, so it can take a light edge on the dark sidebar.
+ * app icon. Its outline and cover follow --mark-edge and --mark-cover, so on the dark sidebar the
+ * cover can be lifted a shade instead of disappearing into the leather around it.
  */
 export const BookMark = (p: SVGProps<SVGSVGElement>) => (
   <svg width={24} height={24} viewBox="0 0 64 64" aria-hidden="true" {...p}>
     <g stroke="var(--mark-edge, #132630)">
       <rect x="20" y="6" width="38" height="52" rx="6" fill="#FCECCF" strokeWidth="3" />
       <path d="M27 54h6v8l-3-2.4-3 2.4z" fill="#EA6949" strokeWidth="2" strokeLinejoin="round" />
-      <rect x="5" y="4" width="47" height="54" rx="7" fill="#1A2F38" strokeWidth="3" />
+      <rect x="5" y="4" width="47" height="54" rx="7" fill="var(--mark-cover, #1A2F38)" strokeWidth="3" />
     </g>
-    <rect x="5" y="4" width="6" height="54" rx="4" fill="#253D47" />
+    <rect x="5" y="4" width="6" height="54" rx="4" fill="var(--mark-spine, #253D47)" />
     <path
       fillRule="evenodd"
       fill="#E9B949"
