@@ -352,6 +352,37 @@ function children(node: PMNode): PMNode[] {
   return out;
 }
 
+/**
+ * Joins lists of the same kind that touch (nothing between them: no line, heading or break), at any
+ * depth, so they read, sort and number as the one list they look like. The joined list keeps the first
+ * one's options, unless only the second keeps itself sorted. Returns whether anything was joined.
+ */
+export function joinTouchingLists(tr: Transaction): boolean {
+  const joins: { pos: number; attrs: Record<string, unknown> | null; at: number }[] = [];
+  const scan = (node: PMNode, start: number) => {
+    let prev: PMNode | null = null;
+    let prevPos = 0;
+    node.forEach((child, offset) => {
+      const pos = start + offset;
+      if (prev && LIST_TYPES.has(child.type.name) && child.type === prev.type) {
+        joins.push({ pos, attrs: !prev.attrs.autoSort && child.attrs.autoSort ? child.attrs : null, at: prevPos });
+      }
+      if (!child.isTextblock && !child.isLeaf) scan(child, pos + 1);
+      prev = child;
+      prevPos = pos;
+    });
+  };
+  scan(tr.doc, 0);
+  // From the end, so earlier positions still hold; a run of three joins one pair at a time.
+  joins.sort((a, b) => b.pos - a.pos);
+  for (const j of joins) {
+    if (!canJoin(tr.doc, j.pos)) continue;
+    if (j.attrs) tr.setNodeMarkup(j.at, undefined, j.attrs);
+    tr.join(j.pos);
+  }
+  return joins.length > 0 && tr.docChanged;
+}
+
 /** The run of siblings sharing the item's sort key: the range it may move within. */
 export function groupRange(list: PMNode, index: number, rules: ListRules): [number, number] {
   const items = children(list);
@@ -1557,6 +1588,26 @@ export const ListTools = Extension.create<ListToolsOptions>({
     let foldView: { lingerTimer?: ReturnType<typeof setTimeout> } = {};
     return [
       MultiSelectPlugin(),
+      // Lists of the same kind with nothing between them are one list: joined when a note opens and
+      // after any change that leaves two touching (a line between them deleted, an item turned into the
+      // other kind next to a list of that kind, a paste).
+      new Plugin({
+        key: new PluginKey("joinLists"),
+        appendTransaction: (trs, _oldState, newState) => {
+          if (!trs.some((t) => t.docChanged)) return null;
+          const tr = newState.tr;
+          return joinTouchingLists(tr) ? tr : null;
+        },
+        view: (view) => {
+          // After the editor has set itself up (it may change the state first): build it from the state then.
+          queueMicrotask(() => {
+            if (view.isDestroyed) return;
+            const tr = view.state.tr;
+            if (joinTouchingLists(tr)) view.dispatch(tr.setMeta("addToHistory", false));
+          });
+          return {};
+        },
+      }),
       // Return in a flagged item: the new item gets the same flag, if you keep that setting on (Settings ▸
       // Lists), and always in a list that keeps flagged items on top, so the new line shows up next instead
       // of dropping below the flagged ones. Recognised by its shape: one more item in the list, right after

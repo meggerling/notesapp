@@ -2865,6 +2865,14 @@ html[data-titlebar="inset"] :is(.sidebar-header, .list-header, .toolbar) {
 html[data-titlebar="inset"] :is(.sidebar-header, .list-header, .toolbar) :is(button, a, input, label, select, [role], [tabindex]) {
   -webkit-app-region: no-drag;
 }
+/*
+ * Popups and menus that open over those headers (an item menu pushed to the top of the window, a note's
+ * ••• menu, the selection toolbar) take their own clicks: Electron hands a click in a drag region to the
+ * window, whatever is drawn over it, so buttons there would do nothing.
+ */
+html[data-titlebar="inset"] :is(.editor-popup, .menu-positioner, .tip-positioner, [role="dialog"], [role="menu"], [role="listbox"]) {
+  -webkit-app-region: no-drag;
+}
 /* With no sidebar beside them, the lights are over the list's header (or, narrow, whichever pane shows). */
 @media (min-width: 768px) {
   html[data-titlebar="inset"] .app[data-sidebar="hidden"] .list-header {
