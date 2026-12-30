@@ -46,8 +46,9 @@ export const MIGRATIONS: Migration[] = [
         );
         CREATE INDEX note_user_state_user_seq ON note_user_state(user_id, seq);
 
-        -- Pulls look for notes changed since a cursor, across owners.
-        CREATE INDEX notes_seq ON notes(seq);
+        -- Pulls look for notes changed since a cursor, across owners. Databases from before accounts
+        -- existed already have this index.
+        CREATE INDEX IF NOT EXISTS notes_seq ON notes(seq);
 
         ALTER TABLE notes ADD COLUMN last_editor_id TEXT;
         ALTER TABLE users ADD COLUMN display_name TEXT;
