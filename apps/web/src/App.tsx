@@ -402,6 +402,27 @@ export function App() {
   viewRef.current = view;
   const goBackRef = useRef(goBack);
   goBackRef.current = goBack;
+
+  // The open note can go away under the reader: its owner stops sharing it, or it's deleted for good on
+  // another device. On a phone that would leave an empty screen with no Back button, so go back to the
+  // list; on a wide screen, open another note. Leaving or deleting it here closes it anyway, so wait a
+  // moment and only step in if it's still the open one.
+  const lastOpen = useRef<LocalNote | null>(null);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  useEffect(() => {
+    if (selected) lastOpen.current = selected;
+    const gone = lastOpen.current;
+    if (selected || !gone || gone.id !== selectedId) return;
+    const timer = setTimeout(() => {
+      lastOpen.current = null;
+      if (!isMobile()) setSelectedId(visibleRef.current[0]?.id ?? null);
+      else if (viewRef.current === "note") goBackRef.current("note");
+      else setSelectedId(null);
+      if (sharedWithMe(gone)) toast(`“${noteTitle(gone.body)}” is no longer shared with you`);
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [selected, selectedId]);
   useEffect(() => {
     const app = appRef.current;
     return app ? edgeSwipe(app, () => viewRef.current, (from, speed) => goBackRef.current(from, speed)) : undefined;

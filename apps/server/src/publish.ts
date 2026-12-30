@@ -11,7 +11,7 @@ import { noteTitle } from "@quill/shared";
 import type { NotesDB } from "./db.ts";
 import { RateLimiter, newSecret } from "./auth.ts";
 
-export const APP_NAME = "Quill Notes";
+export const APP_NAME = "ProperNotes";
 
 export interface PublishOptions {
   db: NotesDB;

@@ -2050,3 +2050,39 @@ test("templates: starters, a note from one with its date filled in and the curso
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("an open note that goes away in a sync doesn't leave a phone on an empty screen", async () => {
+  // What a sync does when the owner stops sharing a note: the note is deleted from this device.
+  const lose = (page, title) =>
+    page.evaluate(async (title) => {
+      const { db } = await import("/src/db.ts");
+      const note = (await db.notes.toArray()).find((n) => n.body.includes(`<h1>${title}</h1>`));
+      await db.notes.delete(note.id);
+    }, title);
+  const share = (page, title) =>
+    page.evaluate(async (title) => {
+      const { db } = await import("/src/db.ts");
+      const note = (await db.notes.toArray()).find((n) => n.body.includes(`<h1>${title}</h1>`));
+      await db.notes.update(note.id, { role: "viewer" });
+    }, title);
+
+  const phone = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await share(phone.page, "Bread");
+  await row(phone.page, "Bread").tap();
+  await phone.page.waitForSelector(".editor-pane .ProseMirror h1");
+  await lose(phone.page, "Bread");
+  await phone.page.waitForSelector(".app[data-view=list]", { timeout: 5000 });
+  await phone.page.getByText("“Bread” is no longer shared with you").waitFor();
+  assert.equal(await row(phone.page, "Ideas").isVisible(), true);
+  assert.deepEqual(phone.errors, []);
+  await phone.context.close();
+
+  // On a wide screen another note opens.
+  const wide = await openApp();
+  await row(wide.page, "Bread").click();
+  await wide.page.waitForFunction(() => document.querySelector(".editor-pane .ProseMirror h1")?.textContent === "Bread");
+  await lose(wide.page, "Bread");
+  await wide.page.waitForFunction(() => ["Pancakes", "Ideas", "Packing"].includes(document.querySelector(".editor-pane .ProseMirror h1")?.textContent));
+  assert.deepEqual(wide.errors, []);
+  await wide.context.close();
+});

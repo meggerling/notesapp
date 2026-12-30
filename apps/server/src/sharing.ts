@@ -103,7 +103,7 @@ export function sharingRoutes(app: Express, { db, publicUrl, requireSession, sen
           sendMail?.(
             email,
             `${nameOf(sender)} shared “${title}” with you`,
-            `${nameOf(sender)} shared the note “${title}” with you on Quill. It's in your notes now:\n\n${noteLink(noteId)}`,
+            `${nameOf(sender)} shared the note “${title}” with you on ProperNotes. It's in your notes now:\n\n${noteLink(noteId)}`,
           );
         }
       } else {
@@ -112,7 +112,7 @@ export function sharingRoutes(app: Express, { db, publicUrl, requireSession, sen
         sendMail?.(
           email,
           `${nameOf(sender)} shared “${title}” with you`,
-          `${nameOf(sender)} shared the note “${title}” with you on Quill, a notes app.\n\n` +
+          `${nameOf(sender)} shared the note “${title}” with you on ProperNotes, a notes app.\n\n` +
             `Open this link to create a free account (or sign in) and see it:\n\n${publicUrl}/#/invite/${token}\n\n` +
             `The invite works for 14 days. Sign up or sign in with this email address (${email}) to accept it. ` +
             `If you weren't expecting this, you can ignore this email.`,
@@ -131,7 +131,7 @@ export function sharingRoutes(app: Express, { db, publicUrl, requireSession, sen
         sendMail?.(
           user.email,
           `${nameOf(sender)} shared “${title}” with you`,
-          `${nameOf(sender)} shared the note “${title}” with you on Quill. It's in your notes now:\n\n${noteLink(noteId)}`,
+          `${nameOf(sender)} shared the note “${title}” with you on ProperNotes. It's in your notes now:\n\n${noteLink(noteId)}`,
         );
       }
     }
