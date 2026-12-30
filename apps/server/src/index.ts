@@ -68,7 +68,7 @@ mkdirSync(DATA_DIR, { recursive: true });
 const db = new NotesDB(join(DATA_DIR, "notes.db"));
 // Push notifications (reminder sync + "changed on another device"): see README, "Push notifications".
 const apns = apnsConfigFromEnv();
-// Live editing (Yjs, phase B spike): off unless LIVE_EDITING=1. See src/collab.ts and docs/yjs-spike.md.
+// Live editing (Yjs): off unless LIVE_EDITING=1. See src/collab.ts and docs/yjs-spike.md.
 const LIVE_EDITING = process.env.LIVE_EDITING === "1";
 const app = createApp({
   db,
@@ -100,9 +100,22 @@ const httpServer = app.listen(PORT, () => {
     Sign in with Apple: ${apple ? `on (${APPLE_CLIENT_IDS.join(", ")})${apple.canRevoke ? "" : ", but APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(_PATH) aren't set, so deleted accounts can't be revoked at Apple"}` : "off"}
     Email: ${MAIL_STATUS}
     Sign in with: ${oauthProviders.map((p) => p.name).join(", ") || "password only (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google)"}
-    Live editing: ${LIVE_EDITING ? `on, at ${PUBLIC_URL.replace(/^http/, "ws")}${COLLAB_PATH}` : "off (LIVE_EDITING=1 turns on the Yjs spike)"}
+    Live editing: ${LIVE_EDITING ? `on, at ${PUBLIC_URL.replace(/^http/, "ws")}${COLLAB_PATH}` : "off (LIVE_EDITING=1 turns it on)"}
     Published notes: ${PUBLISH_URL === PUBLIC_URL ? `${PUBLISH_URL}/p/… (set PUBLISH_URL to give them a domain of their own)` : `${PUBLISH_URL}/p/…`}
     AI connector links are created per account in the app: Settings → Connected Apps (or Connector Link).
 `);
 });
 if (collab) collab.attach(httpServer);
+
+// Stopping (a deploy, ctrl-C): what people typed in the last seconds is only in memory, so store it first.
+let stopping = false;
+async function stop() {
+  if (stopping) return;
+  stopping = true;
+  httpServer.close();
+  setTimeout(() => process.exit(0), 5000).unref(); // whatever happens below, don't hang the deploy
+  await collab?.close().catch((e) => console.error("Live editing: couldn't close cleanly:", e));
+  process.exit(0);
+}
+process.on("SIGTERM", stop);
+process.on("SIGINT", stop);

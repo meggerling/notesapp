@@ -15,4 +15,6 @@ ENV NODE_ENV=production PORT=8787 DATA_DIR=/data
 COPY --from=build /app /app
 VOLUME /data
 EXPOSE 8787
-CMD ["npm", "start"]
+# Node itself, not npm: npm stands between the container and the server, which must hear SIGTERM to store
+# what people are typing before a deploy replaces it.
+CMD ["node", "--import", "tsx", "apps/server/src/index.ts"]

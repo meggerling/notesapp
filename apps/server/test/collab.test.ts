@@ -1,4 +1,4 @@
-// Live editing end to end (phase B spike): real Hocuspocus clients on the server's own port, and the
+// Live editing end to end (phase B): real Hocuspocus clients on the server's own port, and the
 // HTTP sync path merging into the same Yjs document.
 import { test, before, after, describe } from "node:test";
 import assert from "node:assert/strict";
@@ -7,6 +7,7 @@ import type { Server } from "node:http";
 import * as Y from "yjs";
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import type { Note, SharedNote } from "@quill/shared";
+import { SCHEMA_VERSION } from "@quill/editor-schema";
 import { NotesDB } from "../src/db.ts";
 import { createApp } from "../src/app.ts";
 import { COLLAB_PATH, createCollab, type Collab } from "../src/collab.ts";
@@ -22,7 +23,7 @@ before(async () => {
   db = new NotesDB(":memory:");
   server = createApp({ db, publicUrl: "http://notes.test", rateLimits: { perIp: 10_000, perUsername: 10 }, editSharing: true }).listen(0);
   await new Promise((r) => server.once("listening", r));
-  collab = createCollab({ db, sessionTtlMs: 86_400_000, debounce: 30, maxDebounce: 100 });
+  collab = createCollab({ db, sessionTtlMs: 86_400_000, debounce: 30, maxDebounce: 100, sessionCheck: 50 });
   collab.attach(server);
   const port = (server.address() as AddressInfo).port;
   base = `http://127.0.0.1:${port}`;
@@ -59,11 +60,11 @@ const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 30
 };
 
 /** A live editor's connection: a Yjs document kept in step with the server's. */
-async function connect(noteId: string, token: string) {
+async function connect(noteId: string, token: string, url = wsUrl) {
   const doc = new Y.Doc();
   let failed = "";
   const provider = new HocuspocusProvider({
-    url: wsUrl,
+    url,
     name: noteId,
     document: doc,
     token,
@@ -244,6 +245,76 @@ describe("live editing", () => {
     await until("lou's edit again", () => owner.html().includes("(lou again)"));
     owner.close();
     lous.close();
+  });
+
+  test("signing out ends that session's live connections, even for someone only reading; others stay", async () => {
+    const mo = await person("mo.live");
+    const n = await newNote(mo);
+    const second = (await call("POST", "/api/auth/login", { username: "mo.live", password: "correct horse battery" })).body.token as string;
+    const here = await connect(n.id, mo.token);
+    const there = await connect(n.id, second);
+    let denied = "";
+    there.provider.on("authenticationFailed", ({ reason }: { reason: string }) => void (denied = reason));
+    assert.ok((await call("POST", "/api/auth/logout", {}, second)).status < 300);
+    await until("the signed-out connection is refused", () => denied === "signed_out");
+    typeAfter(there.doc, "milk", " GHOST");
+    typeAfter(here.doc, "bread", " (mo)");
+    await until("stored", async () => (await pull(mo, n.id)).body.includes("(mo)"));
+    assert.ok(!here.html().includes("GHOST"));
+    assert.ok(!there.html().includes("(mo)"), "nothing more reaches the signed-out device");
+    here.close();
+    there.close();
+  });
+
+  test("deleting the note, or its owner's account, while others have it open: they're cut off and no text is left behind", async () => {
+    for (const how of ["note", "account"]) {
+      const owner = await person(`own.${how}`);
+      const guest = await person(`guest.${how}`);
+      const n = await newNote(owner);
+      await call("POST", `/api/notes/${n.id}/sharing`, { to: `guest.${how}`, role: "editor" }, owner.token);
+      const g = await connect(n.id, guest.token);
+      typeAfter(g.doc, "milk", " (guest)");
+      await until("stored", async () => (await pull(owner, n.id)).body.includes("(guest)"));
+      let denied = "";
+      g.provider.on("authenticationFailed", ({ reason }: { reason: string }) => void (denied = reason));
+      if (how === "account") db.deleteUser(owner.id);
+      else {
+        const now = await pull(owner, n.id);
+        await call("POST", "/api/v2/sync", { folders: [], notes: [{ ...n, body: "", deleted: true, updatedAt: Date.now(), baseUpdatedAt: now.updatedAt }] }, owner.token);
+      }
+      await until(`${how}: the guest is refused`, () => denied === "not_found");
+      typeAfter(g.doc, "bread", " LATE");
+      g.close();
+      await until("unloaded", () => !collab.hocuspocus.documents.has(n.id));
+      const left = (db as any).db.prepare("SELECT body, ydoc, deleted FROM notes WHERE id = ?").get(n.id);
+      assert.deepEqual({ ...left }, { body: "", ydoc: null, deleted: 1 }, how);
+      assert.equal((db as any).db.prepare("SELECT count(*) AS c FROM note_versions WHERE note_id = ?").get(n.id).c, 0);
+      assert.equal((await pull(guest, n.id)).deleted, true);
+    }
+  });
+
+  test("an app on sync v1 beside a live editor: its edit merges, and it gets the live one", async () => {
+    const ned = await person("ned.live");
+    const n = await newNote(ned);
+    const live = await connect(n.id, ned.token);
+    typeAfter(live.doc, "milk", " (live)");
+    await until("stored", async () => (await pull(ned, n.id)).body.includes("(live)"));
+    const old = (await call("GET", "/api/sync?since=0", undefined, ned.token)).body.notes.find((x: Note) => x.id === n.id) as Note;
+    assert.match(old.body, /milk \(live\)/);
+    await call("POST", "/api/sync", { folders: [], notes: [{ ...old, body: old.body.replace("bread", "bread (old app)"), updatedAt: Date.now() + 5 }] }, ned.token);
+    await until("the old app's edit is in the live document", () => live.html().includes("(old app)"));
+    assert.match(live.html(), /milk \(live\)/);
+    live.close();
+  });
+
+  test("an app whose editor is too old or too new for this server can't connect", async () => {
+    const ola = await person("ola.live");
+    const n = await newNote(ola);
+    for (const [schema, want] of [["0", "update_app"], [String(SCHEMA_VERSION + 1), "update_app"], ["x", "update_app"], [String(SCHEMA_VERSION), ""]]) {
+      const c = await connect(n.id, ola.token, `${wsUrl}?schema=${schema}`);
+      assert.equal(c.failed, want, `schema ${schema}`);
+      c.close();
+    }
   });
 
   test("the server converts a note once, however many people open it at the same moment", async () => {

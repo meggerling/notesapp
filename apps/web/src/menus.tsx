@@ -194,6 +194,7 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
         </>
       )}
       <MenuSeparator />
+      {isEnabled(command("note.history"), ctx) && <CommandItem id="note.history" />}
       {ctx.signedIn && <CommandItem id="note.copyLink" />}
       <CommandItem id="note.copyMarkdown" />
       <MenuSeparator />

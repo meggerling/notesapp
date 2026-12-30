@@ -25,6 +25,7 @@ const VIA_COMMAND_BAR = {
 /** Commands whose controls only show when signed in (the test runs signed out), and where they are. */
 const SIGNED_IN = {
   "note.copyLink": "the note's ••• and right-click menus",
+  "note.history": "the note's ••• and right-click menus",
   "sync.now": "the sync status button at the bottom of the sidebar",
   "sync.offline": "the Work Offline switch in Settings",
 };
@@ -1361,11 +1362,11 @@ test("on a phone: pull the list down to sync", async () => {
   let pulls = 0;
   await page.route("**/api/**", (route) => {
     const req = route.request();
-    if (req.url().includes("/api/sync") && req.method() === "GET") {
+    if (/\/api(\/v2)?\/sync/.test(req.url()) && req.method() === "GET") {
       pulls++;
       return route.fulfill({ json: { folders: [], notes: [], cursor: 1 } });
     }
-    if (req.url().includes("/api/sync")) return route.fulfill({ json: { rejected: { folders: [], notes: [] }, cursor: 1 } });
+    if (/\/api(\/v2)?\/sync/.test(req.url())) return route.fulfill({ json: { rejected: { folders: [], notes: [] }, cursor: 1 } });
     return route.fulfill({ json: {} });
   });
   await page.evaluate(async () => (await import("/src/settings.ts")).settings.set({ token: "test", localOnly: false }));

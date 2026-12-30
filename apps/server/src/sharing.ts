@@ -210,6 +210,31 @@ export function sharingRoutes(app: Express, { db, publicUrl, requireSession, sen
     res.json({ noteId });
   });
 
+  // Version history: for the owner and editors (a viewer sees the note as it is).
+  const HISTORY_EDITORS = "Only people who can edit this note can see its history.";
+  app.get("/api/notes/:id/versions", requireSession, (req, res) => {
+    const noteId = access(req, res, false);
+    if (!noteId) return;
+    if (db.roleOf(noteId, res.locals.userId) === "viewer") return fail(res, 403, HISTORY_EDITORS);
+    // Without their text: a long note's versions add up. Each is fetched when it's looked at.
+    res.json({ versions: db.listVersions(noteId, res.locals.userId).map(({ body: _, ...v }) => v) });
+  });
+  app.get("/api/notes/:id/versions/:version", requireSession, (req, res) => {
+    const noteId = access(req, res, false);
+    if (!noteId) return;
+    if (db.roleOf(noteId, res.locals.userId) === "viewer") return fail(res, 403, HISTORY_EDITORS);
+    const version = db.listVersions(noteId, res.locals.userId).find((v) => v.id === Number(req.params.version));
+    if (!version) return fail(res, 404, "That version isn't kept any more.");
+    res.json({ body: version.body });
+  });
+  app.post("/api/notes/:id/versions/:version/restore", requireSession, (req, res) => {
+    const noteId = access(req, res, false);
+    if (!noteId) return;
+    if (db.roleOf(noteId, res.locals.userId) === "viewer") return fail(res, 403, HISTORY_EDITORS);
+    if (!db.restoreVersion(noteId, res.locals.userId, Number(req.params.version))) return fail(res, 404, "That version isn't kept any more.");
+    res.sendStatus(204);
+  });
+
   app.delete("/api/notes/:id/invites/:inviteId", requireSession, (req, res) => {
     const noteId = String(req.params.id);
     const me: string = res.locals.userId;

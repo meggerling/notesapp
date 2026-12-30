@@ -147,6 +147,23 @@ export interface OAuthTokenRow {
   expiresAt: number;
 }
 
+/** An earlier text of a note, and who wrote it when. */
+export interface NoteVersion {
+  id: number;
+  body: string;
+  editorId: string | null;
+  editor: string | null;
+  editedBy: Note["editedBy"];
+  editedAt: number;
+}
+
+/** How long one stretch of editing goes on before the text is kept as a version again. */
+const VERSION_GAP = 10 * 60_000;
+/** Sooner when someone else takes over. Not at once: two people typing together take turns all the time. */
+const VERSION_GAP_OTHER = 2 * 60_000;
+const VERSION_MAX = 100;
+const VERSION_MAX_AGE = 90 * 86_400_000;
+
 export class NotesDB {
   private db: DatabaseSync;
   /** Set by the app to send push notifications to the user's devices. */
@@ -158,6 +175,8 @@ export class NotesDB {
   onBodyWritten?: (noteId: string, body: string, userId: string) => void;
   /** Someone's access to a note changed (role changed, removed, left): live editing closes their connection. */
   onAccessChanged?: (noteId: string, userId: string) => void;
+  /** Stores a note that's open for live editing as it is now: the stored text can be seconds behind it. */
+  storeOpenNote?: (noteId: string) => void;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -523,6 +542,7 @@ export class NotesDB {
         .all(userId) as { note_id: string }[];
       for (const { note_id } of joined) {
         this.touchNote(note_id);
+        this.onAccessChanged?.(note_id, userId);
         this.notify(this.activeMembers(note_id).filter((m) => m !== userId), null, []);
       }
       this.db.prepare("DELETE FROM note_members WHERE user_id = ?").run(userId);
@@ -991,6 +1011,7 @@ export class NotesDB {
       const updatedAt = baseUpdatedAt !== undefined && n.updatedAt <= existing.updated_at ? existing.updated_at + 1 : n.updatedAt;
       // Clients from before `editedBy` leave it out; the text changed, so it's the user's again.
       const editedBy = n.editedBy !== undefined ? assistantOrNull(n.editedBy) : null;
+      this.keepVersion(existing, { body: n.body, editorId: userId, editedBy });
       this.db
         .prepare(
           `UPDATE notes SET body = ?, title = ?, plain = ?, updated_at = ?, edited_by = ?, last_editor_id = ?, seq = ?
@@ -1173,10 +1194,12 @@ export class NotesDB {
   private tombstone(noteId: string, updatedAt?: number) {
     this.db
       .prepare(
-        `UPDATE notes SET body = '', title = '', plain = '', deleted = 1, updated_at = COALESCE(?, updated_at + 1), seq = ?
+        `UPDATE notes SET body = '', title = '', plain = '', ydoc = NULL, deleted = 1, updated_at = COALESCE(?, updated_at + 1), seq = ?
          WHERE id = ?`,
       )
       .run(updatedAt ?? null, this.nextSeq(), noteId);
+    this.db.prepare("DELETE FROM note_versions WHERE note_id = ?").run(noteId);
+    for (const m of this.activeMembers(noteId)) this.onAccessChanged?.(noteId, m);
   }
 
   /** Makes every member pull the note again (its member list changed). */
@@ -1225,7 +1248,10 @@ export class NotesDB {
       this.db
         .prepare(
           `INSERT INTO note_members (note_id, user_id, role, added_by, created_at, removed, seq) VALUES (?, ?, ?, ?, ?, 0, ?)
-           ON CONFLICT(note_id, user_id) DO UPDATE SET role = excluded.role, removed = 0, kicked = 0, seq = excluded.seq`,
+           ON CONFLICT(note_id, user_id) DO UPDATE SET
+             -- Shared again after leaving: access starts now (version history before it stays closed).
+             created_at = CASE WHEN note_members.removed = 1 THEN excluded.created_at ELSE note_members.created_at END,
+             role = excluded.role, removed = 0, kicked = 0, seq = excluded.seq`,
         )
         .run(noteId, userId, role, addedBy, Date.now(), this.nextSeq());
       if (viaLink) this.db.prepare("UPDATE note_members SET joined_by_link = 1 WHERE note_id = ? AND user_id = ?").run(noteId, userId);
@@ -1538,18 +1564,107 @@ export class NotesDB {
    */
   storeLive(noteId: string, state: Uint8Array, html: string, editorId: string | null): boolean {
     return this.tx(() => {
-      const r = this.db.prepare("SELECT body, updated_at, deleted FROM notes WHERE id = ?").get(noteId) as any;
+      const r = this.db.prepare("SELECT * FROM notes WHERE id = ?").get(noteId) as any;
       if (!r || r.deleted) return false;
       if (r.body === html) {
         this.saveYdoc(noteId, state);
         return false;
       }
+      this.keepVersion(r, { body: html, editorId, editedBy: null });
       this.db
         .prepare(
           `UPDATE notes SET ydoc = ?, body = ?, title = ?, plain = ?, updated_at = ?, edited_by = NULL,
              last_editor_id = coalesce(?, last_editor_id), seq = ? WHERE id = ?`,
         )
         .run(state, html, noteTitle(html), htmlToText(html), Math.max(Date.now(), r.updated_at + 1), editorId, this.nextSeq(), noteId);
+      this.notify(this.activeMembers(noteId), null, [noteId]);
+      return true;
+    });
+  }
+
+  // ---- version history ------------------------------------------------------
+
+  /**
+   * Keeps a note's text as an earlier version, just before `next` replaces it. Not on every save:
+   * once per stretch of editing (VERSION_GAP), sooner when someone else takes over, and always before
+   * an AI tool's change or one that removes much of the note. `row` is the note's row in `notes`.
+   */
+  private keepVersion(row: any, next: { body: string; editorId: string | null; editedBy: string | null }, always = false) {
+    const text = htmlToText(row.body).trim();
+    if (!text) return;
+    const last = this.db
+      .prepare("SELECT body, replaced_at FROM note_versions WHERE note_id = ? ORDER BY id DESC LIMIT 1")
+      .get(row.id) as { body: string; replaced_at: number } | undefined;
+    if (last?.body === row.body) return;
+    const now = Date.now();
+    const gap = now - (last?.replaced_at ?? row.created_at);
+    const otherPerson = !!next.editorId && next.editorId !== (row.last_editor_id ?? row.user_id);
+    const keep =
+      always ||
+      gap >= VERSION_GAP ||
+      (otherPerson && gap >= VERSION_GAP_OTHER) ||
+      (!!next.editedBy && !row.edited_by) ||
+      (text.length >= 200 && htmlToText(next.body).trim().length < text.length / 2);
+    if (!keep) return;
+    this.db
+      .prepare("INSERT INTO note_versions (note_id, body, editor_id, edited_by, edited_at, replaced_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.body, row.last_editor_id ?? row.user_id, row.edited_by ?? null, row.updated_at, now);
+    this.db
+      .prepare(
+        `DELETE FROM note_versions WHERE note_id = ? AND (replaced_at < ? OR id NOT IN
+           (SELECT id FROM note_versions WHERE note_id = ? ORDER BY id DESC LIMIT ?))`,
+      )
+      .run(row.id, now - VERSION_MAX_AGE, row.id, VERSION_MAX);
+  }
+
+  /** Keeps the note's text as it is now, whatever the timing (before its first conversion to Yjs). */
+  keepCurrentVersion(noteId: string) {
+    const row = this.db.prepare("SELECT * FROM notes WHERE id = ? AND deleted = 0").get(noteId) as any;
+    if (row) this.keepVersion(row, { body: row.body, editorId: null, editedBy: null }, true);
+  }
+
+  /**
+   * A note's earlier versions, newest first. Someone it's shared with sees only those that were the
+   * note's text after it was shared with them: what was taken out before then stays out.
+   */
+  listVersions(noteId: string, userId: string): NoteVersion[] {
+    this.storeOpenNote?.(noteId); // so a restore replaces (and keeps) what's really there
+    return (
+      this.db
+        .prepare(
+          `SELECT v.*, COALESCE(u.display_name, u.username) AS editor_name
+           FROM note_versions v
+           JOIN note_members m ON m.note_id = v.note_id AND m.user_id = ? AND m.removed = 0
+           LEFT JOIN users u ON u.id = v.editor_id
+           WHERE v.note_id = ? AND (m.role = 'owner' OR v.replaced_at >= m.created_at)
+           ORDER BY v.id DESC`,
+        )
+        .all(userId, noteId) as any[]
+    ).map((r) => ({
+      id: r.id,
+      body: r.body,
+      editorId: r.editor_id ?? null,
+      editor: r.editor_name ?? null,
+      editedBy: assistantOrNull(r.edited_by),
+      editedAt: r.edited_at,
+    }));
+  }
+
+  /** Makes an earlier version the note's text again; the text it replaces is kept as a version. */
+  restoreVersion(noteId: string, userId: string, versionId: number): boolean {
+    const version = this.listVersions(noteId, userId).find((v) => v.id === versionId);
+    if (!version) return false;
+    return this.tx(() => {
+      const row = this.db.prepare("SELECT * FROM notes WHERE id = ? AND deleted = 0").get(noteId) as any;
+      if (!row) return false;
+      if (row.body === version.body) return true;
+      this.keepVersion(row, { body: version.body, editorId: userId, editedBy: null }, true);
+      this.db
+        .prepare(
+          `UPDATE notes SET body = ?, title = ?, plain = ?, updated_at = ?, edited_by = NULL, last_editor_id = ?, seq = ? WHERE id = ?`,
+        )
+        .run(version.body, noteTitle(version.body), htmlToText(version.body), Math.max(Date.now(), row.updated_at + 1), userId, this.nextSeq(), noteId);
+      this.onBodyWritten?.(noteId, version.body, userId);
       this.notify(this.activeMembers(noteId), null, [noteId]);
       return true;
     });

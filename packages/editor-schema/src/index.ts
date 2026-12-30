@@ -12,6 +12,15 @@ import HighlightMark from "@tiptap/extension-highlight";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { PRIORITIES, isIsoDay, isListSort } from "@quill/shared";
 
+/**
+ * The version of this schema. Raise it whenever a node, mark or attribute is added or changed: an editor
+ * removes what its schema doesn't know from a live note's Yjs document, for everyone in it. So the
+ * server only lets an app edit live if its schema is between OLDEST_LIVE_SCHEMA and SCHEMA_VERSION;
+ * raise OLDEST_LIVE_SCHEMA too unless older apps can safely edit notes that use the new parts.
+ */
+export const SCHEMA_VERSION = 1;
+export const OLDEST_LIVE_SCHEMA = 1;
+
 export const ITEM_TYPES = ["listItem", "taskItem"] as const;
 export const LIST_TYPES = ["bulletList", "orderedList", "taskList"] as const;
 

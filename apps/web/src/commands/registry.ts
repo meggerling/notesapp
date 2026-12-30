@@ -52,6 +52,7 @@ export interface AppActions {
   chooseFolder(ids: string[]): void;
   /** Shows a note's List Options as a sheet (phones have no room for the ••• menu's Lists submenu). */
   listOptions(id: string): void;
+  history(id: string): void;
   setView(patch: Partial<ViewPrefs>): void;
   /** In the gallery, the open note goes back to the cards. False where that isn't how it's showing. */
   leaveGalleryNote(): boolean;
@@ -269,6 +270,24 @@ export function formatSingle(binding: string): string {
       return GLYPHS[key]?.[isMac ? 0 : 1] ?? (key.length === 1 ? key.toUpperCase() : key);
     })
     .join(" ");
+}
+
+/**
+ * The note being typed in just went away (its owner stopped sharing it): the rest of the sentence must not
+ * land on the list as single keys, where letters are commands (N makes a note, Delete trashes one).
+ * Plain keys do nothing until there's been a pause in the typing.
+ */
+export function swallowTyping(pause = 1000) {
+  const done = () => window.removeEventListener("keydown", swallow, true);
+  let timer = setTimeout(done, pause);
+  const swallow = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || inField(e.target)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    clearTimeout(timer);
+    timer = setTimeout(done, pause);
+  };
+  window.addEventListener("keydown", swallow, true);
 }
 
 /** A command's single keys and the argument each runs with, e.g. [["g e", "all"]]. */
