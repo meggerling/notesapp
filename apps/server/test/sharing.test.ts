@@ -381,3 +381,37 @@ test("migrating a database from before sharing keeps every note with its owner, 
   check.close();
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("migrating a database from the app's first version, before accounts, which already has a notes_seq index", () => {
+  const dir = mkdtempSync(join(tmpdir(), "quill-"));
+  const file = join(dir, "notes.db");
+  const old = new DatabaseSync(file);
+  // The first version's own schema, plus the owner column and account it gained later.
+  old.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+    INSERT INTO meta VALUES ('seq', 2);
+    CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+      seq INTEGER NOT NULL);
+    CREATE TABLE notes (id TEXT PRIMARY KEY, folder_id TEXT, body TEXT NOT NULL, title TEXT NOT NULL, plain TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, trashed_at INTEGER,
+      deleted INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL);
+    CREATE INDEX notes_seq ON notes(seq);
+    CREATE INDEX folders_seq ON folders(seq);
+    ALTER TABLE notes ADD COLUMN user_id TEXT;
+    ALTER TABLE folders ADD COLUMN user_id TEXT;
+    CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL);
+    INSERT INTO users VALUES ('u1', 'firstuser', 'x', 1);
+    INSERT INTO folders VALUES ('f1', 'Work', 1, 0, 1, 'u1');
+    INSERT INTO notes VALUES ('n1', 'f1', '<h1>First</h1>', 'First', 'First', 1, 1, 50, NULL, 0, 2, 'u1');
+  `);
+  old.close();
+
+  const db = new NotesDB(file);
+  assert.deepEqual(
+    db.pullV2("u1", 0).notes.map((n) => [n.id, n.role, n.folderId, n.pinned, n.body]),
+    [["n1", "owner", "f1", true, "<h1>First</h1>"]],
+  );
+  assert.equal(db.cursor(), 2);
+  rmSync(dir, { recursive: true, force: true });
+});
