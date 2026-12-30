@@ -1,4 +1,4 @@
-// Live editing (docs/sharing-plan.md §5.1, phase B spike): Hocuspocus on the server's own HTTP port,
+// Live editing (docs/sharing-plan.md §5.1, phase B): Hocuspocus on the server's own HTTP port,
 // at /collab. One Yjs document per note (named by the note's id), kept in memory while anyone has it
 // open and stored in SQLite (notes.ydoc) with its HTML, so everything that reads notes keeps working.
 //
@@ -12,6 +12,7 @@ import { Hocuspocus } from "@hocuspocus/server";
 import crossws from "crossws/adapters/node";
 import type { NotesDB } from "./db.ts";
 import { sha256 } from "./auth.ts";
+import { OLDEST_LIVE_SCHEMA, SCHEMA_VERSION } from "@quill/editor-schema";
 import { applyHtml, encodeState, htmlToYDoc, yDocToHtml } from "./ydoc.ts";
 
 export const COLLAB_PATH = "/collab";
@@ -19,7 +20,12 @@ export const COLLAB_PATH = "/collab";
 export interface CollabContext {
   userId: string;
   role: string;
+  /** The session it signed in with (hashed), so signing that out ends the connection. */
+  session: string;
 }
+
+/** Refuses a connection; the app gets `reason` in its authenticationFailed event. */
+const refuse = (reason: string) => Object.assign(new Error(reason), { reason });
 
 export interface CollabOptions {
   db: NotesDB;
@@ -27,9 +33,16 @@ export interface CollabOptions {
   /** How long after the last edit a document is stored (ms). Short in tests. */
   debounce?: number;
   maxDebounce?: number;
+  /** How often open connections are checked for sessions signed out since (ms). */
+  sessionCheck?: number;
 }
 
-export function createCollab({ db, sessionTtlMs, debounce = 1500, maxDebounce = 10_000 }: CollabOptions) {
+export function createCollab({ db, sessionTtlMs, debounce = 1500, maxDebounce = 10_000, sessionCheck = 30_000 }: CollabOptions) {
+  const signedIn = (c: CollabContext) => db.useSession(c.session, sessionTtlMs) === c.userId;
+
+  /** Who last typed in each open document. */
+  const lastEditor = new Map<string, string>();
+
   const hocuspocus = new Hocuspocus<CollabContext>({
     name: "quill",
     quiet: true,
@@ -37,37 +50,50 @@ export function createCollab({ db, sessionTtlMs, debounce = 1500, maxDebounce = 
     maxDebounce,
 
     // The session token comes in the provider's `token` (browsers can't set headers on a WebSocket).
-    async onAuthenticate({ token, documentName, connectionConfig }) {
-      const userId = token ? db.useSession(sha256(token), sessionTtlMs) : undefined;
-      if (!userId) throw new Error("signed_out");
+    async onAuthenticate({ token, documentName, connectionConfig, requestParameters }) {
+      const session = token ? sha256(token) : "";
+      const userId = session ? db.useSession(session, sessionTtlMs) : undefined;
+      if (!userId) throw refuse("signed_out");
       const role = db.roleOf(documentName, userId);
-      if (!role) throw new Error("not_found");
+      if (!role) throw refuse("not_found");
+      // An app whose editor doesn't know everything a note can hold would remove it for everyone.
+      // (Apps from before this check have schema 1.)
+      const schema = Number(requestParameters.get("schema") ?? 1);
+      if (!(schema >= OLDEST_LIVE_SCHEMA && schema <= SCHEMA_VERSION)) throw refuse("update_app");
       // Viewers get the document and live changes, but nothing they send is applied.
       if (role === "viewer") connectionConfig.readOnly = true;
-      return { userId, role };
+      return { userId, role, session };
     },
 
-    // The first time a note is opened live, the server converts its HTML, once, and stores the
-    // result straight away: two separate conversions of one note would double it when they merge.
     // Access can change while someone has the note open (removed, or made a viewer). Each message
     // checks it again; a change closes the connection, and the client reconnects with what it has now.
     async beforeHandleMessage({ context, documentName, connection }) {
-      if (db.roleOf(documentName, context.userId) === context.role) return;
+      if (db.roleOf(documentName, context.userId) === context.role && signedIn(context)) return;
       // Closing only this document's session leaves the provider signed out on an open socket, and
       // it never signs in again: close the socket, so it reconnects and authenticates afresh.
       setTimeout(() => connection.webSocket.close(4403, "access changed"), 0);
       throw new Error("access_changed");
     },
 
+    // The first time a note is opened live, the server converts its HTML, once, and stores the
+    // result straight away: two separate conversions of one note would double it when they merge.
     async onLoadDocument({ document, documentName }) {
       const row = db.noteYdoc(documentName);
       if (!row) throw new Error("not_found");
       if (row.ydoc) {
         Y.applyUpdate(document, row.ydoc);
       } else {
+        db.keepCurrentVersion(documentName); // as it was, should the conversion ever change something
         Y.applyUpdate(document, encodeState(htmlToYDoc(row.body)));
         db.saveYdoc(documentName, encodeState(document));
       }
+    },
+
+    async onChange({ documentName, context }) {
+      if (context?.userId) lastEditor.set(documentName, context.userId);
+    },
+    async afterUnloadDocument({ documentName }) {
+      lastEditor.delete(documentName);
     },
 
     async onStoreDocument({ document, documentName, lastContext }) {
@@ -110,6 +136,26 @@ export function createCollab({ db, sessionTtlMs, debounce = 1500, maxDebounce = 
       }
     }, 0); // after the change is committed
   };
+  // Signed out elsewhere, or a changed password: someone only reading sends nothing, so look now and then.
+  const sessionTimer = setInterval(() => {
+    for (const doc of hocuspocus.documents.values()) {
+      for (const c of doc.getConnections()) if (c.context && !signedIn(c.context)) c.webSocket.close(4403, "signed out");
+    }
+  }, sessionCheck);
+  sessionTimer.unref();
+
+  /** Writes an open document to the database now, without waiting for the pause in typing. */
+  function storeNow(noteId: string) {
+    const doc = hocuspocus.documents.get(noteId);
+    if (!doc || doc.isLoading) return;
+    try {
+      db.storeLive(noteId, encodeState(doc), yDocToHtml(doc), lastEditor.get(noteId) ?? null);
+    } catch (e) {
+      console.error(`Live editing: couldn't store ${noteId}:`, e);
+    }
+  }
+  db.storeOpenNote = storeNow;
+
   db.onBodyWritten = (noteId, html) => {
     void applyBody(noteId, html).catch((e) => console.error(`Live editing: couldn't merge a synced edit into ${noteId}:`, e));
   };
@@ -146,6 +192,8 @@ export function createCollab({ db, sessionTtlMs, debounce = 1500, maxDebounce = 
     },
     /** Stores open documents and closes connections (on shutdown, and between tests). */
     async close() {
+      clearInterval(sessionTimer);
+      for (const noteId of hocuspocus.documents.keys()) storeNow(noteId);
       hocuspocus.closeConnections();
       hocuspocus.flushPendingStores();
       await hocuspocus.destroy();

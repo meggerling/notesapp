@@ -153,6 +153,29 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 7,
+    name: "version history: earlier texts of a note",
+    up(db) {
+      // One row per earlier text worth going back to (NotesDB.keepVersion decides). edited_at and
+      // editor_id say when and by whom that text was written; replaced_at, when it stopped being the
+      // note's text, which is also what decides whether someone it was shared with later may see it.
+      // Deleting a note now clears its history and its Yjs state; notes already deleted lose the latter here.
+      db.exec(`
+        CREATE TABLE note_versions (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          note_id     TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+          body        TEXT NOT NULL,
+          editor_id   TEXT,
+          edited_by   TEXT,
+          edited_at   INTEGER NOT NULL,
+          replaced_at INTEGER NOT NULL
+        );
+        CREATE INDEX note_versions_note ON note_versions(note_id, id);
+        UPDATE notes SET ydoc = NULL WHERE deleted = 1;
+      `);
+    },
+  },
 ];
 
 /** Applies the migrations this database hasn't had yet. */

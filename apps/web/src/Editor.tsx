@@ -8,6 +8,7 @@ import type { HocuspocusProvider } from "@hocuspocus/provider";
 import { colorFor, useLiveDoc } from "./live";
 import type { LiveDoc } from "./liveDoc";
 import { ShareSheet } from "./ShareSheet";
+import { Presence, useOthers } from "./Presence";
 import Typography from "@tiptap/extension-typography";
 import type { Slice } from "@tiptap/pm/model";
 import { ASSISTANT_NAMES, LIST_ORDER_NAMES, PRIORITY_NAMES, folderInk, htmlToMarkdown, noteListRules, type ListRules } from "@quill/shared";
@@ -167,10 +168,18 @@ function NoteEditor({
   const trashed = note.trashedAt !== null;
   // Live, the server says what this connection may do (it reconnects if that changes).
   const [liveReadOnly, setLiveReadOnly] = useState(liveDoc?.authorizedScope === "readonly");
+  // The server says this app is too old to edit the note live (packages/editor-schema, SCHEMA_VERSION).
+  const [outdated, setOutdated] = useState(false);
   useEffect(() => {
     if (!liveDoc) return;
-    const onAuth = ({ scope }: { scope: string }) => setLiveReadOnly(scope === "readonly");
-    const onDenied = () => setLiveReadOnly(true); // no access any more: nothing typed would be kept
+    const onAuth = ({ scope }: { scope: string }) => {
+      setLiveReadOnly(scope === "readonly");
+      setOutdated(false);
+    };
+    const onDenied = ({ reason }: { reason: string }) => {
+      setLiveReadOnly(true); // no access any more: nothing typed would be kept
+      setOutdated(reason === "update_app");
+    };
     liveDoc.on("authenticated", onAuth);
     liveDoc.on("authenticationFailed", onDenied);
     return () => {
@@ -179,6 +188,7 @@ function NoteEditor({
     };
   }, [liveDoc]);
   const readOnly = viewOnly(note) || liveReadOnly;
+  const others = useOthers(liveDoc, settings.get().userId);
   const { token } = useSyncExternalStore(settings.subscribe, settings.get);
   const fields = useFields();
   const lastSaved = useRef(note.body);
@@ -215,7 +225,7 @@ function NoteEditor({
             Collaboration.configure({ document: liveDoc.document, field: "default" }),
             CollaborationCaret.configure({
               provider: liveDoc,
-              user: { name: settings.get().username || "Someone", color: colorFor(settings.get().userId || "me") },
+              user: { id: settings.get().userId, name: settings.get().username || "Someone", color: colorFor(settings.get().userId || "me") },
             }),
           ]
         : []),
@@ -448,6 +458,7 @@ function NoteEditor({
         </button>
         {editor && <ChecklistProgress editor={editor} />}
         <span className="toolbar-spacer" />
+        <Presence people={others} />
         {trashed ? (
           <div className="toolbar-group">
             <button className="text-btn" onClick={() => run("note.restore")} data-command="note.restore">
@@ -526,6 +537,13 @@ function NoteEditor({
       {editor && <FindBar editor={editor} />}
       <div className="editor-scroll" ref={scrollRef}>
         {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}
+        {/* A phone's toolbar has no room for them. */}
+        {others.length > 0 && (
+          <p className="presence-row mobile-only">
+            <Presence people={others} /> Here now
+          </p>
+        )}
+        {outdated && <p className="trash-banner">Update ProperNotes to edit this shared note. Until then you can read it.</p>}
         {!trashed && sharedWithMe(note) && (
           <button className="shared-banner" onClick={onShare}>
             <I.People width={15} height={15} /> Shared with you by {ownerName(note)}

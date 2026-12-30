@@ -14,7 +14,7 @@ import {
   type FolderInk,
   type ListRules,
 } from "@quill/shared";
-import { db, ownerName, sharedWithMe, type LocalNote } from "../db";
+import { db, ownerName, sharedWithMe, viewOnly, type LocalNote } from "../db";
 import {
   createNote,
   deleteFolder,
@@ -325,6 +325,16 @@ export const appCommands: Command[] = [
     keywords: "lists sort flagged checked order settings",
     when: (ctx) => !!listNote(ctx),
     run: (ctx) => ctx.app.listOptions(listNote(ctx)!.id),
+  },
+  {
+    id: "note.history",
+    title: "Version History…",
+    group: "Note",
+    icon: I.History,
+    keywords: "versions restore earlier previous undo changes",
+    // Kept by the server; only for people who can edit the note.
+    when: (ctx) => one(ctx) && ctx.signedIn && !viewOnly(ctx.targets[0]) && ctx.targets[0].trashedAt === null,
+    run: (ctx) => ctx.app.history(ctx.targets[0].id),
   },
   {
     id: "note.copyLink",

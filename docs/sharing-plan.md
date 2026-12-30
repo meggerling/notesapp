@@ -445,7 +445,40 @@ Done, behind `LIVE_EDITING=1` like the rest of phase B (the server's `editSharin
   "can editors re-share" (§10 decision 6) stays owner-only; the iOS and Mac apps weren't checked
   (they don't open `#/join` links yet, §6.4, so people join on the web first).
 
-Next in phase B: version history, migrating existing notes, presence (avatars of who's in the note).
+## 9e. Phase B: version history, who's here, and what it takes to turn on
+
+Done, still behind `LIVE_EDITING=1`.
+
+- **Version history** (migration 7, `note_versions`; `NotesDB.keepVersion`), for every note, shared or not. An
+  earlier text is kept once per stretch of editing (10 minutes), sooner when someone else takes over
+  (2 minutes), and always before an AI tool's change, before more than half the note is removed, and before
+  a note's first conversion to Yjs. At most 100 per note, for 90 days.
+  - `GET /api/notes/:id/versions`, `GET …/versions/:version`, `POST …/versions/:version/restore`; owner and
+    editors only. Someone it's shared with sees only texts from after it was shared with them.
+  - Restoring merges into open editors like any other write, and keeps the text it replaced. Listing and
+    restoring first store the live document, which can be 10 seconds ahead of the stored text.
+  - In the app: ••• ▸ Version History… (also right-click, ⌘K and the Mac app's Note menu).
+- **Who's here:** a circle per person with the note open, in the colour of their cursor (`Presence.tsx`): in
+  the toolbar, or under it on a phone.
+- **Deploys don't lose typing:** the server stores open documents on SIGTERM. The container now runs Node
+  itself, not npm, so the signal reaches it.
+- **Cut off at once:** signing out a session, deleting the note, or deleting its owner's account closes the live
+  connections it covers. Deleting a note now also clears its Yjs state and history (the Yjs state used
+  to stay in the database).
+- **Schema version:** an editor removes what its schema doesn't know from a live document, for everyone.
+  Apps send `SCHEMA_VERSION` (packages/editor-schema) when connecting, and the server refuses ones that
+  don't fit; the note is then read-only with "Update ProperNotes". **Raise it whenever a node, mark or
+  attribute is added.**
+- **Removed while typing:** the rest of the sentence doesn't run single-key commands on the list.
+- **Tests:** `versions.test.ts` (including a real server stopped mid-typing), `collab.test.ts`, and
+  `apps/web/e2e/live.test.mjs`: two browsers on a real server, through typing at once, offline, restoring and removal.
+
+**Existing notes aren't converted in bulk.** A note is converted the first time it's opened for editing together
+(its text kept as a version first); other notes stay as they are, which also keeps their in-note sorting
+(decision 7).
+
+**To turn it on:** set `LIVE_EDITING=1` on the server. Once people have edited together, leave it on: devices keep
+live notes offline and send changes through `/collab`.
 
 ## 10. Decisions for you
 

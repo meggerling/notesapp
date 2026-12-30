@@ -4,6 +4,7 @@
 import * as Y from "yjs";
 import { htmlOf } from "./docHtml";
 import { db, type LocalNote } from "./db";
+import { SCHEMA_VERSION } from "@quill/editor-schema";
 import { settings } from "./settings";
 import { LiveDoc, type DocStore } from "./liveDoc";
 import { CONFLICT_SUFFIX, keepCopy } from "./conflicts";
@@ -31,7 +32,8 @@ export const mayHaveLocalDoc = (id: string) => (known ? known.has(id) : undefine
 /** Signing out removes every note's document. */
 export const forgetLocalDocIds = () => known?.clear();
 
-export const collabUrl = () => `${settings.get().serverUrl.replace(/\/$/, "").replace(/^http/, "ws")}/collab`;
+/** With this app's schema version: the server refuses one too old to edit live notes safely (collab.ts). */
+export const collabUrl = () => `${settings.get().serverUrl.replace(/\/$/, "").replace(/^http/, "ws")}/collab?schema=${SCHEMA_VERSION}`;
 
 // ---- one LiveDoc per note --------------------------------------------------------------
 

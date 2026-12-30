@@ -68,6 +68,13 @@ export const Pin = (p: SVGProps<SVGSVGElement>) => (
     <path d="M12 13v7" />
   </svg>
 );
+export const History = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M4 5v4h4" />
+    <path d="M4.6 9A8 8 0 1 1 4 13" />
+    <path d="M12 8v4.5l3 1.8" />
+  </svg>
+);
 export const Back = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <path d="m15 5-7 7 7 7" />

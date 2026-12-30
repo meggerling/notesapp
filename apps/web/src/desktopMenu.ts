@@ -140,6 +140,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "-",
       { submenu: "Lists", items: ["note.flagsFirst", "note.checkedLast", "-", "note.flagCount", "note.listOrder", "-", "note.listDefaults"] },
       "-",
+      "note.history",
       "note.copyLink",
       "note.copyMarkdown",
       "-",
@@ -269,7 +270,7 @@ export function noteMenuEntries(ctx = currentContext()): MenuEntry[] {
       ? [sep, { label: "Lists", enabled: true, submenu: [e("note.flagsFirst"), e("note.checkedLast"), sep, e("note.flagCount"), e("note.listOrder"), sep, e("note.listDefaults")] }]
       : []),
     sep,
-    ...(ctx.signedIn ? [e("note.copyLink")] : []),
+    ...(ctx.signedIn ? [e("note.history"), e("note.copyLink")] : []),
     e("note.copyMarkdown"),
     sep,
     e("note.trash"),

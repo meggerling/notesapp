@@ -37,13 +37,14 @@ import { CommandBar } from "./CommandBar";
 import { ShortcutsSheet } from "./ShortcutsSheet";
 import { SelectionSummary } from "./SelectionSummary";
 import { FolderMenuItems, NoteMenuItems, TagMenuItems, TemplateMenuItems, ViewMenuItems } from "./menus";
-import { bindAppKeys, currentContext, keysOf, places, run, setAppContext, type AppActions, type BarMode } from "./commands";
+import { bindAppKeys, currentContext, keysOf, places, run, setAppContext, swallowTyping, type AppActions, type BarMode } from "./commands";
 import { syncDesktopMenu } from "./desktopMenu";
 import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
 import { viewPrefs } from "./viewPrefs";
 import { Menu, MenuSeparator, Overlays, Tip, confirmDialog, toast, useKeyboardInset } from "./ui";
 import { MoveSheet } from "./MoveSheet";
 import { ListOptionsSheet } from "./ListOptionsSheet";
+import { HistorySheet } from "./HistorySheet";
 import { PaneResizer, usePaneWidths } from "./PaneResizer";
 import { SearchField } from "./SearchField";
 import { compileSearch, rememberSearch } from "./search";
@@ -135,6 +136,7 @@ export function App() {
   const [moving, setMoving] = useState<string[] | null>(null);
   /** The note whose List Options sheet is showing. */
   const [listOptionsOf, setListOptionsOf] = useState<string | null>(null);
+  const [historyOf, setHistoryOf] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const appRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
@@ -414,6 +416,7 @@ export function App() {
     if (selected) lastOpen.current = selected;
     const gone = lastOpen.current;
     if (selected || !gone || gone.id !== selectedId) return;
+    if (sharedWithMe(gone)) swallowTyping();
     const timer = setTimeout(() => {
       lastOpen.current = null;
       if (!isMobile()) setSelectedId(visibleRef.current[0]?.id ?? null);
@@ -749,6 +752,7 @@ export function App() {
       else setSelectedId(next ?? null);
     },
     listOptions: (id) => setListOptionsOf(id),
+    history: (id) => setHistoryOf(id),
     chooseFolder: (ids) => {
       // By touch, a sheet of folders; with a keyboard or mouse, the ⌘K bar lists them.
       if (isMobile() || byTouch()) setMoving(ids);
@@ -1148,6 +1152,9 @@ export function App() {
         />
       )}
       {moving && <MoveSheet notes={allNotes.filter((n) => moving.includes(n.id))} folders={placeList} onClose={() => setMoving(null)} />}
+      {historyOf && everyNote.some((n) => n.id === historyOf) && (
+        <HistorySheet note={everyNote.find((n) => n.id === historyOf)!} onClose={() => setHistoryOf(null)} />
+      )}
       {listOptionsOf && everyNote.some((n) => n.id === listOptionsOf) && (
         <ListOptionsSheet note={everyNote.find((n) => n.id === listOptionsOf)!} onClose={() => setListOptionsOf(null)} />
       )}

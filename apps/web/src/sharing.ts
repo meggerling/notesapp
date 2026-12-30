@@ -1,7 +1,7 @@
 // Sharing a note with other people: the server's /api/notes/:id/sharing routes.
 import type { NoteMember, NoteRole } from "@quill/shared";
 import { api } from "./api";
-import { db } from "./db";
+import { db, type LocalNote } from "./db";
 import { syncNow } from "./sync";
 
 export interface SharingInfo {
@@ -98,6 +98,30 @@ export async function acceptInvite(kind: LinkKind, token: string): Promise<strin
 }
 
 export const ROLE_LABEL: Record<NoteRole, string> = { owner: "Owner", editor: "Can edit", viewer: "Can view" };
+
+// ---- version history -----------------------------------------------------------------
+
+export interface NoteVersion {
+  id: number;
+  editorId: string | null;
+  /** Who wrote it (their name now), or null when their account is gone. */
+  editor: string | null;
+  /** The AI tool that wrote it, if one did. */
+  editedBy: LocalNote["editedBy"];
+  editedAt: number;
+}
+
+/** Uploads this device's changes first, so what's there now is what a restore replaces (and keeps). */
+export async function loadVersions(noteId: string): Promise<NoteVersion[]> {
+  await syncNow();
+  return (await api<{ versions: NoteVersion[] }>(`/api/notes/${noteId}/versions`)).versions;
+}
+export const loadVersion = async (noteId: string, id: number) => (await api<{ body: string }>(`/api/notes/${noteId}/versions/${id}`)).body;
+export async function restoreVersion(noteId: string, id: number) {
+  await syncNow();
+  await api(`/api/notes/${noteId}/versions/${id}/restore`, { method: "POST" });
+  await syncNow();
+}
 
 // ---- publish to web ------------------------------------------------------------------
 
