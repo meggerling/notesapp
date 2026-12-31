@@ -114,7 +114,15 @@ export function MenuSubmenu(props: { label: string; icon?: ReactNode; disabled?:
 }
 
 /** A setting that's on or off, e.g. Group by Date. Like a Mac menu, choosing it closes the menu. */
-export function MenuCheckboxItem(props: { checked: boolean; onChange: (checked: boolean) => void; children: ReactNode; disabled?: boolean; command?: string }) {
+export function MenuCheckboxItem(props: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  children: ReactNode;
+  disabled?: boolean;
+  command?: string;
+  /** An icon, where the items around it have one (so the labels line up). */
+  icon?: ReactNode;
+}) {
   return (
     <Base.CheckboxItem
       className="menu-item"
@@ -124,6 +132,7 @@ export function MenuCheckboxItem(props: { checked: boolean; onChange: (checked: 
       closeOnClick
       data-command={props.command}
     >
+      {props.icon}
       <span className="menu-label">{props.children}</span>
       <Base.CheckboxItemIndicator className="menu-check" keepMounted={false}>
         <I.Check width={16} height={16} />

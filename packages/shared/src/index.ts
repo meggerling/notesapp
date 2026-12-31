@@ -192,6 +192,8 @@ export interface SyncPullResponseV2 {
   notes: SharedNote[];
   /** This account's field definitions (each person's own, like folders). */
   fields?: FieldDef[];
+  /** The account's preferences, whole (they're small). Missing from older servers. */
+  prefs?: Prefs;
   cursor: number;
 }
 
@@ -394,3 +396,5 @@ export function noteStats(html: string): NoteStats {
 export function newId(): string {
   return globalThis.crypto.randomUUID();
 }
+import type { Prefs } from "./prefs";
+export { PREF_KEYS, cleanPrefs, isPrefKey, mergePrefs, parsePrefs, type PrefKey, type PrefValues, type Prefs } from "./prefs";

@@ -35,6 +35,16 @@ export interface ListRules {
   flags: FlagLooks;
   /** The note's text uses the whole width of its pane (wide tables, long lines), not a reading column. */
   fullWidth: boolean;
+  /**
+   * Visible to Claude & ChatGPT: assistants connected to the account can find, read and change the note.
+   * Off: the connector acts as if the note isn't there (the server enforces it, see mcp.ts).
+   */
+  assistants: boolean;
+  /**
+   * New Notes Start From: the id of the template a new note here copies; null: a blank note. Set in
+   * your defaults or on a folder (a note has no use for it).
+   */
+  template: string | null;
 }
 
 /**
@@ -51,7 +61,7 @@ export type FlagLooks = Partial<Record<Priority, FlagLook>>;
 /** A note's (or folder's) own rules: only the ones it changed. The rest follow the next layer out. */
 export type NoteListRules = Partial<ListRules>;
 
-export const BUILT_IN_LIST_RULES: ListRules = { flagsFirst: false, checkedLast: true, order: "manual", flagCount: MIN_FLAGS, flags: {}, fullWidth: false };
+export const BUILT_IN_LIST_RULES: ListRules = { flagsFirst: false, checkedLast: true, order: "manual", flagCount: MIN_FLAGS, flags: {}, fullWidth: false, assistants: true, template: null };
 
 export const MAX_FLAG_NAME = 40;
 export const isFlagColor = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
@@ -135,6 +145,9 @@ export function cleanListRules(v: unknown): NoteListRules | null {
   const flags = cleanFlagLooks(r.flags);
   if (flags) out.flags = flags;
   if (typeof r.fullWidth === "boolean") out.fullWidth = r.fullWidth;
+  if (typeof r.assistants === "boolean") out.assistants = r.assistants;
+  // null is a choice too: a folder that starts blank notes though your default is a template.
+  if (r.template === null || (typeof r.template === "string" && r.template && r.template.length <= 64)) out.template = r.template as string | null;
   return Object.keys(out).length ? out : null;
 }
 

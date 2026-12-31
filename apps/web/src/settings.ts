@@ -9,8 +9,11 @@ import {
   flagColours,
   flagName,
   noteListRules,
+  PREF_KEYS,
   type ListRules,
   type NoteListRules,
+  type PrefKey,
+  type Prefs,
 } from "@quill/shared";
 
 export interface Settings {
@@ -28,8 +31,8 @@ export interface Settings {
   /** User chose to use the app without an account (notes stay on this device). */
   localOnly: boolean;
   /**
-   * How lists keep their order in notes that haven't chosen for themselves (Settings ▸ Lists). Kept on
-   * this device for now (docs/settings-plan.md phase 2 makes it follow the account).
+   * Your defaults: how notes and their lists behave where a folder or note hasn't chosen for itself
+   * (Settings ▸ Lists & Notes). Follows the account, with the other PREF_KEYS (see prefs.ts in shared).
    */
   listDefaults: ListRules;
   /** Return in a flagged list item gives the new item the same flag (sub-items start plain either way). */
@@ -52,6 +55,10 @@ export interface Settings {
   settingsPane: string;
   /** iPhone: show a notification when a note changes on another device (it syncs either way). */
   changeAlerts: boolean;
+  /** When each preference that follows the account was last changed (here or on another device). */
+  prefTimes: Partial<Record<PrefKey, number>>;
+  /** The ones changed here that the account doesn't have yet. */
+  prefsDirty: PrefKey[];
 }
 
 export type Theme = "system" | "light" | "dark";
@@ -100,6 +107,8 @@ function read(): Settings {
     spellcheck: s.spellcheck ?? true,
     settingsPane: typeof s.settingsPane === "string" ? s.settingsPane : "",
     changeAlerts: !!s.changeAlerts,
+    prefTimes: s.prefTimes && typeof s.prefTimes === "object" ? s.prefTimes : {},
+    prefsDirty: Array.isArray(s.prefsDirty) ? s.prefsDirty.filter((k) => PREF_KEYS.includes(k)) : [],
   };
 }
 
@@ -108,6 +117,18 @@ let current = read();
 export const settings = {
   get: () => current,
   set(patch: Partial<Settings>) {
+    // A preference that follows the account, changed here: note when, so the later change wins.
+    const changed = PREF_KEYS.filter((k) => k in patch && JSON.stringify(patch[k]) !== JSON.stringify(current[k]));
+    if (changed.length && !("prefTimes" in patch)) {
+      const t = Date.now();
+      patch = {
+        ...patch,
+        prefTimes: { ...current.prefTimes, ...Object.fromEntries(changed.map((k) => [k, t])) },
+        prefsDirty: [...new Set([...current.prefsDirty, ...changed])],
+      };
+    }
+    // Another account: its preferences are the ones to follow, whatever was set here before.
+    if (patch.token && patch.userId && patch.userId !== current.userId && current.userId) patch = { ...patch, prefTimes: {}, prefsDirty: [] };
     current = { ...current, ...patch };
     try {
       localStorage.setItem(KEY, JSON.stringify(current));
@@ -119,6 +140,48 @@ export const settings = {
   subscribe(l: () => void) {
     listeners.add(l);
     return () => void listeners.delete(l);
+  },
+  /** The preferences to upload: the ones changed here since the account last had them. */
+  dirtyPrefs(): Prefs {
+    const out: Prefs = {};
+    for (const k of current.prefsDirty) {
+      const t = current.prefTimes[k] ?? Date.now();
+      if (k === "listDefaults") out.listDefaults = { v: cleanListRules(current.listDefaults) ?? {}, t };
+      else out[k] = { v: current[k], t };
+    }
+    return out;
+  },
+  /** After an upload of `sent`: they're no longer waiting, unless changed again meanwhile. */
+  prefsSent(sent: Prefs) {
+    const still = current.prefsDirty.filter((k) => sent[k]?.t !== current.prefTimes[k]);
+    if (still.length !== current.prefsDirty.length) settings.set({ prefsDirty: still, prefTimes: current.prefTimes });
+  },
+  /**
+   * The account's preferences, from a sync. Each one changed later than this device's copy is taken.
+   * One the account has never had goes up from here (the first device to sync after the update gives
+   * the account its settings).
+   */
+  takePrefs(remote: Prefs) {
+    const patch: Partial<Settings> = {};
+    const times = { ...current.prefTimes };
+    const dirty = new Set(current.prefsDirty);
+    for (const k of PREF_KEYS) {
+      const r = remote[k];
+      if (!r) {
+        if (!dirty.has(k)) {
+          dirty.add(k);
+          times[k] ??= Date.now();
+        }
+      } else if (r.t > (times[k] ?? 0)) {
+        if (k === "listDefaults") patch.listDefaults = noteListRules(BUILT_IN_LIST_RULES, r.v as NoteListRules);
+        else patch[k] = r.v as boolean;
+        times[k] = r.t;
+        dirty.delete(k);
+      }
+    }
+    const prefsDirty = [...dirty];
+    if (Object.keys(patch).length || JSON.stringify(times) !== JSON.stringify(current.prefTimes) || prefsDirty.length !== current.prefsDirty.length)
+      settings.set({ ...patch, prefTimes: times, prefsDirty });
   },
 };
 

@@ -24,7 +24,7 @@ import { noteFromTemplate } from "./templates";
 import { onAppLink } from "./capture";
 import { CHECKLIST_BODY, type AppLink } from "./captureText";
 import { syncNow, syncStatus } from "./sync";
-import { flagVars, setFolderLists, settings } from "./settings";
+import { flagVars, setFolderLists, settings, folderListsOf } from "./settings";
 import { consumeProviderResult, peekProviderResult } from "./account";
 import { isUnread, markSeen, seenStore } from "./seen";
 import { Editor, type Reveal } from "./Editor";
@@ -602,6 +602,14 @@ export function App() {
     const folderId = newNoteTarget();
     const withTags = startingTags();
     setQuery("");
+    // New Notes Start From (your defaults, or this folder's): a copy of that template. In a tag's view
+    // the note starts with the tag instead, so it shows where you made it.
+    const start = withTags.length ? null : templates.find((t) => t.id === noteListRules(settings.get().listDefaults, folderListsOf(folderId)).template);
+    if (start) {
+      const id = await noteFromTemplate(start, folderId);
+      if (dynamic) kept.current = { scope, id };
+      return select(id);
+    }
     const id = await createNote(folderId, withTags.length ? `<h1></h1><p>${withTags.map((t) => `#${escapeHtml(t)}`).join(" ")}</p>` : EMPTY_BODY);
     if (withTags.length) startedWithTags.add(id);
     if (dynamic) kept.current = { scope, id };

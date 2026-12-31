@@ -864,7 +864,15 @@ export function createApp({
   // stay on v1, which only ever sees notes the user owns.
   app.get("/api/v2/sync", requireSession, (req, res) => {
     const since = Number(req.query.since ?? 0) || 0;
-    res.json(db.pullV2(res.locals.userId, since));
+    res.json({ ...db.pullV2(res.locals.userId, since), prefs: db.getPrefs(res.locals.userId) });
+  });
+
+  // Preferences that follow the account: each is kept if it was changed later than the stored one.
+  app.get("/api/me/prefs", requireSession, (_req, res) => void res.json({ prefs: db.getPrefs(res.locals.userId) }));
+  app.post("/api/me/prefs", requireSession, (req, res) => {
+    const prefs = (req.body as { prefs?: unknown } | undefined)?.prefs;
+    if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) return void res.status(400).json({ error: "expected { prefs: {} }" });
+    res.json({ prefs: db.mergePrefs(res.locals.userId, prefs) });
   });
 
   app.post("/api/v2/sync", requireSession, (req, res) => {

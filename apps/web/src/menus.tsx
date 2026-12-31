@@ -210,14 +210,17 @@ export function NoteMenuItems({ inEditor = false, reminder }: { inEditor?: boole
       {ctx.targets.length === 1 && (
         <>
           <MenuSeparator />
-          {/* A phone has no room for a menu beside a menu: Note Settings… opens a sheet, with Full Width in it. */}
+          {/* A phone has no room for a menu beside a menu: Note Settings… opens a sheet, with Full Width and the rest in it. */}
           {isMobile() ? (
             <CommandItem id="note.listOptions" />
           ) : (
             <>
               <ListsSubmenu />
-              <MenuCheckboxItem command="note.fullWidth" checked={listRulesOf(ctx.targets[0]).fullWidth} onChange={() => run("note.fullWidth")}>
+              <MenuCheckboxItem icon={<I.Rows width={16} height={16} />} command="note.fullWidth" checked={listRulesOf(ctx.targets[0]).fullWidth} onChange={() => run("note.fullWidth")}>
                 Full Width
+              </MenuCheckboxItem>
+              <MenuCheckboxItem icon={<I.Spark width={16} height={16} />} command="note.assistants" checked={listRulesOf(ctx.targets[0]).assistants} onChange={() => run("note.assistants")}>
+                Visible to Claude &amp; ChatGPT
               </MenuCheckboxItem>
             </>
           )}

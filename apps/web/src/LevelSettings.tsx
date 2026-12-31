@@ -17,7 +17,9 @@ import {
   type ListRules,
   type NoteListRules,
 } from "@quill/shared";
-import type { LocalFolder, LocalNote } from "./db";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db, type LocalFolder, type LocalNote } from "./db";
+import { templateName } from "./templates";
 import { currentContext, keysOf } from "./commands";
 import { setListRules } from "./commands/app";
 import { setFolderLists } from "./actions";
@@ -42,6 +44,8 @@ export function describeOwn(own: NoteListRules): string {
   if (own.order !== undefined) parts.push(own.order === "manual" ? "in your order" : `sorted ${LIST_ORDER_NAMES[own.order]}`);
   if (own.flagCount !== undefined || own.flags) parts.push("its own flags");
   if (own.fullWidth !== undefined) parts.push(own.fullWidth ? "full width" : "reading column");
+  if (own.assistants !== undefined) parts.push(own.assistants ? "visible to assistants" : "hidden from assistants");
+  if (own.template !== undefined) parts.push(own.template ? "new notes from a template" : "new notes start blank");
   return parts.join(", ");
 }
 
@@ -126,6 +130,9 @@ export function LevelOptions({ level }: { level: Level }) {
   };
   const cmd = (id: string) => (isNote ? id : undefined);
   const last = flagColours(rules.flagCount).at(-1);
+  const templates = useLiveQuery(() => db.notes.filter((n) => !!n.template && !n.deleted && n.trashedAt === null).toArray(), [], [] as LocalNote[]);
+  // A template that's gone since: new notes start blank, as they do when it's used.
+  const template = templates.some((t) => t.id === rules.template) ? rules.template! : "";
 
   return (
     <div className={"opt-list" + (level.kind === "defaults" ? "" : " leveled")}>
@@ -171,6 +178,28 @@ export function LevelOptions({ level }: { level: Level }) {
       </div>
       <Row {...row("fullWidth", "Full Width", "A note's text uses the whole width of its pane, for wide tables and long lines.", "fullWidth")}>
         <Switch label="Full Width" checked={rules.fullWidth} onChange={(on) => void set({ fullWidth: on })} command={cmd("note.fullWidth")} />
+      </Row>
+      {!isNote && (
+        <Row {...row("template", "New Notes Start From", "A new note begins as a copy of this template. Make templates in Templates, in the sidebar.", "template")}>
+          <select className="keys-select opt-template" aria-label="New notes start from" value={template} onChange={(e) => void set({ template: e.target.value || null })}>
+            <option value="">Blank Note</option>
+            {templates.map((t) => (
+              <option key={t.id} value={t.id}>
+                {templateName(t)}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
+      <Row
+        {...row(
+          "assistants",
+          "Visible to Claude & ChatGPT",
+          "Assistants you've connected can find, read and change your notes. Off: to them, the notes aren't there.",
+          "assistants",
+        )}
+      >
+        <Switch label="Visible to Claude & ChatGPT" checked={rules.assistants} onChange={(on) => void set({ assistants: on })} command={cmd("note.assistants")} />
       </Row>
     </div>
   );

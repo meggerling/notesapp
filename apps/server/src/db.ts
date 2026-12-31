@@ -31,6 +31,10 @@ import {
   type SyncPushRequestV2,
   type SyncPushResponse,
   type SyncPushResponseV2,
+  type Prefs,
+  cleanPrefs,
+  mergePrefs,
+  parsePrefs,
   htmlToText,
   noteTags,
   noteTitle,
@@ -270,6 +274,8 @@ export class NotesDB {
     addColumn("notes", "fields", "TEXT");
     // A note's own list rules, where they differ from the owner's defaults (JSON; see listRules.ts).
     addColumn("notes", "list_rules", "TEXT");
+    // Preferences that follow the account (JSON: key → { v, t }; see prefs.ts in shared).
+    addColumn("users", "prefs", "TEXT");
     this.db.exec(`
       -- A verified address belongs to one account; unverified claims can overlap until one is verified.
       CREATE UNIQUE INDEX IF NOT EXISTS users_verified_email ON users(email) WHERE email_verified = 1;
@@ -574,6 +580,21 @@ export class NotesDB {
 
   setAppleRefreshToken(sub: string, refreshToken: string) {
     this.db.prepare("UPDATE apple_accounts SET refresh_token = ? WHERE sub = ?").run(refreshToken, sub);
+  }
+
+  /** The account's preferences (see prefs.ts in shared). */
+  getPrefs(userId: string): Prefs {
+    const r = this.db.prepare("SELECT prefs FROM users WHERE id = ?").get(userId) as { prefs: string | null } | undefined;
+    return parsePrefs(r?.prefs);
+  }
+
+  /** Takes each preference in `incoming` that was changed later than the stored one; returns them all. */
+  mergePrefs(userId: string, incoming: unknown): Prefs {
+    return this.tx(() => {
+      const merged = mergePrefs(this.getPrefs(userId), cleanPrefs(incoming));
+      this.db.prepare("UPDATE users SET prefs = ? WHERE id = ?").run(JSON.stringify(merged), userId);
+      return merged;
+    });
   }
 
   /** null (or blank) goes back to showing the username. */

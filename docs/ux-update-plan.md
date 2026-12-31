@@ -1,7 +1,7 @@
 # UX update: settings rebuilt, iPhone and Mac polish
 
 *Dec 31, 2026. Status: all six phases approved, in order. Phase 0 is up for review (PRs #48 and #49);
-phase 1 is built on `claude/settings-rebuild`. Follows [ux-plan.md](ux-plan.md) (phases 0–7 shipped) and
+phase 1 is built on `claude/settings-rebuild` (PR #50) and phase 2 on `claude/settings-sync`. Follows [ux-plan.md](ux-plan.md) (phases 0–7 shipped) and
 [settings-plan.md](settings-plan.md) (phase 1 shipped, folder level built but not landed).*
 
 ## Summary
@@ -171,6 +171,13 @@ Left out on purpose: tabs (the app is three panes; windows cover the need), a th
 Built in phase 1, beyond the table: Settings search, a Data pane (Work Offline, Export All Notes as Markdown
 in a .zip), and the list of folders and notes with their own settings (brought forward from phase 2, since it
 needed nothing from the server).
+
+Built in phase 2: the preferences that follow the account are your defaults (Lists & Notes), New Items Keep
+the Flag, Smart Punctuation and Check Spelling (`packages/shared/src/prefs.ts`); each is stored with the time
+it changed and the later change wins. They come down with every sync and go up from `POST /api/me/prefs`.
+Appearance and Keyboard stay with the device. Visible to Claude & ChatGPT is enforced in `apps/server/src/mcp.ts`:
+every read there goes through `seen`, which leaves out a note whose setting (its own, its folder's, your
+default) is off.
 
 Each phase ends shippable, with end-to-end tests in `apps/web/e2e` as before.
 
