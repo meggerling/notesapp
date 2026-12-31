@@ -143,9 +143,22 @@ function TagSubmenu() {
   );
 }
 
-/** What you can do to a note (or the selected notes): the editor's ••• button and right-click on a note. */
-export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
+/** The open note's reminder, for its menu on a phone: when it's due (if it's set), and how to change it. */
+export interface NoteReminder {
+  due: string | null;
+  onOpen: () => void;
+}
+
+/**
+ * What you can do to a note (or the selected notes): the editor's ••• button and right-click on a note.
+ * On a phone the editor's toolbar is only Back and this menu (☰), so it also shows the note's folder
+ * and its reminder, which have buttons of their own in the toolbar on a wider screen.
+ */
+export function NoteMenuItems({ inEditor = false, reminder }: { inEditor?: boolean; reminder?: NoteReminder }) {
   const ctx = currentContext();
+  const phone = inEditor && isMobile();
+  const here = phone && ctx.targets.length === 1 ? ctx.targets[0] : undefined;
+  const folder = here ? ctx.folders.find((f) => f.id === here.folderId) : undefined;
   // In the note's own ••• menu (not a right-click in the list): Find, and folding when it has sections.
   const sections = inEditor && !!ctx.editor && headings(ctx.editor.state.doc).some((h) => h.end > h.index + 1);
   const outline = inEditor && !!ctx.editor && foldableItems(ctx.editor.state.doc).length > 0;
@@ -171,7 +184,28 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
       )}
       <CommandItem id="note.pin" />
       {/* A phone has no room for a menu beside a menu: Move to… opens a sheet of folders. */}
-      {template ? null : isMobile() ? <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} /> : <MoveSubmenu />}
+      {template ? null : here ? (
+        <CommandItem
+          id="note.moveTo"
+          label="Folder"
+          icon={icon(I.FolderIcon)}
+          meta={
+            <span className="menu-folder">
+              <i className={"dot" + (folder ? "" : " hollow")} data-ink={folder ? folderInk(folder) : undefined} />
+              <span>{folder?.name ?? "Unfiled"}</span>
+            </span>
+          }
+        />
+      ) : isMobile() ? (
+        <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} />
+      ) : (
+        <MoveSubmenu />
+      )}
+      {phone && reminder && !template && (
+        <MenuItem icon={icon(I.Bell)} meta={reminder.due ?? undefined} onClick={reminder.onOpen}>
+          {reminder.due ? "Reminder" : "Add Reminder…"}
+        </MenuItem>
+      )}
       {!isMobile() && !template && <TagSubmenu />}
       {inEditor && !template && <CommandItem id="note.addField" />}
       <CommandItem id="note.duplicate" label={template ? "Duplicate Template" : undefined} />

@@ -199,6 +199,8 @@ function NoteEditor({
   const [moveMenu, setMoveMenu] = useState<DOMRect | null>(null);
   const [noteMenu, setNoteMenu] = useState<DOMRect | null>(null);
   const [reminderMenu, setReminderMenu] = useState<DOMRect | null>(null);
+  // What to open once the note's menu has closed (a menu opened from it, on a phone).
+  const afterNoteMenu = useRef<(() => void) | null>(null);
   const remindAt = note.remindAt ?? null;
   const now = useNow(30_000);
   const reminderSet = remindAt !== null && remindAt > now;
@@ -464,7 +466,8 @@ function NoteEditor({
             <button className="text-btn" onClick={() => run("note.restore")} data-command="note.restore">
               <I.Restore /> Recover
             </button>
-            <button className="text-btn danger" onClick={() => run("note.deleteForever")} data-command="note.deleteForever">
+            {/* On a phone it's in the menu (☰), which leaves room for the name to go back to. */}
+            <button className="text-btn danger desktop-only" onClick={() => run("note.deleteForever")} data-command="note.deleteForever">
               Delete
             </button>
             <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} />
@@ -476,7 +479,7 @@ function NoteEditor({
             <>
             <Tip label="Move to Folder" side="bottom">
               <button
-                className="move-btn"
+                className="move-btn desktop-only"
                 aria-haspopup="menu"
                 aria-expanded={!!moveMenu}
                 aria-label={`Folder: ${current?.name ?? "Unfiled"}. Move to another folder`}
@@ -491,7 +494,7 @@ function NoteEditor({
             </Tip>
             <Tip label={reminderSet ? `Reminder: ${reminderFmt.format(remindAt)}` : "Add Reminder"} side="bottom">
               <button
-                className={"icon-btn" + (reminderSet ? " active" : "")}
+                className={"icon-btn desktop-only" + (reminderSet ? " active" : "")}
                 onClick={(e) => setReminderMenu(e.currentTarget.getBoundingClientRect())}
                 aria-haspopup="menu"
                 aria-expanded={!!reminderMenu}
@@ -516,7 +519,7 @@ function NoteEditor({
             )}
             <Tip label={note.pinned ? "Unpin Note" : "Pin Note"} keys={keysOf("note.pin")} side="bottom">
               <button
-                className={"icon-btn" + (note.pinned ? " active" : "")}
+                className={"icon-btn desktop-only" + (note.pinned ? " active" : "")}
                 data-command="note.pin"
                 onClick={() => run("note.pin")}
                 aria-label={note.pinned ? "Unpin" : "Pin"}
@@ -526,7 +529,7 @@ function NoteEditor({
               </button>
             </Tip>
             <Tip label="Move to Trash" keys={keysOf("note.trash")} side="bottom">
-              <button className="icon-btn" onClick={() => run("note.trash")} aria-label="Move to Trash" data-command="note.trash">
+              <button className="icon-btn desktop-only" onClick={() => run("note.trash")} aria-label="Move to Trash" data-command="note.trash">
                 <I.Trash />
               </button>
             </Tip>
@@ -608,8 +611,25 @@ function NoteEditor({
         ))}
       {reminderMenu && <ReminderMenu noteId={note.id} remindAt={remindAt} anchor={reminderMenu} onClose={() => setReminderMenu(null)} />}
       {noteMenu && (
-        <Menu anchor={noteMenu} onClose={() => setNoteMenu(null)} label="Note options" width={248}>
-          <NoteMenuItems inEditor />
+        <Menu
+          anchor={noteMenu}
+          onClose={() => {
+            setNoteMenu(null);
+            afterNoteMenu.current?.();
+            afterNoteMenu.current = null;
+          }}
+          label="Note options"
+          // A phone's menu has the folder and reminder too, with what they are at the right.
+          width={isMobile() ? 272 : 248}
+        >
+          <NoteMenuItems
+            inEditor
+            reminder={{
+              due: reminderSet ? reminderFmt.format(remindAt) : null,
+              // Once this menu has gone, so the reminder's menu opens from the same button.
+              onOpen: () => (afterNoteMenu.current = () => setReminderMenu(noteMenu)),
+            }}
+          />
         </Menu>
       )}
       {moveMenu && (
@@ -636,18 +656,22 @@ function NoteEditor({
   );
 }
 
-/** The note's ••• menu: everything else you can do to it (Duplicate, Copy Link, Copy as Markdown…). */
+/**
+ * The note's ••• menu: everything else you can do to it (Duplicate, Copy Link, Copy as Markdown…).
+ * On a phone it's ☰, the toolbar's only button, and the menu has the folder, reminder, pin and trash too.
+ */
 function NoteMenuButton({ open, onOpen }: { open: boolean; onOpen: (anchor: DOMRect) => void }) {
   return (
     <Tip label="More" side="bottom">
       <button
-        className="icon-btn"
+        className="icon-btn note-menu-btn"
         aria-label="Note options"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={(e) => onOpen(e.currentTarget.getBoundingClientRect())}
       >
-        <I.More />
+        <I.More className="desktop-only" />
+        <I.Hamburger className="mobile-only" />
       </button>
     </Tip>
   );
