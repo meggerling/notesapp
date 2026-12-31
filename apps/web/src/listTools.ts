@@ -1,7 +1,7 @@
 /**
  * List tools for bulleted, numbered and checklist lists (docs/ux-plan.md §6.3):
  *  - Flags: red / yellow / green on any item (data-priority on the <li>). Each note decides how its lists keep
- *    order (docs/settings-plan.md): flagged items to the top (red, then yellow, then green), checked items to
+ *    order (docs/settings-plan.md): flagged items to the top (flag 1, then flag 2…), checked items to
  *    the bottom, and an order within those groups; your defaults in Settings stand in for what it doesn't say.
  *    A sort moves only the items that have to move, and plays as an animation (listMotion.ts).
  *  - Commands that act on every item the selection touches (flag, move, delete), Turn Into, and Check All,

@@ -255,6 +255,17 @@ export async function setFolderColor(id: string, color: FolderInk | null) {
   scheduleSync();
 }
 
+/** Sets a folder's list options for its notes (null: they follow your defaults). Returns how to undo it. */
+export async function setFolderLists(id: string, lists: NoteListRules | null): Promise<Undo> {
+  const before = (await db.folders.get(id))?.lists ?? null;
+  await db.folders.update(id, { lists: cleanListRules(lists), updatedAt: now(), dirty: 1 });
+  scheduleSync();
+  return async () => {
+    await db.folders.update(id, { lists: before, updatedAt: now(), dirty: 1 });
+    scheduleSync();
+  };
+}
+
 /** null goes back to a plain ink dot. */
 export async function setFolderIcon(id: string, icon: FolderIcon | null) {
   await db.folders.update(id, { icon, updatedAt: now(), dirty: 1 });

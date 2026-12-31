@@ -20,6 +20,11 @@ export interface Folder {
    * It holds no notes of its own. null or missing: an ordinary folder. Kept like `color`.
    */
   query?: string | null;
+  /**
+   * List options for the notes in it, where they differ from the owner's defaults (a note's own go over
+   * these; see listRules.ts). null: it follows the defaults. Missing (older clients): the stored ones stay.
+   */
+  lists?: NoteListRules | null;
   /** Client-side wall clock (ms) of the last edit. Used for last-writer-wins. */
   updatedAt: number;
   deleted: boolean;
@@ -247,7 +252,14 @@ export {
   LIST_ORDERS,
   LIST_ORDER_NAMES,
   PRIORITY_RANK,
+  cleanFlagLooks,
   cleanListRules,
+  colourName,
+  flagColor,
+  flagName,
+  isFlagColor,
+  MAX_FLAG_NAME,
+  mergeFlagLooks,
   compareItems,
   isFlagCount,
   isListOrder,
@@ -258,6 +270,8 @@ export {
   rulesForList,
   sortedIndices,
   type ListOrder,
+  type FlagLook,
+  type FlagLooks,
   type ListRules,
   type ListSort,
   type NoteListRules,

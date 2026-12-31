@@ -31,7 +31,7 @@ import {
   trashNote,
 } from "../actions";
 import { syncNow } from "../sync";
-import { FLAG_COUNTS, flagColourList, listRulesOf, settings } from "../settings";
+import { FLAG_COUNTS, folderListsOf, listRulesOf, settings } from "../settings";
 import { isMac } from "../platform";
 import { isMobile } from "../panes";
 import { lastUndo, remember, runUndo } from "../undo";
@@ -98,7 +98,8 @@ const listNote = (ctx: CommandContext) => (live(ctx) && one(ctx) ? ctx.targets[0
 function listRulesMessage(patch: Partial<ListRules>): string {
   if (patch.flagsFirst !== undefined) return patch.flagsFirst ? "Flagged items go to the top of this note's lists" : "Flagged items stay where you put them";
   if (patch.checkedLast !== undefined) return patch.checkedLast ? "Checked items go to the bottom of this note's checklists" : "Checked items stay where they are";
-  if (patch.flagCount) return `This note offers ${patch.flagCount} flag colours: ${flagColourList(patch.flagCount).toLowerCase()}`;
+  if (patch.flagCount) return `This note offers ${patch.flagCount} flags`;
+  if ("flags" in patch) return "This note's flags changed";
   if (patch.order) return patch.order === "manual" ? "This note's lists stay in your order" : `This note's lists are kept sorted ${LIST_ORDER_NAMES[patch.order]}`;
   return "This note's lists follow your defaults";
 }
@@ -107,10 +108,10 @@ function listRulesMessage(patch: Partial<ListRules>): string {
  * Changes the list rules of the targeted note (`patch`; null: back to your defaults). The open note's lists
  * sort to them at once (Editor.tsx); Undo puts the rules back, and the items too if nothing has changed since.
  */
-async function setListRules(ctx: CommandContext, patch: Partial<ListRules> | null) {
+export async function setListRules(ctx: CommandContext, patch: Partial<ListRules> | null) {
   const note = listNote(ctx);
   if (!note) return;
-  const defaults = settings.get().listDefaults;
+  const defaults = noteListRules(settings.get().listDefaults, folderListsOf(note.folderId));
   const before = noteListRules(defaults, note.lists);
   const lists = patch ? { ...note.lists, ...patch } : null;
   const after = noteListRules(defaults, lists);
@@ -296,7 +297,7 @@ export const appCommands: Command[] = [
   },
   {
     id: "note.flagCount",
-    title: "Flag Colours…",
+    title: "Number of Flags…",
     group: "Note",
     icon: I.Flag,
     keywords: "lists flags priority colours colors more blue purple gray grey",
@@ -305,13 +306,14 @@ export const appCommands: Command[] = [
     variants: (ctx) => {
       const note = listNote(ctx);
       const now = note ? listRulesOf(note).flagCount : null;
-      return FLAG_COUNTS.filter((n) => n !== now).map((n) => ({ arg: n, title: `Flag Colours: ${n}` }));
+      return FLAG_COUNTS.filter((n) => n !== now).map((n) => ({ arg: n, title: `Number of Flags: ${n}` }));
     },
     run: (ctx, arg) => (isFlagCount(arg) ? setListRules(ctx, { flagCount: arg }) : ctx.app.commandBar({ command: "note.flagCount" })),
   },
   {
     id: "note.listDefaults",
-    title: "Use My Defaults for Lists",
+    title: (ctx) => (folderListsOf(listNote(ctx)?.folderId) ? "Use the Folder's List Options" : "Use My Defaults for Lists"),
+    name: "Use My Defaults for Lists",
     group: "Note",
     keywords: "lists sort reset settings",
     when: (ctx) => !!listNote(ctx)?.lists,
@@ -322,7 +324,7 @@ export const appCommands: Command[] = [
     title: "List Options…",
     group: "Note",
     icon: I.Sort,
-    keywords: "lists sort flagged checked order settings",
+    keywords: "lists sort flagged checked order settings flags colours colors names customize",
     when: (ctx) => !!listNote(ctx),
     run: (ctx) => ctx.app.listOptions(listNote(ctx)!.id),
   },
@@ -632,6 +634,17 @@ export const appCommands: Command[] = [
     icon: I.Pencil,
     when: (ctx) => !!ctx.folder,
     run: (ctx) => ctx.app.renameFolder(),
+  },
+  {
+    id: "folder.listOptions",
+    title: (ctx) => `List Options for “${ctx.folder?.name}”…`,
+    name: "Folder List Options…",
+    group: "Folder",
+    icon: I.Sort,
+    keywords: "lists flags colours colors names sort checked order defaults folder",
+    // A Smart Folder holds no notes of its own.
+    when: (ctx) => !!ctx.folder && !ctx.folder.query,
+    run: (ctx) => ctx.app.folderListOptions(ctx.folder!.id),
   },
   {
     id: "folder.ink",

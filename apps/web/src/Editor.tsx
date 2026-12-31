@@ -11,7 +11,7 @@ import { ShareSheet } from "./ShareSheet";
 import { Presence, useOthers } from "./Presence";
 import Typography from "@tiptap/extension-typography";
 import type { Slice } from "@tiptap/pm/model";
-import { ASSISTANT_NAMES, LIST_ORDER_NAMES, PRIORITY_NAMES, folderInk, htmlToMarkdown, noteListRules, type ListRules } from "@quill/shared";
+import { ASSISTANT_NAMES, LIST_ORDER_NAMES, flagName, folderInk, htmlToMarkdown, type ListRules } from "@quill/shared";
 import { editedTogether, ownerName, sharedByMe, sharedWithMe, viewOnly, type LocalFolder, type LocalNote } from "./db";
 import { FieldsBar } from "./FieldsBar";
 import { useFields } from "./noteFields";
@@ -45,7 +45,7 @@ import { EditorKeys, currentItemType } from "./editorKeys";
 import { pickState, setPicks, togglePick, type PickState } from "./multiSelect";
 import { command, currentContext, isEnabled, keysOf, run, setActiveEditor } from "./commands";
 import { CommandButton, type ButtonState } from "./CommandButton";
-import { isNative, settings } from "./settings";
+import { flagVars, isNative, listRulesOf, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { Ring, statsOf } from "./NoteList";
 import { Menu, MenuGroup, MenuItem, MenuSeparator, Tip, confirmDialog, toast } from "./ui";
@@ -209,9 +209,10 @@ function NoteEditor({
   const [glow, setGlow] = useState<{ top: number; left: number; width: number; height: number; at: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [focusAtEnd] = useState(() => justCreated.delete(note.id));
-  // How this note's lists keep order: its own rules, then your defaults. Read by the list tools on every change.
-  const { listDefaults } = useSyncExternalStore(settings.subscribe, settings.get);
-  const rules = noteListRules(listDefaults, note.lists);
+  // How this note's lists keep order and what its flags look like: its own rules, then its folder's, then
+  // your defaults. Read by the list tools on every change.
+  useSyncExternalStore(settings.subscribe, settings.get);
+  const rules = listRulesOf(note);
   const rulesRef = useRef(rules);
   rulesRef.current = rules;
 
@@ -451,7 +452,7 @@ function NoteEditor({
   const current = folderOf(note.folderId);
 
   return (
-    <section className="editor-pane" onPointerMove={(e) => e.pointerType === "mouse" && setTyping(false)}>
+    <section className="editor-pane" style={flagVars(rules)} onPointerMove={(e) => e.pointerType === "mouse" && setTyping(false)}>
       <header className="toolbar">
         <button className="icon-btn mobile-only back" onClick={onBack} aria-label={`Back to ${backLabel}`}>
           <I.Back /> <span>{backLabel}</span>
@@ -940,9 +941,9 @@ function GroupMenu({
               key={p}
               className={`flag-swatch flag-${p}` + (shared === p ? " on" : "")}
               onClick={act(() => ch().setItemsPriority(shared === p ? null : p, items).run())}
-              aria-label={`${PRIORITY_NAMES[p]} flag on ${items.length} items`}
+              aria-label={`${flagName(editorRules(editor), p)} flag on ${items.length} items`}
               aria-pressed={shared === p}
-              title={withKeys(`${PRIORITY_NAMES[p]} flag`, keysOf(`list.flag.${p}`))}
+              title={withKeys(`${flagName(editorRules(editor), p)} flag`, keysOf(`list.flag.${p}`))}
             >
               <I.Flag width={16} height={16} />
             </button>
@@ -1173,10 +1174,10 @@ function ItemMenu({ editor, pos, anchor, rules, onClose }: MenuState & { editor:
             key={p}
             className={`flag-swatch flag-${p}` + (priority === p ? " on" : "")}
             onClick={act(() => ch().setItemPriority(priority === p ? null : p, pos).run())}
-            aria-label={`${PRIORITY_NAMES[p]} flag`}
+            aria-label={`${flagName(rules, p)} flag`}
             aria-pressed={priority === p}
             data-command={`list.flag.${p}`}
-            title={withKeys(`${PRIORITY_NAMES[p]} flag`, keysOf(`list.flag.${p}`))}
+            title={withKeys(`${flagName(rules, p)} flag`, keysOf(`list.flag.${p}`))}
           >
             <I.Flag width={16} height={16} />
           </button>

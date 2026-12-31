@@ -28,7 +28,7 @@ import {
 } from "../listTools";
 import { pickUpItem } from "../listHandle";
 import { openDuePicker } from "../dueDates";
-import { PRIORITIES, PRIORITY_NAMES, noteTitle } from "@quill/shared";
+import { PRIORITIES, PRIORITY_NAMES, flagName, noteTitle } from "@quill/shared";
 import {
   BLOCK_KINDS,
   BLOCK_KIND_NAMES,
@@ -116,7 +116,9 @@ function style(id: string, title: string, keys: string[], isActive: (e: Editor) 
 function flag(p: Priority, key: string): Command {
   return {
     id: `list.flag.${p}`,
-    title: `${PRIORITY_NAMES[p]} Flag`,
+    // Its name in the open note (yours, if you named it), else the built-in one.
+    title: (ctx) => `${ctx.editor ? flagName(editorRules(ctx.editor), p) : PRIORITY_NAMES[p]} Flag`,
+    name: `${PRIORITY_NAMES[p]} Flag`,
     group: "List",
     keys: [key],
     editor: true,

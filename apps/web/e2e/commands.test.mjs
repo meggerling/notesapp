@@ -74,6 +74,8 @@ async function openApp(options = {}) {
     await createNote(
       null,
       '<h1>Packing</h1><ul data-type="taskList"><li data-checked="false" data-type="taskItem"><p>Passport</p></li><li data-checked="false" data-type="taskItem"><p>Charger</p></li></ul>',
+      // All six flags, so the item menu shows a button for each.
+      { lists: { flagCount: 6 } },
     );
   });
   await page.reload();

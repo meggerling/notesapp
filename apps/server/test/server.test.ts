@@ -221,6 +221,20 @@ describe("sync", () => {
     assert.equal((await stored()).color, null, "unknown inks aren't stored");
   });
 
+  test("a folder's list options sync, devices from before them keep them, and junk is dropped", async () => {
+    const t = await signup("foldopts");
+    const id = crypto.randomUUID();
+    const folder = (over: object) => ({ id, name: "Work", updatedAt: 1000, deleted: false, ...over });
+    const sendFolder = (f: object) => post("/api/sync", { folders: [f], notes: [] }, t).then(json);
+    const stored = async () => (await pull(t)).folders.find((f: { id: string }) => f.id === id);
+    await sendFolder(folder({ lists: { flagCount: 5, flags: { red: { color: "#FF8800", name: "Today" }, pink: {} }, bogus: 1 } }));
+    assert.deepEqual((await stored()).lists, { flagCount: 5, flags: { red: { color: "#ff8800", name: "Today" } } });
+    await sendFolder(folder({ name: "Office", updatedAt: 2000 })); // an app from before folder options
+    assert.deepEqual((await stored()).lists, { flagCount: 5, flags: { red: { color: "#ff8800", name: "Today" } } });
+    await sendFolder(folder({ lists: null, updatedAt: 3000 }));
+    assert.equal((await stored()).lists, null);
+  });
+
   test("folder order and icons sync, devices from before them keep both, and assistants see the order", async () => {
     const t = await signup("rosa");
     const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];

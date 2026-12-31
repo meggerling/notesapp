@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { LIST_ORDERS, LIST_ORDER_NAMES, flagColours, isFlagCount, isListOrder } from "@quill/shared";
-import { FLAG_COUNTS, flagColourList, isNative, settings } from "./settings";
+import { BUILT_IN_LIST_RULES, LIST_ORDERS, LIST_ORDER_NAMES, isFlagCount, isListOrder } from "@quill/shared";
+import { FlagDots, FlagEditor } from "./FlagOptions";
+import { FLAG_COUNTS, flagList, isNative, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { Sheet, SheetHeader, confirmDialog } from "./ui";
 import { keysOf, run } from "./commands";
@@ -93,12 +94,12 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
       <section className="sheet-section">
         <h3>Lists</h3>
         <p className="muted">
-          For notes that haven't chosen for themselves. To change one note, use its ••• menu ▸ Lists.
+          For notes that haven't chosen for themselves. To change a folder's notes, use the folder's menu ▸ List Options; one note, its ••• menu ▸ Lists.
         </p>
         <label className="switch-row">
           <span>
             Flagged Items on Top
-            <small>Most urgent colour first (red, then yellow…), above the rest of each list.</small>
+            <small>Most urgent flag first, above the rest of each list.</small>
           </span>
           <input
             type="checkbox"
@@ -108,14 +109,14 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
         </label>
         <label className="switch-row">
           <span>
-            Flag Colours
+            Number of Flags
             <small>
-              <FlagDots count={s.listDefaults.flagCount} /> {flagColourList(s.listDefaults.flagCount)}.
+              <FlagDots rules={s.listDefaults} /> {flagList(s.listDefaults)}.
             </small>
           </span>
           <select
             className="keys-select"
-            aria-label="Flag colours"
+            aria-label="Number of flags"
             value={s.listDefaults.flagCount}
             onChange={(e) => {
               const n = Number(e.target.value);
@@ -124,11 +125,24 @@ export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSi
           >
             {FLAG_COUNTS.map((n) => (
               <option key={n} value={n}>
-                {n} Colours
+                {n} Flags
               </option>
             ))}
           </select>
         </label>
+        <div className="settings-flags">
+          <span className="settings-flags-label">
+            Flag Colours and Names
+            <small>Most urgent first. A folder or a note can change them for itself.</small>
+          </span>
+          <FlagEditor
+            outer={BUILT_IN_LIST_RULES}
+            own={s.listDefaults.flags}
+            count={s.listDefaults.flagCount}
+            outerName="the built-in one"
+            onChange={(flags) => settings.set({ listDefaults: { ...s.listDefaults, flags: flags ?? {} } })}
+          />
+        </div>
         <label className="switch-row">
           <span>
             Checked Items at Bottom
@@ -1037,13 +1051,3 @@ function QuickNoteSection() {
   );
 }
 
-/** The flag colours offered with `count` of them, as a row of small tabs. */
-export function FlagDots({ count }: { count: number }) {
-  return (
-    <span className="flag-dots" aria-hidden="true">
-      {flagColours(count).map((p) => (
-        <i key={p} data-flag={p} />
-      ))}
-    </span>
-  );
-}

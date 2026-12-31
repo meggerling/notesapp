@@ -5436,3 +5436,70 @@ li[data-armed] .row-act.move {
   margin: 8px 2px 0;
   font-size: 13px;
 }
+/* One row per flag: rank, colour well, name, ↺. */
+.flag-editor {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+.flag-edit-row {
+  display: grid;
+  grid-template-columns: 14px 34px 1fr 32px;
+  align-items: center;
+  gap: 8px;
+}
+.flag-rank {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.flag-well {
+  width: 34px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  cursor: pointer;
+}
+.flag-well::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.flag-well::-webkit-color-swatch {
+  border: 0;
+  border-radius: 5px;
+}
+.flag-well::-moz-color-swatch {
+  border: 0;
+  border-radius: 5px;
+}
+.flag-name {
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.flag-name::placeholder {
+  color: var(--muted);
+}
+.flag-reset:disabled {
+  opacity: 0.25;
+}
+/* Settings ▸ Lists: the flag rows under their label. */
+.settings-flags {
+  padding: 10px 0;
+}
+.settings-flags-label {
+  display: flex;
+  flex-direction: column;
+}
+.settings-flags-label small {
+  color: var(--muted);
+  font-size: 12.5px;
+}

@@ -18,7 +18,7 @@ import { BLOCK_KIND_NAMES, blockAtPos, cursorKind, deleteBlockAt, duplicateAt, k
 import { normalizeHref, noteIdOf, openLink, shortHref } from "./links";
 import { haptic } from "./haptics";
 import { TABLE_DELETES, TABLE_HEADERS, TABLE_ROWS, cursorInTable, hasHeaderColumn, hasHeaderRow, tableAt } from "./tables";
-import { PRIORITY_NAMES, dueLabel, dueLongLabel, parseDue } from "@quill/shared";
+import { flagName, dueLabel, dueLongLabel, parseDue } from "@quill/shared";
 import { editorRules, flagChoices, selectedItems, type Priority } from "./listTools";
 import { checklistItems, toggleChecked } from "./editorKeys";
 
@@ -574,7 +574,7 @@ export function SelectionToolbar({ editor, hidden }: { editor: TEditor; hidden?:
               className={`flag-swatch flag-${p}` + (list.flag === p ? " on" : "")}
               aria-pressed={list.flag === p}
               data-command={`list.flag.${p}`}
-              title={keysOf(`list.flag.${p}`) ? `${PRIORITY_NAMES[p]} flag (${keysOf(`list.flag.${p}`)})` : `${PRIORITY_NAMES[p]} flag`}
+              title={keysOf(`list.flag.${p}`) ? `${flagName(editorRules(editor), p)} flag (${keysOf(`list.flag.${p}`)})` : `${flagName(editorRules(editor), p)} flag`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => setFlag(list.flag === p ? null : p)}
             >

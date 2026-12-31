@@ -1,9 +1,9 @@
 import { useRef, useState, type ReactNode } from "react";
-import { PRIORITIES, PRIORITY_EMOJI, dueLabel, dueLongLabel, folderInk, noteSnippet, noteTitle, type Assistant } from "@quill/shared";
+import { PRIORITIES, PRIORITY_EMOJI, dueLabel, flagName, dueLongLabel, folderInk, noteSnippet, noteTitle, type Assistant } from "@quill/shared";
 import { ownerName, sharedByMe, sharedWithMe, type LocalField, type LocalFolder, type LocalNote } from "./db";
 import { Pill } from "./FieldsBar";
 import { isUnread } from "./seen";
-import { settings } from "./settings";
+import { flagVars, listRulesOf, settings } from "./settings";
 import { focusPane, nextRow } from "./panes";
 import { ContextMenu } from "./ui";
 import type { ViewPrefs } from "./viewPrefs";
@@ -444,8 +444,10 @@ function Facts(props: { n: LocalNote; showFolder: boolean; folders: LocalFolder[
   const s = statsOf(n);
   const folder = n.folderId ? folders.find((f) => f.id === n.folderId) : undefined;
   const tabs = PRIORITIES.flatMap((p) => Array.from({ length: s.flags[p] }, () => p)).slice(0, 6);
+  // Its flags as its note's rules draw and name them (its own, its folder's, your defaults).
+  const rules = tabs.length ? listRulesOf(n) : null;
   const flagText = PRIORITIES.filter((p) => s.flags[p])
-    .map((p) => `${s.flags[p]} ${p}`)
+    .map((p) => `${s.flags[p]} ${flagName(rules!, p)}`)
     .join(", ");
   const parts = [];
   // Only notes in a folder say which; Unfiled on every loose note would be noise.
@@ -477,7 +479,7 @@ function Facts(props: { n: LocalNote; showFolder: boolean; folders: LocalFolder[
   }
   if (tabs.length) {
     parts.push(
-      <span key="flags" className="ftabs" role="img" aria-label={`Flagged: ${flagText}`} title={`Flagged: ${flagText}`}>
+      <span key="flags" className="ftabs" role="img" aria-label={`Flagged: ${flagText}`} title={`Flagged: ${flagText}`} style={flagVars(rules!)}>
         {tabs.map((p, i) => (
           <i key={i} data-flag={p} />
         ))}
