@@ -2408,3 +2408,76 @@ test("a note in a window of its own, and settings followed from one window to an
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("on a phone: a tall sheet opens at half the screen, a drag up takes it to full height, and it swipes away", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const f = await finger(context, page);
+  await row(page, "Packing").click();
+  await settled(page);
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.locator('[role="menu"] [data-command="note.listOptions"]').click();
+  const sheet = page.locator('.sheet[aria-label="Note Settings"]');
+  await sheet.waitFor();
+  const top = async () => {
+    await page.waitForTimeout(500); // the sheet's own slide
+    return (await sheet.boundingBox()).y;
+  };
+  const expanded = () => sheet.evaluate((el) => el.hasAttribute("data-expanded"));
+  // Medium: its top edge is half way down, and its contents wait for the sheet to be full height.
+  const medium = await top();
+  assert.ok(Math.abs(medium - 422) < 12, `opens at half the screen (top at ${medium})`);
+  assert.equal(await expanded(), false);
+  assert.equal(await sheet.evaluate((el) => getComputedStyle(el).overflowY), "hidden", "nothing scrolls at half height");
+  // A drag up: full height, where it scrolls.
+  await f.drag([195, medium + 60], [195, medium - 300]);
+  const large = await top();
+  assert.ok(large < 80, `dragged up to full height (top at ${large})`);
+  assert.equal(await expanded(), true);
+  assert.equal(await sheet.evaluate((el) => getComputedStyle(el).overflowY), "auto", "it scrolls at full height");
+  // A slow drag down by the header brings it back to half; another puts it away.
+  await f.drag([195, large + 14], [195, large + 330], 16, 30);
+  assert.ok(Math.abs((await top()) - medium) < 12, "dragged back down to half");
+  await f.drag([195, medium + 14], [195, medium + 380], 16, 30);
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: the format bar follows the selection", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await row(page, "Ideas").click();
+  await settled(page);
+  const bar = page.locator(".capsule");
+  const first = (n) => bar.evaluate((el, n) => [...el.querySelectorAll(".cap-track > *")].filter((b) => b.getClientRects().length).slice(0, n).map((b) => b.getAttribute("data-command") ?? b.getAttribute("aria-label") ?? "|"), n);
+  // The cursor in a paragraph: the usual order.
+  await page.locator(".ProseMirror p", { hasText: "Write more." }).click();
+  assert.deepEqual(await first(3), ["format.panel", "format.bold", "format.italic"]);
+  assert.equal(await bar.getAttribute("data-lead"), null);
+  // Text selected: its styles and Link come first, and they work.
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.waitForSelector('.capsule[data-lead="text"]');
+  assert.deepEqual(await first(6), ["format.bold", "format.italic", "format.underline", "format.highlight", "format.link", "|"]);
+  await bar.locator('[data-command="format.highlight"]').tap();
+  assert.equal(await page.locator(".ProseMirror p mark").count(), 1, "highlighted from the bar");
+  await bar.locator('[data-command="format.link"]').tap();
+  await page.waitForSelector(".link-popover input");
+  await page.keyboard.press("Escape");
+  await context.close();
+
+  // In a list item: indent, outdent, flag and move come first.
+  const b = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await row(b.page, "Packing").click();
+  await settled(b.page);
+  await b.page.locator(".ProseMirror li p", { hasText: "Charger" }).click();
+  await b.page.waitForSelector('.capsule[data-lead="item"]');
+  const bar2 = b.page.locator(".capsule");
+  assert.deepEqual(
+    await bar2.evaluate((el) => [...el.querySelectorAll(".cap-track > *")].slice(0, 6).map((x) => x.getAttribute("data-command") ?? x.getAttribute("aria-label") ?? "|")),
+    ["list.outdent", "list.indent", "Flag item", "list.move.up", "list.move.down", "|"],
+  );
+  await bar2.locator('[data-command="list.indent"]').tap();
+  assert.equal(await b.page.locator(".ProseMirror li li", { hasText: "Charger" }).count(), 1, "indented from the bar");
+  assert.deepEqual([...errors, ...b.errors], []);
+  await b.context.close();
+});

@@ -1,3 +1,4 @@
+import { NodeSelection } from "@tiptap/pm/state";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EditorContent, getHTMLFromFragment, useEditor, useEditorState, type Editor as TEditor } from "@tiptap/react";
 import { Placeholder } from "@tiptap/extensions";
@@ -820,6 +821,9 @@ const CAPSULE = [
   "format.bold",
   "format.italic",
   "format.strike",
+  "format.underline",
+  "format.highlight",
+  "format.link",
   "list.bullets",
   "list.numbered",
   "list.checklist",
@@ -832,6 +836,8 @@ const CAPSULE = [
   "text.redo",
 ];
 
+const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
+
 function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: boolean; onFlagMenu: (m: MenuState) => void }) {
   const s = useEditorState({
     editor,
@@ -842,7 +848,16 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
         const c = command(id);
         buttons[id] = { on: c.checked?.(ctx), enabled: isEnabled(c, ctx) };
       }
-      return { buttons, priority: currentItemPriority(e.state), item: currentItemType(e.state), table: tableAt(e.state)?.pos ?? null };
+      const { selection } = e.state;
+      return {
+        buttons,
+        priority: currentItemPriority(e.state),
+        item: currentItemType(e.state),
+        table: tableAt(e.state)?.pos ?? null,
+        // Text is selected (not a picture or a whole table), outside a code block.
+        text: !selection.empty && !(selection instanceof NodeSelection) && !e.isActive("codeBlock"),
+        touch: !finePointer.matches,
+      };
     },
   });
   // On a phone the buttons can be wider than the screen: fade the edge that has more to scroll to.
@@ -861,77 +876,95 @@ function FormatCapsule({ editor, faded, onFlagMenu }: { editor: TEditor; faded: 
       el.removeEventListener("scroll", update);
       ro.disconnect();
     };
-  }, [s.item, s.priority === undefined]);
+  }, [s.item, s.priority === undefined, s.text]);
+  // On a touch screen the bar follows the selection: selected text brings its styles and Link to the
+  // front, and a list item its indent, flag and move buttons. Everything else is a scroll away.
+  const lead: "text" | "item" | null = s.touch ? (s.text ? "text" : s.item ? "item" : null) : null;
+  useEffect(() => {
+    track.current?.scrollTo({ left: 0 });
+  }, [lead]);
   const btn = (id: string, child: React.ReactNode, cls?: string) => (
-    <CommandButton id={id} state={s.buttons[id]} className={cls}>
+    <CommandButton key={id} id={id} state={s.buttons[id]} className={cls}>
       {child}
     </CommandButton>
   );
+  const sep = (key: string, cls = "") => <span key={key} className={"cap-sep" + (cls ? ` ${cls}` : "")} aria-hidden="true" />;
+  const aa = btn("format.panel", <span className="glyph aa">Aa</span>);
+  // Phones: a new note starts with a title, and ⇧⌘T works with a keyboard.
+  const headings = [btn("format.title", <span className="glyph serif">T</span>, "hide-narrow"), btn("format.heading", <span className="glyph serif sm">H</span>, "hide-narrow")];
+  const bold = btn("format.bold", <b className="glyph">B</b>);
+  const italic = btn("format.italic", <i className="glyph">I</i>);
+  const strike = btn("format.strike", <s className="glyph">S</s>, "hide-narrow");
+  const lists = [btn("list.bullets", <I.ListIcon />), btn("list.numbered", <I.NumberedList />), btn("list.checklist", <I.Checklist />)];
+  const flag = s.priority !== undefined && (
+    <Tip key="flag" label="Flag Item" keys={flagChoices(editorRules(editor)).map((p) => keysOf(`list.flag.${p}`)).join(" ")}>
+      <button
+        className={"cap-btn flag-btn" + (s.priority ? ` flag-${s.priority}` : "")}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          const pos = editor.state.selection.$from;
+          for (let d = pos.depth; d > 0; d--) {
+            if (["listItem", "taskItem"].includes(pos.node(d).type.name)) {
+              onFlagMenu({ pos: pos.before(d), anchor: e.currentTarget.getBoundingClientRect() });
+              return;
+            }
+          }
+        }}
+        aria-label="Flag item"
+        aria-haspopup="menu"
+      >
+        <I.Flag />
+      </button>
+    </Tip>
+  );
+  // In a table, its options (rows, columns, header); elsewhere, Insert Table.
+  const table =
+    s.table === null ? (
+      !s.item && btn("table.insert", <I.Table />, "hide-narrow")
+    ) : (
+      <Tip key="table" label="Table Options">
+        <button
+          className="cap-btn active"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => onFlagMenu({ pos: s.table!, anchor: e.currentTarget.getBoundingClientRect() })}
+          aria-label="Table options"
+          aria-haspopup="menu"
+        >
+          <I.Table />
+        </button>
+      </Tip>
+    );
+  const dents = [btn("list.outdent", <I.Outdent />), btn("list.indent", <I.Indent />)];
+  // Phones have no ⌃⌘↑/↓, and dragging is fiddly with the keyboard up.
+  const moves = [btn("list.move.up", <I.ArrowUp />, "touch-only"), btn("list.move.down", <I.ArrowDown />, "touch-only")];
+  // Phones and tablets have no ⌘Z; desktops do, and have Edit menus.
+  const undo = [sep("s-undo", "touch-only"), btn("text.undo", <I.Undo />, "touch-only"), btn("text.redo", <I.Redo />, "touch-only")];
+  const order =
+    lead === "text"
+      ? [
+          bold,
+          italic,
+          btn("format.underline", <u className="glyph">U</u>),
+          btn("format.highlight", <span className="glyph hl">H</span>),
+          btn("format.link", <I.Link />),
+          sep("s-lead"),
+          aa,
+          headings,
+          strike,
+          sep("s-lists"),
+          lists,
+          flag,
+          table,
+          s.item && [sep("s-item"), dents, moves],
+          undo,
+        ]
+      : lead === "item"
+        ? [dents, flag, moves, sep("s-lead"), aa, headings, bold, italic, strike, sep("s-lists"), lists, table, undo]
+        : [aa, headings, bold, italic, strike, sep("s-lists"), lists, flag, table, s.item && [sep("s-item"), dents, moves], undo];
   return (
-    <div className={"capsule" + (faded ? " faded" : "")} role="toolbar" aria-label="Formatting">
+    <div className={"capsule" + (faded ? " faded" : "")} role="toolbar" aria-label="Formatting" data-lead={lead ?? undefined}>
       <div ref={track} className={"cap-track" + (more.start ? " more-start" : "") + (more.end ? " more-end" : "")}>
-      {btn("format.panel", <span className="glyph aa">Aa</span>)}
-      {/* Phones: a new note starts with a title, and ⇧⌘T works with a keyboard. */}
-      {btn("format.title", <span className="glyph serif">T</span>, "hide-narrow")}
-      {btn("format.heading", <span className="glyph serif sm">H</span>, "hide-narrow")}
-      {btn("format.bold", <b className="glyph">B</b>)}
-      {btn("format.italic", <i className="glyph">I</i>)}
-      {btn("format.strike", <s className="glyph">S</s>, "hide-narrow")}
-      <span className="cap-sep" aria-hidden="true" />
-      {btn("list.bullets", <I.ListIcon />)}
-      {btn("list.numbered", <I.NumberedList />)}
-      {btn("list.checklist", <I.Checklist />)}
-      {s.priority !== undefined && (
-        <Tip label="Flag Item" keys={flagChoices(editorRules(editor)).map((p) => keysOf(`list.flag.${p}`)).join(" ")}>
-          <button
-            className={"cap-btn flag-btn" + (s.priority ? ` flag-${s.priority}` : "")}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              const pos = editor.state.selection.$from;
-              for (let d = pos.depth; d > 0; d--) {
-                if (["listItem", "taskItem"].includes(pos.node(d).type.name)) {
-                  onFlagMenu({ pos: pos.before(d), anchor: e.currentTarget.getBoundingClientRect() });
-                  return;
-                }
-              }
-            }}
-            aria-label="Flag item"
-            aria-haspopup="menu"
-          >
-            <I.Flag />
-          </button>
-        </Tip>
-      )}
-      {/* In a table, its options (rows, columns, header); elsewhere, Insert Table. */}
-      {s.table === null ? (
-        !s.item && btn("table.insert", <I.Table />, "hide-narrow")
-      ) : (
-        <Tip label="Table Options">
-          <button
-            className="cap-btn active"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => onFlagMenu({ pos: s.table!, anchor: e.currentTarget.getBoundingClientRect() })}
-            aria-label="Table options"
-            aria-haspopup="menu"
-          >
-            <I.Table />
-          </button>
-        </Tip>
-      )}
-      {s.item && (
-        <>
-          <span className="cap-sep" aria-hidden="true" />
-          {btn("list.outdent", <I.Outdent />)}
-          {btn("list.indent", <I.Indent />)}
-          {/* Phones have no ⌃⌘↑/↓, and dragging is fiddly with the keyboard up. */}
-          {btn("list.move.up", <I.ArrowUp />, "touch-only")}
-          {btn("list.move.down", <I.ArrowDown />, "touch-only")}
-        </>
-      )}
-      {/* Phones and tablets have no ⌘Z; desktops do, and have Edit menus. */}
-      <span className="cap-sep touch-only" aria-hidden="true" />
-      {btn("text.undo", <I.Undo />, "touch-only")}
-      {btn("text.redo", <I.Redo />, "touch-only")}
+        {order}
       </div>
     </div>
   );

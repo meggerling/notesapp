@@ -217,7 +217,7 @@ export function LevelSettingsSheet({ target, onClose }: { target: LevelTarget; o
     toast(`Notes in “${target.folder.name}” follow your defaults`, undo);
   };
   return (
-    <Sheet label={title} onClose={onClose} className="level-sheet">
+    <Sheet label={title} onClose={onClose} className="level-sheet" stops="medium">
       <SheetHeader title={title} />
       <p className="sheet-sub muted">
         {isNote

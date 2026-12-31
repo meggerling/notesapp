@@ -2126,6 +2126,22 @@ mark.hit {
   .sheet[data-ending-style] {
     transition-duration: calc(var(--drawer-swipe-strength, 1) * 400ms);
   }
+  /* Stops (medium and large): at medium the sheet sits lower, and a drag up takes it to full height
+     before anything in it scrolls. */
+  .sheet.stops {
+    transform: translateY(calc(var(--drawer-snap-point-offset, 0px) + var(--drawer-swipe-movement-y, 0px)));
+  }
+  .sheet.stops[data-starting-style],
+  .sheet.stops[data-ending-style] {
+    transform: translateY(100%);
+  }
+  .sheet.stops:not([data-expanded]) {
+    overflow-y: hidden;
+  }
+  /* What's behind stays dimmed at medium, and while the sheet is dragged between its stops. */
+  .sheet-backdrop.stops:not([data-starting-style]):not([data-ending-style]) {
+    opacity: max(0.6, calc(1 - var(--drawer-swipe-progress, 0)));
+  }
   .sheet-grabber {
     display: block;
     width: 36px;

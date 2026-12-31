@@ -11,7 +11,7 @@ import * as I from "./icons";
 
 export function MoveSheet({ notes, folders, onClose }: { notes: LocalNote[]; folders: LocalFolder[]; onClose: () => void }) {
   return (
-    <Sheet label="Move to Folder" onClose={onClose}>
+    <Sheet label="Move to Folder" onClose={onClose} stops="medium">
       <SheetHeader title="Move to Folder" />
       {notes.length > 0 && (
         <p className="sheet-sub muted">{notes.length === 1 ? `“${noteTitle(notes[0].body)}”` : `${notes.length} notes`}</p>
