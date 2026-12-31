@@ -45,7 +45,7 @@ import { Menu, MenuSeparator, Overlays, Tip, confirmDialog, toast, useKeyboardIn
 import { MoveSheet } from "./MoveSheet";
 import { isDark, onDarkChange } from "./appearance";
 import { LevelSettingsSheet, type LevelTarget } from "./LevelSettings";
-import { viewState } from "./viewState";
+import { soloNote, viewState } from "./viewState";
 import { HistorySheet } from "./HistorySheet";
 import { PaneResizer, usePaneWidths } from "./PaneResizer";
 import { SearchField } from "./SearchField";
@@ -216,12 +216,13 @@ export function App() {
   // Links from Claude/ChatGPT look like  https://server/#/note/<id>
   useEffect(() => {
     const open = () => {
-      const m = location.hash.match(/^#\/note\/([\w-]+)/);
+      // …and a note's own window is  #/window/<id>  (it keeps its address, so a reload is still that note).
+      const m = location.hash.match(/^#\/(note|window)\/([\w-]+)/);
       if (!m) return;
       setScope("all");
-      setSelectedId(m[1]);
+      setSelectedId(m[2]);
       setView("note");
-      history.replaceState(null, "", location.pathname);
+      if (m[1] === "note") history.replaceState(null, "", location.pathname);
     };
     open();
     window.addEventListener("hashchange", open);
@@ -873,6 +874,8 @@ export function App() {
   const ink = folder ? folderInk(folder) : undefined;
   const paneWidths = usePaneWidths();
   const { focus } = useSyncExternalStore(viewState.subscribe, viewState.get);
+  // A note's own window shows that note alone, for as long as the note is there to show.
+  const solo = !!soloNote && selectedId === soloNote;
 
   return (
     <div
@@ -881,7 +884,8 @@ export function App() {
       data-view={view}
       data-ink={ink}
       data-sidebar={sidebarHidden ? "hidden" : undefined}
-      data-focus={focus && selected && !multi ? "" : undefined}
+      data-focus={(focus || solo) && selected && !multi ? "" : undefined}
+      data-solo={solo ? "" : undefined}
       data-gallery={gallery ? (galleryOpen && selected && !multi ? "note" : "grid") : undefined}
       style={paneWidths}
     >
@@ -1160,12 +1164,23 @@ export function App() {
         />
       ) : (
         <section className="editor-pane empty">
+          <I.Compose className="empty-mark" aria-hidden="true" />
           <p className="muted">
             {visible.length ? "Pick a note" : "Nothing here yet"}
             <span className="hide-touch">
               {visible.length ? ", or press" : ". Press"} {newNoteKeys} to start one.
             </span>
           </p>
+          {scope !== "trash" && (
+            <p className="empty-actions hide-touch">
+              <button className="text-btn accent" onClick={() => run("note.new")}>
+                New Note
+              </button>
+              <button className="text-btn" onClick={() => run("app.commands")}>
+                All Commands <kbd>{keysOf("app.commands")}</kbd>
+              </button>
+            </p>
+          )}
         </section>
       )}
 

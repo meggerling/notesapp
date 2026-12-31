@@ -21,6 +21,7 @@ const VIA_COMMAND_BAR = {
   "app.goToNote": "clicking a note in the list is the mouse version",
   "nav.back": "the Mac app's Go menu; in a browser, the toolbar has no Back",
   "nav.forward": "the Mac app's Go menu; in a browser, the toolbar has no Forward",
+  "view.keepOnTop": "the Mac app's View menu and the toolbar of a note's own window; a browser can't keep a window on top",
 };
 /** Commands whose controls only show when signed in (the test runs signed out), and where they are. */
 const SIGNED_IN = {
@@ -2381,6 +2382,29 @@ test("first run: Meet ProperNotes, a folder of notes to try things in", async ()
     await welcome();
   });
   assert.equal(await page.evaluate(async () => (await import("/src/db.ts")).db.folders.count()), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a note in a window of its own, and settings followed from one window to another", async () => {
+  const { context, page, errors } = await openApp();
+  await row(page, "Ideas").click();
+  // The note's ••• menu ▸ Open in New Window: that note alone, with no way "back" to a list.
+  await page.locator(".editor-pane .note-menu-btn").click();
+  const [solo] = await Promise.all([context.waitForEvent("page"), page.getByRole("menuitem", { name: "Open in New Window" }).click()]);
+  await solo.locator(".app[data-solo] .ProseMirror h1").waitFor();
+  assert.equal(await solo.locator(".ProseMirror h1").textContent(), "Ideas");
+  assert.ok(!(await solo.locator(".list-pane").isVisible()) && !(await solo.locator(".focus-exit").isVisible()));
+  // A browser can't keep a window on top: no button for it.
+  assert.equal(await solo.locator(".keep-on-top").count(), 0);
+  // What's typed there is in the first window's note.
+  await solo.locator(".ProseMirror").click();
+  await solo.keyboard.press(`${mod}+ArrowDown`);
+  await solo.keyboard.type(" from the other window");
+  await page.locator(".editor-pane .ProseMirror", { hasText: "from the other window" }).waitFor();
+  // A setting changed in one window is the setting in the other (the Mac app's Settings window relies on it).
+  await solo.evaluate(async () => (await import("/src/settings.ts")).settings.set({ spellcheck: false }));
+  await page.waitForFunction(async () => (await import("/src/settings.ts")).settings.get().spellcheck === false);
   assert.deepEqual(errors, []);
   await context.close();
 });

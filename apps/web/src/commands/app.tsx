@@ -31,10 +31,10 @@ import {
   trashNote,
 } from "../actions";
 import { syncNow } from "../sync";
-import { FLAG_COUNTS, folderListsOf, listRulesOf, settings } from "../settings";
+import { FLAG_COUNTS, folderListsOf, listRulesOf, settings, isNative } from "../settings";
 import { isMac } from "../platform";
 import { isMobile } from "../panes";
-import { viewState } from "../viewState";
+import { soloNote, viewState } from "../viewState";
 import { lastUndo, remember, runUndo } from "../undo";
 import { SORT_NAMES, type SortBy } from "../viewPrefs";
 import { confirmDialog, toast } from "../ui";
@@ -325,6 +325,19 @@ export const appCommands: Command[] = [
     when: (ctx) => !!listNote(ctx),
     checked: (ctx) => !!listNote(ctx) && listRulesOf(listNote(ctx)).fullWidth,
     run: (ctx) => setListRules(ctx, { fullWidth: !listRulesOf(listNote(ctx)).fullWidth }),
+  },
+  {
+    id: "note.openWindow",
+    title: "Open in New Window",
+    group: "Note",
+    icon: I.Pages,
+    keywords: "separate window pop out float side by side",
+    when: (ctx) => !isMobile() && !isNative && !soloNote && ctx.targets.length === 1,
+    run: (ctx) => {
+      const id = ctx.targets[0].id;
+      if (window.quillDesktop?.openNote) window.quillDesktop.openNote(id);
+      else window.open(`${location.pathname}#/window/${id}`, "_blank", "popup,width=620,height=760");
+    },
   },
   {
     id: "note.info",
@@ -808,6 +821,16 @@ export const appCommands: Command[] = [
     run: () => viewState.toggleFocus(),
   },
   {
+    id: "view.keepOnTop",
+    title: "Keep on Top",
+    group: "View",
+    icon: I.Pin,
+    keywords: "always on top float window above pin",
+    when: () => !!window.quillDesktop?.keepOnTop,
+    checked: () => viewState.get().onTop,
+    run: () => void viewState.toggleOnTop(),
+  },
+  {
     id: "view.select",
     title: "Select Notes",
     group: "View",
@@ -939,7 +962,8 @@ export const appCommands: Command[] = [
     whileTyping: true,
     icon: I.Gear,
     keywords: "preferences options account",
-    run: (ctx) => ctx.app.openSettings(),
+    // The Mac app has a Settings window; elsewhere it's a sheet over the app.
+    run: (ctx) => (window.quillDesktop?.openSettings ? window.quillDesktop.openSettings() : ctx.app.openSettings()),
   },
 ];
 

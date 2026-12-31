@@ -238,6 +238,7 @@ export function NoteMenuItems({ inEditor = false, reminder }: { inEditor?: boole
       )}
       <MenuSeparator />
       <CommandItem id="note.info" />
+      {isEnabled(command("note.openWindow"), ctx) && <CommandItem id="note.openWindow" />}
       {isEnabled(command("note.history"), ctx) && <CommandItem id="note.history" />}
       {ctx.signedIn && <CommandItem id="note.copyLink" />}
       <CommandItem id="note.copyMarkdown" />

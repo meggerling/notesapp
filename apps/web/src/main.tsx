@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { QuickNote } from "./QuickNote";
+import { SettingsWindow } from "./SettingsWindow";
 import { UIProvider } from "./ui";
 import { App as CapApp } from "@capacitor/app";
 import { startSyncLoop, syncNow } from "./sync";
@@ -33,8 +34,14 @@ if (!isNative) void navigator.storage?.persist?.().catch(() => {});
 // The Mac app's Quick Note window (QuickNote.tsx): only its editor. Its note syncs when it's added; the
 // main window does the rest.
 const quickNote = location.hash === "#quick-note";
+// The Mac app's Settings window (SettingsWindow.tsx): only Settings. The other windows sync.
+const settingsPage = location.hash === "#settings";
+if (settingsPage) {
+  document.documentElement.dataset.page = "settings";
+  document.title = "Settings";
+}
 
-if (!quickNote) {
+if (!quickNote && !settingsPage) {
   void purgeOldTrash();
   startLiveDocs();
   startSyncLoop();
@@ -44,6 +51,6 @@ if (!quickNote) {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <UIProvider>{quickNote ? <QuickNote /> : <App />}</UIProvider>
+    <UIProvider>{quickNote ? <QuickNote /> : settingsPage ? <SettingsWindow /> : <App />}</UIProvider>
   </StrictMode>,
 );

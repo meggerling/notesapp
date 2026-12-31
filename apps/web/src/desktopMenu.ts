@@ -37,6 +37,10 @@ interface DesktopBridge {
   onCommand(cb: (msg: { id: string; arg?: unknown; byKey: boolean }) => void): () => void;
   /** Shows a native context menu at the pointer; resolves with what was chosen, once it closes. (Mac apps from Phase 6 on.) */
   popup?(entries: MenuEntry[]): Promise<{ id: string; arg?: unknown } | null>;
+  /** Opens a note in a window of its own; the Settings window; this window over other apps' windows. */
+  openNote?(id: string): void;
+  openSettings?(): void;
+  keepOnTop?: { get(): Promise<boolean>; set(on: boolean): Promise<boolean> };
   /** The Quick Note shortcut, for Settings (Mac apps from Phase 7d on). */
   quickNote?: {
     get(): Promise<QuickNoteKeys>;
@@ -143,6 +147,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "note.assistants",
       "-",
       "note.info",
+      "note.openWindow",
       "note.history",
       "note.copyLink",
       "note.copyMarkdown",
@@ -154,7 +159,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "trash.empty",
     ],
   },
-  { label: "View", items: ["view.list", "view.gallery", "-", "view.sidebar", "view.focus", "-", "view.sort", "view.groupByDate", "view.compact", "view.pinned"] },
+  { label: "View", items: ["view.list", "view.gallery", "-", "view.sidebar", "view.focus", "view.keepOnTop", "-", "view.sort", "view.groupByDate", "view.compact", "view.pinned"] },
   { label: "Go", items: ["nav.back", "nav.forward", "-", "go.scope"] },
   { label: "Help", items: ["app.shortcuts"] },
 ];

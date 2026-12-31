@@ -98,6 +98,58 @@ function loadPage(win, hash = "") {
   void win.loadURL(url);
 }
 
+// ---- A note in a window of its own, Keep on Top, and the Settings window ---------------------
+// (docs/ux-update-plan.md §4.) A note's window is the web app's #/window/<id> page: that note alone. Any
+// window can be kept over other apps' windows (View ▸ Keep on Top), for a note beside other work.
+function createNoteWindow(id) {
+  if (typeof id !== "string" || !/^[\w-]{1,80}$/.test(id)) return null;
+  const mac = process.platform === "darwin";
+  const win = new BrowserWindow({
+    width: 620,
+    height: 760,
+    minWidth: 380,
+    minHeight: 320,
+    title: "ProperNotes",
+    ...(mac ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 22 }, backgroundColor: "#fffdf8" } : { backgroundColor: "#fffdf8" }),
+    show: false,
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, preload: path.join(__dirname, "preload.cjs") },
+  });
+  win.once("ready-to-show", () => win.show());
+  loadPage(win, `#/window/${id}`);
+  return win;
+}
+ipcMain.on("quill:openNote", (_event, id) => void createNoteWindow(id));
+
+ipcMain.handle("quill:keepOnTop", (event) => !!BrowserWindow.fromWebContents(event.sender)?.isAlwaysOnTop());
+ipcMain.handle("quill:keepOnTop:set", (event, on) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win === quickNoteWindow) return false;
+  win.setAlwaysOnTop(!!on, "floating");
+  return win.isAlwaysOnTop();
+});
+
+// Settings is a window of its own (⌘,), as on a Mac: one of them, the web app's #settings page.
+let settingsWindow = null;
+function showSettings() {
+  if (settingsWindow) return settingsWindow.show();
+  const win = new BrowserWindow({
+    width: 860,
+    height: 640,
+    minWidth: 640,
+    minHeight: 420,
+    title: "Settings",
+    backgroundColor: "#fffdf8",
+    fullscreenable: false,
+    show: false,
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, preload: path.join(__dirname, "preload.cjs") },
+  });
+  win.once("ready-to-show", () => win.show());
+  win.on("closed", () => { if (settingsWindow === win) settingsWindow = null; });
+  loadPage(win, "#settings");
+  settingsWindow = win;
+}
+ipcMain.on("quill:settings", () => showSettings());
+
 // ---- Quick Note ----------------------------------------------------------------------------
 // A shortcut that works in any app (⌃⌥⌘N unless changed in Settings) opens a small window over everything,
 // to jot a note without leaving what you're doing (docs/ux-plan.md, Phase 7d). It's the web app's

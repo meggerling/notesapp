@@ -185,6 +185,12 @@ under Reduce Transparency, and Select mode for the note list (••• ▸ Sele
 and large stops for sheets (they already have a grabber and swipe away), the format bar that follows the
 selection, and the pass on a real iPhone.
 
+Built in phase 4 (`claude/mac-web-pass`): Note Info (⌥⌘I; outline, linked from, words and dates, a Settings
+tab), Focus Mode (⌘.), a note in a window of its own (the note's menu ▸ Open in New Window) with Keep on Top
+in the Mac app, Settings as a Mac window (⌘,), the Meet ProperNotes folder on first run, and a fuller empty
+state. Search needed nothing new: / goes to the search field from anywhere, typing in the list travels to a
+title, and recent searches were already under the field.
+
 Each phase ends shippable, with end-to-end tests in `apps/web/e2e` as before.
 
 ## 6. Decisions

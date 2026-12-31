@@ -4,9 +4,12 @@
  * device. On a phone the info panel is a sheet, so it doesn't stay open from one note to the next.
  */
 import { isMobile } from "./panes";
+import "./desktopMenu"; // (for window.quillDesktop's type)
 
 const KEY = "quill.info";
-let state = { info: !isMobile() && localStorage.getItem(KEY) === "1", focus: false };
+/** The id of the note this window is for, when it's a note's own window (#/window/<id>). */
+export const soloNote = /^#\/window\/([\w-]+)/.exec(location.hash)?.[1] ?? null;
+let state = { info: !isMobile() && !soloNote && localStorage.getItem(KEY) === "1", focus: false, onTop: false };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<typeof state>) => {
   state = { ...state, ...patch };
@@ -25,4 +28,9 @@ export const viewState = {
   },
   toggleInfo: () => viewState.setInfo(!state.info),
   toggleFocus: () => set({ focus: !state.focus }),
+  /** Keeps this window over other apps' windows (the Mac app). */
+  async toggleOnTop() {
+    const bridge = window.quillDesktop?.keepOnTop;
+    if (bridge) set({ onTop: await bridge.set(!state.onTop) });
+  },
 };

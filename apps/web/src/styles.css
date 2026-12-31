@@ -6303,3 +6303,64 @@ li[data-armed] .row-act.move {
     margin-right: auto;
   }
 }
+
+/* A note in a window of its own (#/window/<id>): the note alone, its toolbar always there. */
+@media (min-width: 0px) {
+  .app[data-solo] {
+    grid-template-columns: 1fr;
+  }
+  .app[data-solo] > :is(.sidebar, .list-pane) {
+    display: none;
+  }
+  .app[data-solo] .editor-pane > .toolbar {
+    opacity: 1;
+  }
+  .app[data-solo] .focus-exit,
+  .app[data-solo] .toolbar .back {
+    display: none !important;
+  }
+  .keep-on-top.active {
+    color: var(--accent);
+  }
+}
+/* The window's buttons (the Mac app) sit over the start of the toolbar. */
+html[data-titlebar="inset"] .app:is([data-solo], [data-focus]) .editor-pane > .toolbar {
+  padding-left: 84px;
+}
+
+/* The Mac app's Settings window: Settings fills it. */
+html[data-page="settings"] .sheet-backdrop {
+  background: var(--paper);
+}
+html[data-page="settings"] .sheet-viewport {
+  padding: 0;
+}
+html[data-page="settings"] .sheet.settings {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* No note open: a quiet mark, and the two ways to get going. */
+.editor-pane.empty {
+  flex-direction: column;
+  gap: 4px;
+}
+.empty-mark {
+  width: 34px;
+  height: 34px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  opacity: 0.55;
+}
+.empty-actions {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 0;
+}
+.empty-actions kbd {
+  margin-left: 6px;
+}

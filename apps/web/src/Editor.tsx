@@ -46,7 +46,7 @@ import { pickState, setPicks, togglePick, type PickState } from "./multiSelect";
 import { command, currentContext, isEnabled, keysOf, run, setActiveEditor } from "./commands";
 import { CommandButton, type ButtonState } from "./CommandButton";
 import { flagVars, isNative, listRulesOf, settings } from "./settings";
-import { viewState } from "./viewState";
+import { soloNote, viewState } from "./viewState";
 import { InfoPanel } from "./InfoPanel";
 import { ensureNotificationPermission } from "./notifications";
 import { Ring, statsOf } from "./NoteList";
@@ -167,7 +167,7 @@ function NoteEditor({
     useCallback((l: () => void) => liveNote?.onPendingChange(l) ?? (() => {}), [liveNote]),
     () => liveNote?.pending ?? false,
   );
-  const { info } = useSyncExternalStore(viewState.subscribe, viewState.get);
+  const { info, onTop } = useSyncExternalStore(viewState.subscribe, viewState.get);
   const trashed = note.trashedAt !== null;
   // Live, the server says what this connection may do (it reconnects if that changes).
   const [liveReadOnly, setLiveReadOnly] = useState(liveDoc?.authorizedScope === "readonly");
@@ -552,6 +552,13 @@ function NoteEditor({
             </Tip>
             <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} own={!!note.lists} />
           </div>
+        )}
+        {window.quillDesktop?.keepOnTop && soloNote && (
+          <Tip label={onTop ? "Don't Keep on Top" : "Keep on Top"} side="bottom">
+            <button className={"icon-btn keep-on-top" + (onTop ? " active" : "")} data-command="view.keepOnTop" onClick={() => run("view.keepOnTop")} aria-label="Keep on top" aria-pressed={onTop}>
+              <I.Pin />
+            </button>
+          </Tip>
         )}
         {/* Focus mode: the way back, since the other panes (and their buttons) are away. */}
         <button className="text-btn focus-exit" onClick={() => run("view.focus")} data-command="view.focus">
