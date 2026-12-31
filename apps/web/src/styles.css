@@ -1171,7 +1171,7 @@ mark.hit {
   display: flex;
   align-items: center;
   gap: 6px;
-  max-width: 720px;
+  max-width: var(--note-width, 720px);
   margin: 4px auto 14px;
   padding: 5px 12px;
   border-radius: var(--radius-full);
@@ -1191,7 +1191,7 @@ mark.hit {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 720px;
+  max-width: var(--note-width, 720px);
   margin: 4px auto 14px;
   padding: 5px 6px 5px 12px;
   border-radius: 10px;
@@ -1211,7 +1211,7 @@ mark.hit {
   flex: none;
 }
 .trash-banner {
-  max-width: 720px;
+  max-width: var(--note-width, 720px);
   margin: 4px auto 14px;
   text-align: center;
   font-size: 13px;
@@ -1221,12 +1221,14 @@ mark.hit {
   padding: 8px;
 }
 .note-editor {
-  max-width: 720px;
+  max-width: var(--note-width, 720px);
   margin: 0 auto;
 }
 .note-editor .tiptap {
   outline: none;
-  font-size: 16px;
+  /* Settings ▸ Appearance: text size and typeface (appearance.ts). Headings scale with the text. */
+  font-size: var(--note-size, 16px);
+  font-family: var(--note-font, inherit);
   line-height: 1.55;
   min-height: 55vh;
   caret-color: var(--accent);
@@ -1234,7 +1236,7 @@ mark.hit {
 .tiptap h1 {
   font-family: var(--serif);
   font-weight: 600;
-  font-size: 32px;
+  font-size: 2em;
   line-height: 1.15;
   margin: 8px 0 14px;
   letter-spacing: -0.015em;
@@ -1242,14 +1244,14 @@ mark.hit {
 .tiptap h2 {
   font-family: var(--serif);
   font-weight: 600;
-  font-size: 22px;
+  font-size: 1.375em;
   line-height: 1.25;
   margin: 22px 0 6px;
 }
 .tiptap h3 {
   font-family: var(--serif);
   font-weight: 600;
-  font-size: 18px;
+  font-size: 1.125em;
   margin: 18px 0 4px;
 }
 .tiptap p {
@@ -1289,7 +1291,7 @@ mark.hit {
   pointer-events: none;
 }
 .note-footer {
-  max-width: 720px;
+  max-width: var(--note-width, 720px);
   margin: 36px auto 0;
   padding-top: 10px;
   border-top: 1px solid var(--line);
@@ -4336,7 +4338,7 @@ li[data-armed] .row-act.move {
   display: flex;
   align-items: center;
   gap: 6px;
-  max-width: 720px;
+  max-width: var(--note-width, 720px);
   width: fit-content;
   margin: 4px auto 14px;
   padding: 5px 12px;
@@ -4678,7 +4680,7 @@ li[data-armed] .row-act.move {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  max-width: 720px;
+  max-width: var(--note-width, 720px);
   margin: 2px auto 12px;
 }
 .field-chip,
@@ -5520,4 +5522,345 @@ li[data-armed] .row-act.move {
 .settings-flags-label small {
   color: var(--muted);
   font-size: 12.5px;
+}
+
+/* ---------- Full Width (a note's setting; docs/ux-update-plan.md §2.3) ---------- */
+.editor-pane.full-width {
+  --note-width: none;
+}
+
+/* ---------- Settings: panes (docs/ux-update-plan.md §2.4) ---------- */
+/* Wide screens: the panes down the left, the open one beside them. */
+.sheet.settings {
+  width: min(860px, 100%);
+  height: min(660px, 90%);
+  padding: 0;
+  overflow: hidden;
+}
+.sheet.settings > .sheet-content {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  height: 100%;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 14px 10px;
+  background: var(--desk);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+.settings-nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+}
+.settings-nav-head h2,
+.settings-title h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 20px;
+}
+.settings-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+  color: var(--muted);
+}
+.settings-search:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.settings-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+}
+.settings-panes,
+.settings-found,
+.own-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.settings-pane-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  text-align: left;
+  color: var(--text);
+}
+.settings-pane-btn > span {
+  flex: 1;
+  min-width: 0;
+}
+.settings-pane-btn small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (hover: hover) {
+  .settings-pane-btn:hover {
+    background: var(--hover);
+  }
+}
+.settings-pane-btn[aria-current] {
+  background: var(--wash);
+  color: var(--accent);
+  font-weight: 600;
+}
+.settings-none {
+  padding: 8px;
+  font-size: 13px;
+}
+.settings-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 22px 22px;
+}
+.settings-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0 10px;
+  background: var(--surface);
+}
+.settings-title {
+  flex: 1;
+  min-width: 0;
+}
+.settings-title small {
+  display: block;
+  font-size: 12.5px;
+}
+.settings-body > .sheet-section:first-of-type {
+  border-top: 0;
+  padding-top: 2px;
+}
+/* A setting reached from the search field, for a moment. */
+.settings-body .found {
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 6px var(--wash);
+  background: var(--wash);
+}
+.segmented {
+  flex: none;
+}
+.segmented .flag-count {
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 13.5px;
+}
+/* Phones: the list of panes, then the pane you opened, full height. */
+@media (max-width: 767px) {
+  .sheet.settings {
+    height: calc(100% - env(safe-area-inset-top) - 10px);
+    display: flex;
+    flex-direction: column;
+  }
+  .sheet.settings > .sheet-content {
+    display: block;
+    flex: 1;
+    min-height: 0;
+  }
+  .settings-nav {
+    height: 100%;
+    padding: 8px 14px calc(20px + env(safe-area-inset-bottom));
+    background: none;
+    border-right: 0;
+  }
+  .settings.in-pane .settings-nav {
+    display: none;
+  }
+  .settings-nav-head h2 {
+    font-size: 24px;
+  }
+  .settings-search input {
+    font-size: 16px; /* no zoom on focus */
+    padding: 9px 0;
+  }
+  .settings-panes {
+    border-radius: var(--radius-xl);
+    background: var(--paper);
+    box-shadow: var(--shadow-1);
+  }
+  .settings-panes li + li {
+    border-top: 1px solid var(--line);
+  }
+  .settings-pane-btn {
+    min-height: 48px;
+    padding: 8px 12px;
+    font-size: 16px;
+    border-radius: 0;
+  }
+  .settings-pane-btn[aria-current] {
+    background: none;
+    color: var(--text);
+    font-weight: 400;
+  }
+  .settings-pane-value {
+    display: inline !important;
+    flex: none;
+    font-size: 15px !important;
+  }
+  .settings-pane-chev {
+    flex: none;
+    color: var(--muted);
+    transform: rotate(-90deg);
+  }
+  .settings-body {
+    height: 100%;
+    padding: 0 16px calc(20px + env(safe-area-inset-bottom));
+  }
+  .settings-head {
+    padding-top: 6px;
+  }
+  .settings-head .back {
+    margin-left: -8px;
+  }
+  .settings-head .back + .settings-title {
+    text-align: center;
+  }
+}
+
+/* ---------- Settings at three levels: your defaults, a folder, a note (LevelSettings.tsx) ---------- */
+.opt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+}
+.opt-text {
+  flex: 1;
+  min-width: 0;
+}
+.opt-label {
+  display: block;
+}
+.opt-text small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+/* A folder's or note's rows: a dot where it has its own value, and the way back under the name. */
+.opt-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.opt-row.changed .opt-dot,
+.opt-dot.on {
+  background: var(--accent);
+}
+.opt-dot.on {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.opt-back {
+  display: block;
+  padding: 0;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .opt-back:hover {
+    text-decoration: underline;
+  }
+}
+.opt-switch {
+  flex: none;
+  padding: 0;
+}
+.opt-row .flag-counts {
+  flex: none;
+  width: 168px;
+}
+.opt-row .flag-count {
+  min-height: 30px;
+}
+.opt-flags {
+  padding: 0 0 8px;
+}
+.opt-list.leveled .opt-flags {
+  padding-left: 17px;
+}
+.opt-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  min-height: 44px;
+}
+/* Settings ▸ Lists & Notes: the folders and notes with settings of their own. */
+.own-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.own-row + .own-row {
+  border-top: 1px solid var(--line);
+}
+.own-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+  text-align: left;
+  font-size: 14px;
+  border-radius: var(--radius-md);
+}
+.own-open small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+@media (hover: hover) {
+  .own-open:hover {
+    background: var(--hover);
+  }
+}
+/* The note's ••• wears a dot when the note has settings of its own. */
+.note-menu-btn.has-own {
+  position: relative;
+}
+.note-menu-btn.has-own::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--paper);
 }

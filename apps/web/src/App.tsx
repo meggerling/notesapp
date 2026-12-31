@@ -43,7 +43,8 @@ import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
 import { viewPrefs } from "./viewPrefs";
 import { Menu, MenuSeparator, Overlays, Tip, confirmDialog, toast, useKeyboardInset } from "./ui";
 import { MoveSheet } from "./MoveSheet";
-import { ListOptionsSheet, type ListOptionsTarget } from "./ListOptionsSheet";
+import { isDark, onDarkChange } from "./appearance";
+import { LevelSettingsSheet, type LevelTarget } from "./LevelSettings";
 import { HistorySheet } from "./HistorySheet";
 import { PaneResizer, usePaneWidths } from "./PaneResizer";
 import { SearchField } from "./SearchField";
@@ -92,11 +93,6 @@ const quoteName = (name: string) => (/\s/.test(name) ? `"${name}"` : name);
 type View = "folders" | "list" | "note";
 
 const SIDEBAR_KEY = "quill.sidebarHidden";
-const darkMode = window.matchMedia("(prefers-color-scheme: dark)");
-const onDarkModeChange = (fn: () => void) => {
-  darkMode.addEventListener("change", fn);
-  return () => darkMode.removeEventListener("change", fn);
-};
 const byTitle = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 export function App() {
@@ -142,7 +138,7 @@ export function App() {
   const listScrollRef = useRef<HTMLDivElement>(null);
   const largeTitleRef = useRef<HTMLDivElement>(null);
   const pullRef = useRef<HTMLDivElement>(null);
-  const dark = useSyncExternalStore(onDarkModeChange, () => darkMode.matches);
+  const dark = useSyncExternalStore(onDarkChange, isDark);
   const account = useSyncExternalStore(settings.subscribe, settings.get);
   // Just the one fact this needs: the whole state changes twice a sync, and re-rendering everything
   // that often made the note list stutter while scrolling.
@@ -182,7 +178,7 @@ export function App() {
   }, [defaultFlags]);
   const folder = isFolder(scope) ? folders.find((f) => f.id === scope) : undefined;
   // The List Options sheet's note or folder, as it is now (gone: no sheet).
-  const listOptionsTarget = useMemo((): ListOptionsTarget | null => {
+  const listOptionsTarget = useMemo((): LevelTarget | null => {
     if (!listOptionsOf) return null;
     if (listOptionsOf.kind === "folder") {
       const f = folders.find((x) => x.id === listOptionsOf.id);
@@ -1178,7 +1174,7 @@ export function App() {
       {historyOf && everyNote.some((n) => n.id === historyOf) && (
         <HistorySheet note={everyNote.find((n) => n.id === historyOf)!} onClose={() => setHistoryOf(null)} />
       )}
-      {listOptionsTarget && <ListOptionsSheet target={listOptionsTarget} onClose={() => setListOptionsOf(null)} />}
+      {listOptionsTarget && <LevelSettingsSheet target={listOptionsTarget} onClose={() => setListOptionsOf(null)} />}
       <ShortcutsSheet open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       {showSettings && (
         <SettingsSheet
@@ -1187,6 +1183,7 @@ export function App() {
             setShowSettings(false);
             setShowAuth(true);
           }}
+          onOpenLevel={(kind, id) => setListOptionsOf({ kind, id })}
         />
       )}
       {(mustChoose || (showAuth && !account.token)) && (

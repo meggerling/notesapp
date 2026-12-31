@@ -12,6 +12,9 @@ import { startLiveDocs } from "./live";
 import { startQuickCapture } from "./capture";
 import "./ui/tokens.css";
 import "./styles.css";
+import { startAppearance } from "./appearance";
+
+startAppearance();
 
 if (isNative) {
   document.documentElement.classList.add("native");

@@ -36,9 +36,29 @@ export interface Settings {
   carryFlags: boolean;
   /** Letter keys (N, /, ?, G then E…) work as shortcuts when you aren't typing. */
   singleKeys: boolean;
+  /** Paper, Midnight, or whichever the system is using. This device. */
+  theme: Theme;
+  /** The size of a note's text, in px. This device. */
+  textSize: number;
+  /** The typeface of a note's text (titles stay in the serif). This device. */
+  noteFont: NoteFont;
+  /** How wide a note's text column is, where the note isn't Full Width. This device. */
+  lineWidth: LineWidth;
+  /** Curly quotes, — and … as you type. */
+  smartPunctuation: boolean;
+  /** Underline misspelled words in notes. */
+  spellcheck: boolean;
+  /** The Settings pane last open, to open there again. */
+  settingsPane: string;
   /** iPhone: show a notification when a note changes on another device (it syncs either way). */
   changeAlerts: boolean;
 }
+
+export type Theme = "system" | "light" | "dark";
+export type NoteFont = "sans" | "serif" | "mono";
+export type LineWidth = "narrow" | "medium" | "wide";
+export const TEXT_SIZES: readonly number[] = [14, 15, 16, 17, 18, 20];
+const oneOf = <T extends string>(v: unknown, all: readonly T[], or: T): T => (all.includes(v as T) ? (v as T) : or);
 
 const KEY = "quill.settings";
 const listeners = new Set<() => void>();
@@ -72,6 +92,13 @@ function read(): Settings {
     ),
     carryFlags: s.carryFlags ?? true,
     singleKeys: s.singleKeys ?? true,
+    theme: oneOf(s.theme, ["system", "light", "dark"], "system"),
+    textSize: TEXT_SIZES.includes(s.textSize as number) ? (s.textSize as number) : 16,
+    noteFont: oneOf(s.noteFont, ["sans", "serif", "mono"], "sans"),
+    lineWidth: oneOf(s.lineWidth, ["narrow", "medium", "wide"], "medium"),
+    smartPunctuation: s.smartPunctuation ?? true,
+    spellcheck: s.spellcheck ?? true,
+    settingsPane: typeof s.settingsPane === "string" ? s.settingsPane : "",
     changeAlerts: !!s.changeAlerts,
   };
 }

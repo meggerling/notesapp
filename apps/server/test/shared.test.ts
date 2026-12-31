@@ -300,8 +300,8 @@ test("renaming and removing a tag changes whole tags only", () => {
 });
 
 test("list rules: a note's own over your defaults, and a list's own Keep Sorted over the note's", () => {
-  assert.deepEqual(BUILT_IN_LIST_RULES, { flagsFirst: false, checkedLast: true, order: "manual", flagCount: 3, flags: {} }, "nothing moves but checked items; three flag colours");
-  const defaults = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3, flags: {} };
+  assert.deepEqual(BUILT_IN_LIST_RULES, { flagsFirst: false, checkedLast: true, order: "manual", flagCount: 3, flags: {}, fullWidth: false }, "nothing moves but checked items; three flag colours");
+  const defaults = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3, flags: {}, fullWidth: false };
   assert.deepEqual(noteListRules(defaults, null), defaults);
   assert.deepEqual(noteListRules(defaults, { flagsFirst: true }), { ...defaults, flagsFirst: true });
   assert.deepEqual(noteListRules(defaults, { flagCount: 5 }), { ...defaults, flagCount: 5 }, "a note can offer more colours than your default");
@@ -327,7 +327,7 @@ test("sorting a list: flags first only when asked, checked last when asked, then
   const item = (text: string, priority: string | null = null, checked = false, created = 0) => ({ text, priority, checked, created, updated: 0 });
   const items = [item("Milk"), item("Bread", "yellow"), item("Apples", null, true), item("Coffee", "red"), item("Eggs")];
   const names = (rules: Parameters<typeof sortedIndices>[1]) => sortedIndices(items, rules).map((i) => items[i].text);
-  const base = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3, flags: {} };
+  const base = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3, flags: {}, fullWidth: false };
   assert.deepEqual(names(base), ["Milk", "Bread", "Coffee", "Eggs", "Apples"], "flags stay put; the checked item sinks");
   assert.deepEqual(names({ ...base, flagsFirst: true }), ["Coffee", "Bread", "Milk", "Eggs", "Apples"]);
   assert.deepEqual(names({ ...base, checkedLast: false }), ["Milk", "Bread", "Apples", "Coffee", "Eggs"], "nothing moves");

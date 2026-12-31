@@ -25,11 +25,11 @@ export function FlagDots({ rules }: { rules: ListRules }) {
 }
 
 /** 3 · 4 · 5 · 6: how many flags to offer. */
-export function FlagCountPicker({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+export function FlagCountPicker({ value, onChange, command }: { value: number; onChange: (n: number) => void; command?: string }) {
   return (
     <div className="flag-counts" role="radiogroup" aria-label="Number of flags">
       {FLAG_COUNTS.map((n) => (
-        <button key={n} type="button" className="flag-count" role="radio" aria-checked={value === n} onClick={() => onChange(n)}>
+        <button key={n} type="button" className="flag-count" role="radio" aria-checked={value === n} data-command={command} onClick={() => onChange(n)}>
           {n}
         </button>
       ))}

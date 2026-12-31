@@ -331,6 +331,7 @@ async function tourDesktop(page, seen) {
 
   // Settings (a sheet, which opens a moment after it's asked for).
   await page.locator('[data-command="app.settings"]').click();
+  await page.locator(".settings-pane-btn", { hasText: "Keyboard" }).click();
   await page.waitForSelector('.sheet [data-command="app.shortcuts"]');
   await collect(page, seen);
   await page.keyboard.press("Escape");
@@ -343,12 +344,12 @@ async function tourPhone(page, seen) {
   await settled(page);
   await page.locator(".ProseMirror li p", { hasText: "Passport" }).click();
   await collect(page, seen); // the format bar's Undo and Redo, for touch screens
-  // The note's ••• menu has no room for a submenu: List Options… opens a sheet.
+  // The note's ••• menu has no room for a submenu: Note Settings… opens a sheet.
   await page.keyboard.press("Escape");
   await openMenu(page, page.getByRole("button", { name: "Note options" }));
   await collect(page, seen);
   await page.locator('[role="menu"] [data-command="note.listOptions"]').click();
-  await page.waitForSelector('.sheet[aria-label="List Options"]');
+  await page.waitForSelector('.sheet[aria-label="Note Settings"]');
   await collect(page, seen);
 }
 
@@ -683,9 +684,10 @@ test("a note's list options: flags stay put unless the note asks, Undo, and your
   await page.keyboard.press(`${mod}+Alt+2`);
   assert.deepEqual(await names(page), ["Bank", "Post office", "Pharmacy"]);
 
-  // Settings ▸ Lists ▸ Flagged Items on Top is the default for notes that haven't chosen: this one sorts.
+  // Settings ▸ Lists & Notes ▸ Flagged Items on Top is the default for notes that haven't chosen: this one sorts.
   await page.locator('[data-command="app.settings"]').click();
-  await page.locator(".sheet .switch-row", { hasText: "Flagged Items on Top" }).locator("input").check();
+  await page.locator(".settings-pane-btn", { hasText: "Lists & Notes" }).click();
+  await page.locator(".sheet .opt-row", { hasText: "Flagged Items on Top" }).locator("input").check();
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => !document.querySelector(".sheet"));
   await namesAre(["Pharmacy", "Bank", "Post office"]);
@@ -698,7 +700,7 @@ test("a note's list options: flags stay put unless the note asks, Undo, and your
   // Use My Defaults: back to them (flags on top now, checked at the bottom, in your order).
   await lists();
   await page.locator('[role="menu"] [data-command="note.listDefaults"]').click();
-  await toast("follow your defaults").waitFor();
+  await toast("follows your defaults").waitFor();
   assert.equal(await stored("Groceries"), null);
   await namesAre(["Eggs", "Bread", "Milk", "Apples"], "flagged on top, the checked item sinks");
 
@@ -2122,4 +2124,116 @@ test("an open note that goes away in a sync doesn't leave a phone on an empty sc
   await wide.page.waitForFunction(() => ["Pancakes", "Ideas", "Packing"].includes(document.querySelector(".editor-pane .ProseMirror h1")?.textContent));
   assert.deepEqual(wide.errors, []);
   await wide.context.close();
+});
+
+test("settings: panes and search, the theme, and a note's own settings row by row", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, `<h1>Wide table</h1><p>Some text</p>`);
+  });
+  const stored = () =>
+    page.evaluate(async () => {
+      const { db } = await import("/src/db.ts");
+      return (await db.notes.toArray()).find((n) => n.body.startsWith("<h1>Wide table"))?.lists ?? null;
+    });
+  const closed = () => page.waitForFunction(() => !document.querySelector(".sheet"));
+  await row(page, "Wide table").click();
+
+  // Settings opens on Account the first time; the panes are down the side, each saying what it follows.
+  await page.locator('[data-command="app.settings"]').click();
+  await page.waitForSelector(".sheet.settings");
+  assert.equal(await page.locator(".settings-title h2").textContent(), "Account");
+
+  // Search finds a setting by another word for it, and opens its pane.
+  await page.getByRole("searchbox", { name: "Search settings" }).fill("dark");
+  await page.locator(".settings-found .settings-pane-btn", { hasText: "Theme" }).click();
+  assert.equal(await page.locator(".settings-title h2").textContent(), "Appearance");
+
+  // Midnight and Paper hold whatever the device says; System follows it again.
+  const paper = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--paper").trim());
+  const light = await paper();
+  await page.getByRole("radio", { name: "Midnight" }).click();
+  await page.waitForFunction((l) => getComputedStyle(document.documentElement).getPropertyValue("--paper").trim() !== l, light);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+  await page.getByRole("radio", { name: "Paper" }).click();
+  await page.waitForFunction((l) => getComputedStyle(document.documentElement).getPropertyValue("--paper").trim() === l, light);
+  await page.getByRole("radio", { name: "System" }).click();
+
+  // Text size reaches the note.
+  await page.locator('[data-setting="textSize"] select').selectOption("18");
+  assert.equal(await page.locator(".editor-pane .ProseMirror").evaluate((el) => getComputedStyle(el).fontSize), "18px");
+  await page.locator('[data-setting="textSize"] select').selectOption("16");
+  await page.keyboard.press("Escape");
+  await closed();
+
+  // It reopens where you left it.
+  await page.locator('[data-command="app.settings"]').click();
+  assert.equal(await page.locator(".settings-title h2").textContent(), "Appearance");
+  await page.keyboard.press("Escape");
+  await closed();
+
+  // Note Settings: every row says where its value comes from. Changing one makes it the note's own.
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.getByRole("menuitem", { name: "Lists" }).hover();
+  await page.locator('[role="menu"] [data-command="note.listOptions"]').click();
+  const sheet = page.locator('.sheet[aria-label="Note Settings"]');
+  await sheet.waitFor();
+  const full = sheet.locator('[data-setting="fullWidth"]');
+  assert.equal(await full.locator("small").textContent(), "Your default");
+  await full.locator("input").click(); // (saved, then shown: not .check(), which looks at once)
+  await full.locator(".opt-back").waitFor();
+  assert.deepEqual(await stored(), { fullWidth: true });
+  assert.ok(await page.locator(".editor-pane.full-width").count(), "the note uses the whole width");
+  const order = sheet.locator('[data-setting="order"]');
+  await order.locator("select").selectOption("alpha");
+  await order.locator(".opt-back").waitFor();
+  assert.deepEqual(await stored(), { fullWidth: true, order: "alpha" });
+
+  // "Use your default" puts one row back and leaves the other.
+  await full.locator(".opt-back").click();
+  await full.locator("small", { hasText: "Your default" }).waitFor();
+  assert.deepEqual(await stored(), { order: "alpha" });
+  assert.equal(await page.locator(".editor-pane.full-width").count(), 0);
+  await page.keyboard.press("Escape");
+  await closed();
+
+  // The note's ••• wears a dot, and Settings lists the note; × there puts it back on your defaults.
+  await page.locator(".note-menu-btn.has-own").waitFor();
+  await page.locator('[data-command="app.settings"]').click();
+  await page.locator(".settings-pane-btn", { hasText: "Lists & Notes" }).click();
+  const own = page.locator(".own-row", { hasText: "Wide table" });
+  assert.match(await own.locator("small").textContent(), /A → Z|sorted/i);
+  await own.locator(".own-reset").click();
+  await own.waitFor({ state: "detached" });
+  assert.equal(await stored(), null);
+  await page.keyboard.press("Escape");
+  await closed();
+  assert.equal(await page.locator(".note-menu-btn.has-own").count(), 0);
+
+  // Full Width is in the note's menu too.
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.locator('[role="menu"] [data-command="note.fullWidth"]').click();
+  await page.locator(".editor-pane.full-width").waitFor();
+  assert.deepEqual(await stored(), { fullWidth: true });
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("settings on a phone: a list of panes, then the pane", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await page.getByRole("button", { name: "Folders" }).click();
+  await settled(page);
+  await page.locator('[data-command="app.settings"]').click();
+  await page.waitForSelector(".sheet.settings");
+  assert.equal(await page.locator(".settings-body").count(), 0, "the list first");
+  assert.equal((await page.locator(".settings-pane-btn", { hasText: "Appearance" }).locator(".settings-pane-value").textContent()).trim(), "System");
+  await page.locator(".settings-pane-btn", { hasText: "Lists & Notes" }).click();
+  await page.locator('.settings-body [data-setting="flagsFirst"]').waitFor();
+  assert.ok(!(await page.locator(".settings-nav").isVisible()));
+  await page.getByRole("button", { name: "Back to Settings" }).click();
+  await page.locator(".settings-pane-btn", { hasText: "Appearance" }).waitFor();
+  assert.deepEqual(errors, []);
+  await context.close();
 });

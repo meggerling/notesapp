@@ -58,8 +58,8 @@ function ListsSubmenu() {
         </MenuRadioGroup>
       </MenuGroup>
       <MenuSeparator />
-      <CommandItem id="note.listOptions" label="Customize Flags…" />
-      {note?.lists && <CommandItem id="note.listDefaults" label={folderListsOf(note.folderId) ? "Use the Folder's Options" : "Use My Defaults"} />}
+      <CommandItem id="note.listOptions" label="All Note Settings…" />
+      {note?.lists && <CommandItem id="note.listDefaults" label={folderListsOf(note.folderId) ? "Use the Folder's Settings" : "Use My Defaults"} />}
     </MenuSubmenu>
   );
 }
@@ -210,8 +210,17 @@ export function NoteMenuItems({ inEditor = false, reminder }: { inEditor?: boole
       {ctx.targets.length === 1 && (
         <>
           <MenuSeparator />
-          {/* A phone has no room for a menu beside a menu: List Options… opens a sheet. */}
-          {isMobile() ? <CommandItem id="note.listOptions" /> : <ListsSubmenu />}
+          {/* A phone has no room for a menu beside a menu: Note Settings… opens a sheet, with Full Width in it. */}
+          {isMobile() ? (
+            <CommandItem id="note.listOptions" />
+          ) : (
+            <>
+              <ListsSubmenu />
+              <MenuCheckboxItem command="note.fullWidth" checked={listRulesOf(ctx.targets[0]).fullWidth} onChange={() => run("note.fullWidth")}>
+                Full Width
+              </MenuCheckboxItem>
+            </>
+          )}
         </>
       )}
       {inEditor && (
@@ -259,7 +268,7 @@ export function FolderMenuItems() {
       <CommandItem id="note.new" />
       {folder.query && <CommandItem id="smart.edit" />}
       <CommandItem id="folder.rename" label={`Rename ${kind}`} />
-      {!folder.query && <CommandItem id="folder.listOptions" label="List Options…" />}
+      {!folder.query && <CommandItem id="folder.listOptions" label="Folder Settings…" />}
       <MenuRadioGroup label="Ink" className="ink-row" value={folderInk(folder)} onChange={(ink) => run("folder.ink", ink)}>
         {FOLDER_INKS.map((ink) => (
           <MenuRadioItem key={ink} value={ink} label={INK_NAMES[ink]} className="ink-swatch" data-ink={ink} data-command="folder.ink" />

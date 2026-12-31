@@ -1,4 +1,5 @@
-// How the lists in a note keep their order and what their flags look like (docs/settings-plan.md §4).
+// A note's settings: how its lists keep their order, what their flags look like, and its width
+// (docs/settings-plan.md §4, docs/ux-update-plan.md §2).
 // Shared by the editor, the Flagged view (which ticks items in notes that aren't open) and the server.
 //
 // Each rule comes from the nearest layer that sets it: the list (its own Keep Sorted), the note, its
@@ -32,6 +33,8 @@ export interface ListRules {
   flagCount: number;
   /** Your own colour and name for each flag (slot), where they differ from the built-in ones. */
   flags: FlagLooks;
+  /** The note's text uses the whole width of its pane (wide tables, long lines), not a reading column. */
+  fullWidth: boolean;
 }
 
 /**
@@ -48,7 +51,7 @@ export type FlagLooks = Partial<Record<Priority, FlagLook>>;
 /** A note's (or folder's) own rules: only the ones it changed. The rest follow the next layer out. */
 export type NoteListRules = Partial<ListRules>;
 
-export const BUILT_IN_LIST_RULES: ListRules = { flagsFirst: false, checkedLast: true, order: "manual", flagCount: MIN_FLAGS, flags: {} };
+export const BUILT_IN_LIST_RULES: ListRules = { flagsFirst: false, checkedLast: true, order: "manual", flagCount: MIN_FLAGS, flags: {}, fullWidth: false };
 
 export const MAX_FLAG_NAME = 40;
 export const isFlagColor = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
@@ -131,6 +134,7 @@ export function cleanListRules(v: unknown): NoteListRules | null {
   if (isFlagCount(r.flagCount)) out.flagCount = r.flagCount;
   const flags = cleanFlagLooks(r.flags);
   if (flags) out.flags = flags;
+  if (typeof r.fullWidth === "boolean") out.fullWidth = r.fullWidth;
   return Object.keys(out).length ? out : null;
 }
 

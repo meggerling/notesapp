@@ -233,7 +233,8 @@ function NoteEditor({
           ]
         : []),
       // Smart punctuation: curly quotes, — and …, arrows. Not (c) → © and the like.
-      Typography.configure({
+      // Settings ▸ Writing can turn it off (for the next note opened).
+      ...(settings.get().smartPunctuation ? [Typography.configure({
         copyright: false,
         trademark: false,
         servicemark: false,
@@ -248,7 +249,7 @@ function NoteEditor({
         multiplication: false,
         superscriptTwo: false,
         superscriptThree: false,
-      }),
+      })] : []),
       Sections.configure({ noteId: note.id }),
       ItemFolds.configure({ noteId: note.id }),
       FindInNote,
@@ -275,6 +276,7 @@ function NoteEditor({
     content: liveDoc ? undefined : note.body,
     editable: !trashed && !readOnly,
     editorProps: {
+      attributes: { spellcheck: String(settings.get().spellcheck) },
       // ⌘-click (or any click in a note that can't be edited) opens a link.
       handleClick: (view, _pos, event) => {
         const a = (event.target as HTMLElement).closest?.("a[href]");
@@ -454,7 +456,7 @@ function NoteEditor({
   const current = folderOf(note.folderId);
 
   return (
-    <section className="editor-pane" style={flagVars(rules)} onPointerMove={(e) => e.pointerType === "mouse" && setTyping(false)}>
+    <section className={"editor-pane" + (rules.fullWidth ? " full-width" : "")} style={flagVars(rules)} onPointerMove={(e) => e.pointerType === "mouse" && setTyping(false)}>
       <header className="toolbar">
         <button className="icon-btn mobile-only back" onClick={onBack} aria-label={`Back to ${backLabel}`}>
           <I.Back /> <span>{backLabel}</span>
@@ -534,7 +536,7 @@ function NoteEditor({
                 <I.Trash />
               </button>
             </Tip>
-            <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} />
+            <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} own={!!note.lists} />
           </div>
         )}
       </header>
@@ -661,12 +663,13 @@ function NoteEditor({
  * The note's ••• menu: everything else you can do to it (Duplicate, Copy Link, Copy as Markdown…).
  * On a phone it's ☰, the toolbar's only button, and the menu has the folder, reminder, pin and trash too.
  */
-function NoteMenuButton({ open, onOpen }: { open: boolean; onOpen: (anchor: DOMRect) => void }) {
+function NoteMenuButton({ open, onOpen, own = false }: { open: boolean; onOpen: (anchor: DOMRect) => void; own?: boolean }) {
   return (
     <Tip label="More" side="bottom">
       <button
-        className="icon-btn note-menu-btn"
+        className={"icon-btn note-menu-btn" + (own ? " has-own" : "")}
         aria-label="Note options"
+        title={own ? "This note has settings of its own" : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={(e) => onOpen(e.currentTarget.getBoundingClientRect())}

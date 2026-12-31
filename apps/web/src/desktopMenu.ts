@@ -139,6 +139,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "note.duplicate",
       "-",
       { submenu: "Lists", items: ["note.flagsFirst", "note.checkedLast", "-", "note.flagCount", "note.listOrder", "-", "note.listOptions", "note.listDefaults"] },
+      "note.fullWidth",
       "-",
       "note.history",
       "note.copyLink",
@@ -268,7 +269,7 @@ export function noteMenuEntries(ctx = currentContext()): MenuEntry[] {
     e("note.duplicate"),
     e("note.saveAsTemplate"),
     ...(ctx.targets.length === 1
-      ? [sep, { label: "Lists", enabled: true, submenu: [e("note.flagsFirst"), e("note.checkedLast"), sep, e("note.flagCount"), e("note.listOrder"), sep, e("note.listOptions"), e("note.listDefaults")] }]
+      ? [sep, { label: "Lists", enabled: true, submenu: [e("note.flagsFirst"), e("note.checkedLast"), sep, e("note.flagCount"), e("note.listOrder"), sep, e("note.listOptions"), e("note.listDefaults")] }, e("note.fullWidth")]
       : []),
     sep,
     ...(ctx.signedIn ? [e("note.history"), e("note.copyLink")] : []),
@@ -291,7 +292,7 @@ export function folderMenuEntries(ctx = currentContext()): MenuEntry[] {
     e("note.new"),
     ...(folder.query ? [e("smart.edit")] : []),
     e("folder.rename", `Rename ${kind}`),
-    ...(folder.query ? [] : [e("folder.listOptions", "List Options…")]),
+    ...(folder.query ? [] : [e("folder.listOptions", "Folder Settings…")]),
     {
       label: "Ink",
       enabled: true,

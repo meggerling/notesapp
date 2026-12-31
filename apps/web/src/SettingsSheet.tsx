@@ -1,10 +1,17 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { BUILT_IN_LIST_RULES, LIST_ORDERS, LIST_ORDER_NAMES, isFlagCount, isListOrder } from "@quill/shared";
-import { FlagDots, FlagEditor } from "./FlagOptions";
-import { FLAG_COUNTS, flagList, isNative, settings } from "./settings";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { Drawer } from "@base-ui/react/drawer";
+import { noteTitle } from "@quill/shared";
+import { db } from "./db";
+import { TEXT_SIZES, isNative, settings, type Settings, type Theme } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
-import { Sheet, SheetHeader, confirmDialog } from "./ui";
+import { Sheet, confirmDialog, toast, useCloseSheet } from "./ui";
 import { keysOf, run } from "./commands";
+import { isMobile } from "./panes";
+import { LevelOptions, describeOwn } from "./LevelSettings";
+import { setFolderLists, setNoteLists } from "./actions";
+import { exportAllNotes } from "./exportNotes";
+import * as I from "./icons";
 import { GoogleLogo } from "./icons";
 import {
   type AccountUser,
@@ -38,213 +45,438 @@ import {
 import { AppleCanceled, appleSignInAvailable, authorizeWithApple } from "./appleSignIn";
 import type { QuickNoteKeys } from "./desktopMenu";
 
-export function SettingsSheet({ onClose, onSignIn }: { onClose: () => void; onSignIn: () => void }) {
+type PaneId = "account" | "lists" | "appearance" | "writing" | "keyboard" | "notifications" | "assistants" | "quicknote" | "data";
+interface Pane {
+  id: PaneId;
+  title: string;
+  icon: (p: { width?: number; height?: number }) => ReactNode;
+  /** Which devices the pane's settings apply to. */
+  follows: string;
+  /** What the pane is set to, in a few words (the phone's list shows it). */
+  value?: (s: Settings) => string;
+  show?: (s: Settings) => boolean;
+}
+const thisDevice = isNative ? "This iPhone" : window.quillDesktop ? "This Mac" : "This browser";
+const THEME_NAMES: Record<Theme, string> = { system: "System", light: "Paper", dark: "Midnight" };
+
+const PANES: Pane[] = [
+  { id: "account", title: "Account", icon: I.Person, follows: "Your account", value: (s) => (s.token ? s.username : "Not signed in") },
+  { id: "lists", title: "Lists & Notes", icon: I.Checklist, follows: thisDevice },
+  { id: "appearance", title: "Appearance", icon: I.Palette, follows: thisDevice, value: (s) => THEME_NAMES[s.theme] },
+  { id: "writing", title: "Writing", icon: I.Pencil, follows: thisDevice },
+  { id: "keyboard", title: "Keyboard", icon: I.Keyboard, follows: thisDevice },
+  { id: "notifications", title: "Notifications", icon: I.Bell, follows: thisDevice, show: (s) => !!s.token && isNative, value: (s) => (s.changeAlerts ? "On" : "Off") },
+  { id: "assistants", title: "Claude & ChatGPT", icon: I.Link, follows: "Your account", show: (s) => !!s.token },
+  { id: "quicknote", title: "Quick Note", icon: I.Compose, follows: "This Mac", show: () => !!window.quillDesktop?.quickNote },
+  { id: "data", title: "Data", icon: I.Box, follows: thisDevice },
+];
+
+/** Every setting by name, for the search field: where it is, and other words for it. */
+const INDEX: { pane: PaneId; id?: string; label: string; words?: string }[] = [
+  { pane: "account", label: "Sign In, Email, Password", words: "account sign out apple google name delete" },
+  { pane: "lists", id: "flagsFirst", label: "Flagged Items on Top", words: "priority sort urgent" },
+  { pane: "lists", id: "checkedLast", label: "Checked Items at Bottom", words: "done completed sink checklist" },
+  { pane: "lists", id: "order", label: "Keep Lists Sorted", words: "order alphabetical a-z newest oldest manual" },
+  { pane: "lists", id: "flags", label: "Flags: Number, Colours and Names", words: "colors priority red yellow green blue" },
+  { pane: "lists", id: "fullWidth", label: "Full Width", words: "wide column margins layout" },
+  { pane: "lists", id: "carryFlags", label: "New Items Keep the Flag", words: "return enter carry" },
+  { pane: "lists", id: "own", label: "Folders and Notes With Their Own Settings", words: "overrides exceptions changed reset" },
+  { pane: "appearance", id: "theme", label: "Theme", words: "dark light mode paper midnight night" },
+  { pane: "appearance", id: "textSize", label: "Text Size", words: "font bigger smaller zoom" },
+  { pane: "appearance", id: "noteFont", label: "Note Typeface", words: "font serif sans mono monospace" },
+  { pane: "appearance", id: "lineWidth", label: "Line Width", words: "column narrow wide margins" },
+  { pane: "writing", id: "smartPunctuation", label: "Smart Punctuation", words: "curly quotes dashes ellipsis typography" },
+  { pane: "writing", id: "spellcheck", label: "Check Spelling", words: "spell underline misspelled" },
+  { pane: "keyboard", id: "singleKeys", label: "Single-Key Shortcuts", words: "letters hotkeys" },
+  { pane: "keyboard", id: "shortcuts", label: "Show All Shortcuts", words: "keys cheat sheet" },
+  { pane: "notifications", id: "changeAlerts", label: "Notes Changed on Other Devices", words: "alerts push" },
+  { pane: "assistants", label: "Connected Apps", words: "claude chatgpt ai assistant mcp disconnect" },
+  { pane: "assistants", label: "Connector Link", words: "claude chatgpt ai assistant mcp url" },
+  { pane: "quicknote", label: "Shortcut in Any App", words: "global hotkey capture" },
+  { pane: "data", id: "offline", label: "Work Offline", words: "sync pause" },
+  { pane: "data", id: "export", label: "Export All Notes", words: "markdown backup download zip" },
+];
+
+/**
+ * Settings (docs/ux-update-plan.md §2.4): panes, each saying which devices it applies to. On a wide
+ * screen the panes are listed down the left with a search field; on a phone they're a list that opens
+ * each one. It opens on the pane you last used.
+ */
+export function SettingsSheet({ onClose, onSignIn, onOpenLevel }: { onClose: () => void; onSignIn: () => void; onOpenLevel: (kind: "note" | "folder", id: string) => void }) {
   const s = useSyncExternalStore(settings.subscribe, settings.get);
-  const signedIn = !!s.token;
+  const panes = PANES.filter((p) => !p.show || p.show(s));
+  const remembered = panes.find((p) => p.id === s.settingsPane)?.id ?? "account";
+  // A phone starts at the list of panes; a wider screen shows the list and a pane side by side.
+  const [open, setOpen] = useState<PaneId | null>(isMobile() ? null : remembered);
+  const [query, setQuery] = useState("");
+  const [flash, setFlash] = useState<string | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const pane = panes.find((p) => p.id === open) ?? null;
+
+  const go = (id: PaneId, setting?: string) => {
+    setOpen(id);
+    setQuery("");
+    settings.set({ settingsPane: id });
+    setFlash(setting ?? null);
+  };
+  // Coming from a search result: bring the setting into view and mark it for a moment.
+  useEffect(() => {
+    if (!flash) return;
+    const row = body.current?.querySelector(`[data-setting="${flash}"]`);
+    row?.scrollIntoView({ block: "center" });
+    row?.classList.add("found");
+    const t = setTimeout(() => {
+      row?.classList.remove("found");
+      setFlash(null);
+    }, 1600);
+    return () => clearTimeout(t);
+  }, [flash, open]);
+
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = words.length
+    ? INDEX.filter((e) => panes.some((p) => p.id === e.pane) && words.every((w) => `${e.label} ${e.words ?? ""} ${PANES.find((p) => p.id === e.pane)!.title}`.toLowerCase().includes(w)))
+    : null;
+
+  return (
+    <Sheet label="Settings" onClose={onClose} className={"settings" + (open ? " in-pane" : "")}>
+      <nav className="settings-nav" aria-label="Settings">
+        <header className="settings-nav-head">
+          <h2>Settings</h2>
+          <DoneButton className="mobile-only" />
+        </header>
+        <label className="settings-search">
+          <I.Search width={15} height={15} />
+          <input type="search" placeholder="Search settings" aria-label="Search settings" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        {found ? (
+          <ul className="settings-found" aria-label="Matching settings">
+            {found.map((e) => (
+              <li key={e.pane + e.label}>
+                <button className="settings-pane-btn" onClick={() => go(e.pane, e.id)}>
+                  <span>
+                    {e.label}
+                    <small>{PANES.find((p) => p.id === e.pane)!.title}</small>
+                  </span>
+                </button>
+              </li>
+            ))}
+            {!found.length && <li className="muted settings-none">No settings match “{query}”.</li>}
+          </ul>
+        ) : (
+          <ul className="settings-panes">
+            {panes.map((p) => (
+              <li key={p.id}>
+                <button className="settings-pane-btn" aria-current={open === p.id ? "page" : undefined} onClick={() => go(p.id)}>
+                  <p.icon width={17} height={17} />
+                  <span>{p.title}</span>
+                  {p.value && <small className="settings-pane-value mobile-only">{p.value(s)}</small>}
+                  <I.Chevron width={14} height={14} className="settings-pane-chev mobile-only" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </nav>
+      {pane && (
+        <div className="settings-body" ref={body}>
+          <header className="settings-head">
+            <button className="icon-btn mobile-only back" onClick={() => setOpen(null)} aria-label="Back to Settings">
+              <I.Back /> <span>Settings</span>
+            </button>
+            <div className="settings-title">
+              <Drawer.Title render={<h2 />}>{pane.title}</Drawer.Title>
+              <small className="muted">{pane.follows}</small>
+            </div>
+            <DoneButton />
+          </header>
+          {pane.id === "account" && <AccountPane s={s} onClose={onClose} onSignIn={onSignIn} />}
+          {pane.id === "lists" && (
+            <>
+              <section className="sheet-section">
+                <p className="muted">
+                  Your defaults. A folder or a note can choose for itself: the folder's menu ▸ Folder Settings, or the note's menu ▸ Note Settings.
+                </p>
+                <LevelOptions level={{ kind: "defaults" }} />
+                <label className="switch-row" data-setting="carryFlags">
+                  <span>
+                    New Items Keep the Flag
+                    <small>Return in a flagged item makes the next one with the same flag. Sub-items start without one.</small>
+                  </span>
+                  <input type="checkbox" checked={s.carryFlags} onChange={(e) => settings.set({ carryFlags: e.target.checked })} />
+                </label>
+              </section>
+              <OwnSettings
+                onOpen={(kind, id) => {
+                  onClose();
+                  onOpenLevel(kind, id);
+                }}
+              />
+            </>
+          )}
+          {pane.id === "appearance" && (
+            <section className="sheet-section">
+              <div className="switch-row" data-setting="theme">
+                <span>
+                  Theme
+                  <small>System follows your device's light and dark mode.</small>
+                </span>
+                <Segmented label="Theme" value={s.theme} choices={THEME_NAMES} onChange={(theme) => settings.set({ theme })} />
+              </div>
+              <label className="switch-row" data-setting="textSize">
+                <span>
+                  Text Size
+                  <small>Of a note's text. Headings grow with it.</small>
+                </span>
+                <select className="keys-select" value={s.textSize} onChange={(e) => settings.set({ textSize: Number(e.target.value) })}>
+                  {TEXT_SIZES.map((n) => (
+                    <option key={n} value={n}>
+                      {n === 16 ? "16 (Standard)" : n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="switch-row" data-setting="noteFont">
+                <span>
+                  Note Typeface
+                  <small>Titles stay in the serif.</small>
+                </span>
+                <Segmented label="Note typeface" value={s.noteFont} choices={{ sans: "Sans", serif: "Serif", mono: "Mono" }} onChange={(noteFont) => settings.set({ noteFont })} />
+              </div>
+              <div className="switch-row" data-setting="lineWidth">
+                <span>
+                  Line Width
+                  <small>How wide a note's text runs on a large screen. A note set to Full Width ignores it.</small>
+                </span>
+                <Segmented label="Line width" value={s.lineWidth} choices={{ narrow: "Narrow", medium: "Medium", wide: "Wide" }} onChange={(lineWidth) => settings.set({ lineWidth })} />
+              </div>
+            </section>
+          )}
+          {pane.id === "writing" && (
+            <section className="sheet-section">
+              <label className="switch-row" data-setting="smartPunctuation">
+                <span>
+                  Smart Punctuation
+                  <small>Curly quotes, — for two hyphens and … for three full stops, as you type.</small>
+                </span>
+                <input type="checkbox" checked={s.smartPunctuation} onChange={(e) => settings.set({ smartPunctuation: e.target.checked })} />
+              </label>
+              <label className="switch-row" data-setting="spellcheck">
+                <span>
+                  Check Spelling
+                  <small>Underlines words that look misspelled.</small>
+                </span>
+                <input type="checkbox" checked={s.spellcheck} onChange={(e) => settings.set({ spellcheck: e.target.checked })} />
+              </label>
+              <p className="muted">Changes here apply from the next note you open.</p>
+            </section>
+          )}
+          {pane.id === "keyboard" && (
+            <section className="sheet-section">
+              <label className="switch-row" data-setting="singleKeys">
+                <span>
+                  Single-Key Shortcuts
+                  <small>
+                    When you aren't typing: N for a new note, / to search, ? for all shortcuts, G then E for Everything.
+                    With them off, typing in the note list jumps to a title.
+                  </small>
+                </span>
+                <input type="checkbox" checked={s.singleKeys} onChange={(e) => settings.set({ singleKeys: e.target.checked })} />
+              </label>
+              <button
+                className="text-btn"
+                data-command="app.shortcuts"
+                data-setting="shortcuts"
+                onClick={() => {
+                  onClose();
+                  run("app.shortcuts");
+                }}
+              >
+                Show All Shortcuts <kbd className="hide-touch">{keysOf("app.shortcuts")}</kbd>
+              </button>
+            </section>
+          )}
+          {pane.id === "notifications" && (
+            <section className="sheet-section">
+              <label className="switch-row" data-setting="changeAlerts">
+                <span>
+                  Notes Changed on Other Devices
+                  <small>
+                    Show a notification when a note changes on another device or in Claude or ChatGPT. Notes stay in sync
+                    either way.
+                  </small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={s.changeAlerts}
+                  onChange={async (e) => {
+                    const on = e.target.checked;
+                    if (on && !(await ensureNotificationPermission())) {
+                      void confirmDialog({
+                        title: "Notifications are off",
+                        message: "Turn on notifications for ProperNotes in the iPhone's Settings app first.",
+                        confirmLabel: "OK",
+                      });
+                      return;
+                    }
+                    settings.set({ changeAlerts: on });
+                  }}
+                />
+              </label>
+            </section>
+          )}
+          {pane.id === "assistants" && (
+            <>
+              <ConnectedAppsSection serverUrl={s.serverUrl} />
+              <ConnectorSection />
+            </>
+          )}
+          {pane.id === "quicknote" && <QuickNoteSection />}
+          {pane.id === "data" && <DataPane s={s} />}
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+function DoneButton({ className }: { className?: string }) {
+  const close = useCloseSheet();
+  return (
+    <button className={"text-btn settings-done" + (className ? ` ${className}` : "")} onClick={close}>
+      Done
+    </button>
+  );
+}
+
+/** A few choices side by side, one of them on. */
+function Segmented<T extends string>(props: { label: string; value: T; choices: Record<T, string>; onChange: (v: T) => void }) {
+  return (
+    <div className="flag-counts segmented" role="radiogroup" aria-label={props.label}>
+      {(Object.keys(props.choices) as T[]).map((v) => (
+        <button key={v} type="button" className="flag-count" role="radio" aria-checked={props.value === v} onClick={() => props.onChange(v)}>
+          {props.choices[v]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function AccountPane({ s, onClose, onSignIn }: { s: Settings; onClose: () => void; onSignIn: () => void }) {
   let host = s.serverUrl;
   try {
     host = new URL(s.serverUrl).host;
   } catch {
     /* keep as typed */
   }
-
   return (
-    <Sheet label="Settings" onClose={onClose}>
-      <SheetHeader title="Settings" />
+    <section className="sheet-section">
+      {s.token ? (
+        <>
+          <p className="account-line">
+            Signed in as <strong>{s.username}</strong>
+            {s.appleAccount && <span className="muted"> with Apple</span>}
+            <span className="muted"> · {host}</span>
+          </p>
+          <NameSection />
+          {s.appleAccount ? (
+            <>
+              <SignOutButton onDone={onClose} />
+              <DeleteAppleAccount onDone={onClose} />
+            </>
+          ) : (
+            <AccountDetails onDone={onClose} />
+          )}
+        </>
+      ) : (
+        <>
+          <p className="muted">
+            You're using ProperNotes without an account, so your notes are only on this device. Sign in to sync them
+            across your devices and use them from Claude and ChatGPT.
+          </p>
+          <button className="primary-btn" onClick={onSignIn}>
+            Sign In or Create Account
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
 
-      <section className="sheet-section">
-        <h3>Account</h3>
-        {signedIn ? (
-          <>
-            <p className="account-line">
-              Signed in as <strong>{s.username}</strong>
-              {s.appleAccount && <span className="muted"> with Apple</span>}
-              <span className="muted"> · {host}</span>
-            </p>
-            <NameSection />
-            <label className="switch-row">
-              <span>
-                Work Offline
-                <small>Pause syncing. Changes are kept on this device and upload when you turn this off.</small>
-              </span>
-              <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} data-command="sync.offline" />
-            </label>
-            {s.appleAccount ? (
-              <>
-                <SignOutButton onDone={onClose} />
-                <DeleteAppleAccount onDone={onClose} />
-              </>
-            ) : (
-              <AccountDetails onDone={onClose} />
-            )}
-          </>
-        ) : (
-          <>
-            <p className="muted">
-              You're using ProperNotes without an account, so your notes are only on this device. Sign in to sync them
-              across your devices and use them from Claude and ChatGPT.
-            </p>
-            <button className="primary-btn" onClick={onSignIn}>
-              Sign In or Create Account
-            </button>
-          </>
-        )}
-      </section>
-
-      <section className="sheet-section">
-        <h3>Lists</h3>
-        <p className="muted">
-          For notes that haven't chosen for themselves. To change a folder's notes, use the folder's menu ▸ List Options; one note, its ••• menu ▸ Lists.
-        </p>
-        <label className="switch-row">
+/** Settings ▸ Data: syncing on this device, and a copy of everything to keep. */
+function DataPane({ s }: { s: Settings }) {
+  const [exported, setExported] = useState<string | null>(null);
+  return (
+    <section className="sheet-section">
+      {!!s.token && (
+        <label className="switch-row" data-setting="offline">
           <span>
-            Flagged Items on Top
-            <small>Most urgent flag first, above the rest of each list.</small>
+            Work Offline
+            <small>Pause syncing. Changes are kept on this device and upload when you turn this off.</small>
           </span>
-          <input
-            type="checkbox"
-            checked={s.listDefaults.flagsFirst}
-            onChange={(e) => settings.set({ listDefaults: { ...s.listDefaults, flagsFirst: e.target.checked } })}
-          />
+          <input type="checkbox" checked={s.offline} onChange={(e) => settings.set({ offline: e.target.checked })} data-command="sync.offline" />
         </label>
-        <label className="switch-row">
+      )}
+      {/* The iPhone app can't save a file from here; its notes export from the web or the Mac. */}
+      {!isNative && (
+        <div className="switch-row" data-setting="export">
           <span>
-            Number of Flags
-            <small>
-              <FlagDots rules={s.listDefaults} /> {flagList(s.listDefaults)}.
-            </small>
+            Export All Notes
+            <small>{exported ?? "Every note as a Markdown file, in a folder for each of your folders, in one .zip."}</small>
           </span>
-          <select
-            className="keys-select"
-            aria-label="Number of flags"
-            value={s.listDefaults.flagCount}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (isFlagCount(n)) settings.set({ listDefaults: { ...s.listDefaults, flagCount: n } });
+          <button
+            className="text-btn"
+            onClick={async () => {
+              const n = await exportAllNotes();
+              setExported(n ? `Exported ${n} ${n === 1 ? "note" : "notes"}.` : "There are no notes to export.");
             }}
           >
-            {FLAG_COUNTS.map((n) => (
-              <option key={n} value={n}>
-                {n} Flags
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="settings-flags">
-          <span className="settings-flags-label">
-            Flag Colours and Names
-            <small>Most urgent first. A folder or a note can change them for itself.</small>
-          </span>
-          <FlagEditor
-            outer={BUILT_IN_LIST_RULES}
-            own={s.listDefaults.flags}
-            count={s.listDefaults.flagCount}
-            outerName="the built-in one"
-            onChange={(flags) => settings.set({ listDefaults: { ...s.listDefaults, flags: flags ?? {} } })}
-          />
+            Export…
+          </button>
         </div>
-        <label className="switch-row">
-          <span>
-            Checked Items at Bottom
-            <small>When you check off an item, it moves below the items still to do.</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={s.listDefaults.checkedLast}
-            onChange={(e) => settings.set({ listDefaults: { ...s.listDefaults, checkedLast: e.target.checked } })}
-          />
-        </label>
-        <label className="switch-row">
-          <span>
-            Keep Lists Sorted
-            <small>The order within those groups. Manually: items stay where you put them.</small>
-          </span>
-          <select
-            className="keys-select"
-            aria-label="Keep lists sorted"
-            value={s.listDefaults.order}
-            onChange={(e) => isListOrder(e.target.value) && settings.set({ listDefaults: { ...s.listDefaults, order: e.target.value } })}
-          >
-            {LIST_ORDERS.map((o) => (
-              <option key={o} value={o}>
-                {LIST_ORDER_NAMES[o]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="switch-row">
-          <span>
-            New Items Keep the Flag
-            <small>Return in a flagged item makes the next one with the same flag. Sub-items start without one.</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={s.carryFlags}
-            onChange={(e) => settings.set({ carryFlags: e.target.checked })}
-          />
-        </label>
-      </section>
-
-      <section className="sheet-section">
-        <h3>Keyboard</h3>
-        <label className="switch-row">
-          <span>
-            Single-Key Shortcuts
-            <small>
-              When you aren't typing: N for a new note, / to search, ? for all shortcuts, G then E for Everything.
-              With them off, typing in the note list jumps to a title.
-            </small>
-          </span>
-          <input type="checkbox" checked={s.singleKeys} onChange={(e) => settings.set({ singleKeys: e.target.checked })} />
-        </label>
-        <button
-          className="text-btn"
-          data-command="app.shortcuts"
-          onClick={() => {
-            onClose();
-            run("app.shortcuts");
-          }}
-        >
-          Show All Shortcuts <kbd className="hide-touch">{keysOf("app.shortcuts")}</kbd>
-        </button>
-      </section>
-
-      {window.quillDesktop?.quickNote && <QuickNoteSection />}
-
-      {signedIn && isNative && (
-        <section className="sheet-section">
-          <h3>Notifications</h3>
-          <label className="switch-row">
-            <span>
-              Notes Changed on Other Devices
-              <small>
-                Show a notification when a note changes on another device or in Claude or ChatGPT. Notes stay in sync
-                either way.
-              </small>
-            </span>
-            <input
-              type="checkbox"
-              checked={s.changeAlerts}
-              onChange={async (e) => {
-                const on = e.target.checked;
-                if (on && !(await ensureNotificationPermission())) {
-                  void confirmDialog({
-                    title: "Notifications are off",
-                    message: "Turn on notifications for ProperNotes in the iPhone's Settings app first.",
-                    confirmLabel: "OK",
-                  });
-                  return;
-                }
-                settings.set({ changeAlerts: on });
-              }}
-            />
-          </label>
-        </section>
       )}
+      {isNative && <p className="muted">To export your notes as Markdown, open ProperNotes on the web or on a Mac.</p>}
+    </section>
+  );
+}
 
-      {signedIn && <ConnectedAppsSection serverUrl={s.serverUrl} />}
-      {signedIn && <ConnectorSection />}
-    </Sheet>
+/**
+ * The folders and notes that have settings of their own (docs/ux-update-plan.md §2.1, rule 6), so a
+ * setting changed somewhere can be found, and put back, from here.
+ */
+function OwnSettings({ onOpen }: { onOpen: (kind: "note" | "folder", id: string) => void }) {
+  const folders = useLiveQuery(() => db.folders.filter((f) => !f.deleted && !!f.lists).toArray(), [], []);
+  const notes = useLiveQuery(() => db.notes.filter((n) => !n.deleted && !n.trashedAt && !!n.lists).toArray(), [], []);
+  const rows = [
+    ...folders.map((f) => ({ kind: "folder" as const, id: f.id, name: f.name, own: f.lists! })),
+    ...notes.map((n) => ({ kind: "note" as const, id: n.id, name: noteTitle(n.body) || "Untitled", own: n.lists! })),
+  ];
+  const reset = async (r: (typeof rows)[number]) => {
+    const undo = r.kind === "folder" ? await setFolderLists(r.id, null) : await setNoteLists(r.id, null);
+    toast(`“${r.name}” follows ${r.kind === "folder" ? "your defaults" : "its folder and your defaults"}`, undo);
+  };
+  return (
+    <section className="sheet-section" data-setting="own">
+      <h3>With Their Own Settings</h3>
+      {rows.length ? (
+        <ul className="own-list">
+          {rows.map((r) => (
+            <li key={r.kind + r.id} className="own-row">
+              <button className="own-open" onClick={() => onOpen(r.kind, r.id)}>
+                {r.kind === "folder" ? <I.FolderIcon width={16} height={16} /> : <I.Pages width={16} height={16} />}
+                <span>
+                  {r.name}
+                  <small>{describeOwn(r.own)}</small>
+                </span>
+              </button>
+              <button className="icon-btn own-reset" onClick={() => void reset(r)} aria-label={`Reset “${r.name}” to ${r.kind === "folder" ? "your defaults" : "its folder's settings"}`} title="Reset">
+                <I.Close width={15} height={15} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">No folder or note has changed these. When one does, it's listed here.</p>
+      )}
+    </section>
   );
 }
 
