@@ -17,6 +17,8 @@ import {
 import type { AuthorizationServerMetadata, OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { NotesDB } from "../src/db.ts";
 import { createApp } from "../src/app.ts";
+import { sha256 } from "../src/auth.ts";
+import { ROTATION_GRACE_MS } from "../src/mcpAuth.ts";
 import type { OAuthProvider, ProviderProfile } from "../src/oauth.ts";
 
 /** Stands in for Google: the "code" handed to the callback is the profile Google would return, as JSON. */
@@ -44,6 +46,8 @@ let server: Server;
 let base = "";
 let mcpUrl = "";
 let metadata: AuthorizationServerMetadata;
+const db = new NotesDB(":memory:");
+const lines: string[] = [];
 
 before(async () => {
   // OAuth needs publicUrl to be the address clients really reach, so listen first, then build the app.
@@ -52,8 +56,9 @@ before(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   mcpUrl = `${base}/mcp`;
   const app = createApp({
-    db: new NotesDB(":memory:"),
+    db,
     publicUrl: base,
+    mcpLog: (l) => lines.push(l),
     rateLimits: { perIp: 10_000, perUsername: 10 },
     oauth: { rateLimits: false },
     oauthProviders: [fakeGoogle],
@@ -243,17 +248,37 @@ describe("OAuth for AI connectors", () => {
     );
   });
 
-  test("refreshing rotates both tokens; the old ones stop working", async () => {
+  /** Makes a token look as if it was issued a while ago. */
+  const age = (token: string, ms: number) =>
+    (db as any).db.prepare("UPDATE oauth_tokens SET created_at = created_at - ? WHERE token_hash = ?").run(ms, sha256(token));
+  const expiry = (token: string) =>
+    (db as any).db.prepare("SELECT expires_at FROM oauth_tokens WHERE token_hash = ?").get(sha256(token))?.expires_at as number;
+
+  test("refreshing rotates both tokens; the old ones end once a new one is used", async () => {
     const session = await signup("sam");
     const { client, tokens } = await connect(session);
-    const fresh = await refreshAuthorization(base, { metadata, clientInformation: client, refreshToken: tokens.refresh_token! });
+    age(tokens.access_token, 30 * 60_000);
+    age(tokens.refresh_token!, 30 * 60_000);
+    const refresh = (refreshToken: string) => refreshAuthorization(base, { metadata, clientInformation: client, refreshToken });
+
+    // The answer got lost: the app still has the old token, and can use it again, whenever that is.
+    const lost = await refresh(tokens.refresh_token!);
+    const fresh = await refresh(tokens.refresh_token!);
     assert.notEqual(fresh.access_token, tokens.access_token);
     assert.notEqual(fresh.refresh_token, tokens.refresh_token);
+    assert.ok(expiry(tokens.refresh_token!) > Date.now() + 86_400_000);
 
+    // Using a new token retires the old ones, after a minute for calls already under way.
+    await (await mcp(fresh.access_token)).close();
+    for (const old of [tokens.access_token, tokens.refresh_token!]) assert.ok(expiry(old) <= Date.now() + ROTATION_GRACE_MS);
+    (db as any).db.prepare("UPDATE oauth_tokens SET expires_at = ? WHERE token_hash IN (?, ?)").run(Date.now() - 1, sha256(tokens.access_token), sha256(tokens.refresh_token!));
     await assert.rejects(mcp(tokens.access_token));
-    await assert.rejects(refreshAuthorization(base, { metadata, clientInformation: client, refreshToken: tokens.refresh_token! }));
-    const ok = await mcp(fresh.access_token);
-    await ok.close();
+    await assert.rejects(refresh(tokens.refresh_token!));
+
+    // Of two refreshes made at the same moment, the app may have kept either.
+    await refresh(lost.refresh_token!);
+    await refresh(fresh.refresh_token!);
+    assert.equal((await call("/api/connected-apps", { token: session })).data.length, 1);
   });
 
   test("connected apps can be listed and disconnected", async () => {
@@ -289,6 +314,50 @@ describe("OAuth for AI connectors", () => {
     const res = await fetch(`${mcpUrl}/wrong-key`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     assert.equal(res.status, 401);
     assert.equal(res.headers.get("www-authenticate"), null);
+  });
+
+  test("the bearer scheme is case-insensitive", async () => {
+    const { tokens } = await connect(await signup("wanda"));
+    const res = await fetch(mcpUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `bearer ${tokens.access_token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.equal(res.status, 200);
+  });
+
+  test("a server fault while checking a token is a 500, not a sign-out", async () => {
+    const { tokens } = await connect(await signup("xena"));
+    const real = db.oauthToken;
+    db.oauthToken = () => {
+      throw new Error("database is locked");
+    };
+    try {
+      const res = await fetch(mcpUrl, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokens.access_token}` }, body: "{}" });
+      assert.equal(res.status, 500);
+      assert.equal(((await res.json()) as any).error.code, -32603);
+    } finally {
+      db.oauthToken = real;
+    }
+  });
+
+  test("discovery: the other usual addresses work, and unknown ones are a JSON 404", async () => {
+    const get = async (p: string) => {
+      const res = await fetch(`${base}/.well-known/${p}`);
+      return { status: res.status, data: (await res.json()) as any };
+    };
+    assert.equal((await get("oauth-protected-resource")).data.resource, mcpUrl);
+    assert.equal((await get("oauth-authorization-server/mcp")).data.token_endpoint, `${base}/token`);
+    assert.equal((await get("openid-configuration")).status, 404);
+    assert.equal((await get("oauth-protected-resource/mcp/some-key")).status, 404);
+  });
+
+  test("OAuth calls are logged with their error, never their secrets", async () => {
+    const client = await register();
+    await assert.rejects(refreshAuthorization(base, { metadata, clientInformation: client, refreshToken: "pnr_secret" }));
+    assert.ok(lines.some((l) => /^oauth 400 POST \/token refresh_token invalid_grant \d+ms/.test(l)), lines.join("\n"));
+    assert.ok(lines.some((l) => /^oauth 201 POST \/register \d+ms/.test(l)), lines.join("\n"));
+    assert.ok(lines.every((l) => !/pn[arqc]_|\?/.test(l)), lines.join("\n"));
   });
 
   test("an unknown bearer token gets invalid_token", async () => {

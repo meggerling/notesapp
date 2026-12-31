@@ -137,6 +137,8 @@ const toIdentity = (r: any): Identity => ({
  * someone else's notes.
  */
 export interface OAuthTokenRow {
+  /** Set on tokens read back. */
+  createdAt?: number;
   kind: "access" | "refresh";
   /** Tokens from one "Allow" share a grant, so refreshing or revoking acts on all of them. */
   grantId: string;
@@ -691,7 +693,12 @@ export class NotesDB {
     this.db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(userId, keepTokenHash);
   }
 
-  /** One connector key per user: creating a new one revokes the old one. */
+  /** Adds a connector key next to the ones there are, so each assistant can have its own. */
+  addConnectorKey(userId: string, keyHash: string) {
+    this.db.prepare("INSERT INTO connector_keys (key_hash, user_id, created_at) VALUES (?, ?, ?)").run(keyHash, userId, Date.now());
+  }
+
+  /** Makes this the account's only connector key: every other one stops working. */
   replaceConnectorKey(userId: string, keyHash: string) {
     this.tx(() => {
       this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
@@ -699,12 +706,16 @@ export class NotesDB {
     });
   }
 
-  connectorKeyInfo(userId: string): { createdAt: number } | undefined {
-    const r = this.db.prepare("SELECT created_at FROM connector_keys WHERE user_id = ?").get(userId) as any;
-    return r ? { createdAt: r.created_at } : undefined;
+  /** When the newest key was made, and how many there are. */
+  connectorKeyInfo(userId: string): { createdAt: number; count: number } | undefined {
+    const r = this.db
+      .prepare("SELECT MAX(created_at) AS created_at, COUNT(*) AS n FROM connector_keys WHERE user_id = ?")
+      .get(userId) as any;
+    return r.n ? { createdAt: r.created_at, count: r.n } : undefined;
   }
 
-  revokeConnectorKey(userId: string) {
+  /** Turns off every connector link the account has. */
+  revokeConnectorKeys(userId: string) {
     this.db.prepare("DELETE FROM connector_keys WHERE user_id = ?").run(userId);
   }
 
@@ -776,7 +787,22 @@ export class NotesDB {
       scopes: r.scopes ? r.scopes.split(" ") : [],
       resource: r.resource,
       expiresAt: r.expires_at,
+      createdAt: r.created_at,
     };
+  }
+
+  /**
+   * Winds down a grant's tokens made before `madeBefore`: they stop working at `until` at the latest.
+   * Writes nothing when there are none, so it's cheap to call on every request.
+   */
+  retireOAuthTokens(grantId: string, madeBefore: number, until: number) {
+    this.db
+      .prepare("UPDATE oauth_tokens SET expires_at = ? WHERE grant_id = ? AND created_at < ? AND expires_at > ?")
+      .run(until, grantId, madeBefore, until);
+  }
+
+  deleteExpiredOAuthTokens() {
+    this.db.prepare("DELETE FROM oauth_tokens WHERE expires_at < ?").run(Date.now());
   }
 
   /** Ends a grant: its access and refresh tokens stop working. */

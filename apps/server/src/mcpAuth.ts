@@ -19,10 +19,12 @@ import type { OAuthClientInformationFull, OAuthTokenRevocationRequest, OAuthToke
 import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { Assistant } from "@quill/shared";
 import { newSecret, sha256 } from "./auth.ts";
-import type { NotesDB } from "./db.ts";
+import type { NotesDB, OAuthTokenRow } from "./db.ts";
 
 export const ACCESS_TTL_MS = 60 * 60_000;
 export const REFRESH_TTL_MS = 90 * 86_400_000;
+/** How long replaced tokens keep working once their replacement is in use, for calls already under way. */
+export const ROTATION_GRACE_MS = 60_000;
 const REQUEST_TTL_MS = 10 * 60_000;
 const CODE_TTL_MS = 5 * 60_000;
 /** The one scope there is: read and write the person's notes. */
@@ -134,8 +136,11 @@ export class NotesOAuthProvider implements OAuthServerProvider {
     if (resource && r.resource && !sameResource(resource.href, r.resource)) throw new InvalidGrantError("resource doesn't match");
     // Narrowing is allowed; widening isn't.
     const granted = scopes?.length ? scopes.filter((s) => r.scopes.includes(s)) : r.scopes;
-    // Rotate: the old refresh token and any access tokens from it stop working.
-    this.db.revokeOAuthGrant(r.grantId);
+    // Rotate, but don't end the old tokens yet. ChatGPT and Claude refresh from several servers at once
+    // and sometimes lose the answer; ending the old token here would disconnect them for good, and the
+    // person would have to connect again. The old ones go once a new one is used (see `confirm`).
+    this.confirm(r);
+    this.db.deleteExpiredOAuthTokens();
     return this.issue(r.grantId, client.client_id, r.userId, granted.length ? granted : r.scopes, r.resource);
   }
 
@@ -143,6 +148,7 @@ export class NotesOAuthProvider implements OAuthServerProvider {
     const t = this.db.oauthToken(sha256(token), "access");
     if (!t) throw new InvalidTokenError("Invalid or expired access token");
     if (t.resource && !sameResource(t.resource, this.resourceUrl)) throw new InvalidTokenError("Token is for another resource");
+    this.confirm(t);
     return {
       token,
       clientId: t.clientId,
@@ -157,6 +163,15 @@ export class NotesOAuthProvider implements OAuthServerProvider {
     const hash = sha256(request.token);
     const t = this.db.oauthToken(hash, "refresh") ?? this.db.oauthToken(hash, "access");
     if (t && t.clientId === client.client_id) this.db.revokeOAuthGrant(t.grantId);
+  }
+
+  /**
+   * A token was used, so the app has it: tokens from earlier rotations of the same grant can go. Ones made
+   * within the grace period of it are left, as they may be from a refresh made at the same moment, and the
+   * app may have kept either.
+   */
+  private confirm(t: OAuthTokenRow) {
+    this.db.retireOAuthTokens(t.grantId, t.createdAt! - ROTATION_GRACE_MS, Date.now() + ROTATION_GRACE_MS);
   }
 
   private issue(grantId: string, clientId: string, userId: string, scopes: string[], resource: string | null): OAuthTokens {

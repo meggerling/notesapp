@@ -6,12 +6,13 @@ import { newId, type DeviceRegistration, type SyncPushRequest, type SyncPushRequ
 import type { CodePurpose, NotesDB, User, UserWithHash } from "./db.ts";
 import type { Mailer } from "./mail.ts";
 import type { OAuthProvider, ProviderProfile } from "./oauth.ts";
-import { assistantFromUserAgent, createMcpServer } from "./mcp.ts";
+import { assistantFromUserAgent, createMcpServer, withCurrentToolNames } from "./mcp.ts";
 import { sharingRoutes } from "./sharing.ts";
 import { publishHostGuard, publishRoutes } from "./publish.ts";
 import { type AppleAuth, type AppleIdentity, AppleAuthError } from "./apple.ts";
 import { Notifier, type PushSender } from "./push.ts";
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { NotesOAuthProvider, SCOPE, consentRoutes } from "./mcpAuth.ts";
 import {
   RateLimiter,
@@ -97,6 +98,12 @@ const CODE_ATTEMPTS = 5;
 /** How long a provider sign-in may take, and how long the app has to swap its login code. */
 const OAUTH_STATE_TTL = 10 * 60_000;
 const LOGIN_CODE_TTL = 60_000;
+/** Plenty for one per assistant, and few enough that forgotten ones don't pile up. */
+const MAX_CONNECTOR_KEYS = 10;
+
+/** Text from a request, made fit for one log line. */
+const logSafe = (s: unknown) => String(s ?? "").replace(/[^\x20-\x7e]|"/g, "?").slice(0, 80);
+
 /** Accounts without a password may make sensitive changes this soon after signing in. */
 const RECENT_SIGN_IN = 10 * 60_000;
 
@@ -136,14 +143,15 @@ export function createApp({
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+    res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate");
     if (req.method === "OPTIONS") return void res.sendStatus(204);
     next();
   });
 
   const bearer = (req: Request) => {
     const h = req.header("authorization") ?? "";
-    return h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+    // The scheme is case-insensitive, and some clients send "bearer", as the token endpoint spells it.
+    return /^Bearer /i.test(h) ? h.slice(7).trim() : "";
   };
 
   /** Sets res.locals.userId from the session token, or answers 401. */
@@ -158,6 +166,28 @@ export function createApp({
 
   const fail = (res: Response, status: number, message: string) => void res.status(status).json({ error: message });
 
+  // One line per OAuth call, since a sign-in or refresh that fails never gets as far as /mcp:
+  //   oauth 200 POST /token refresh_token 4ms
+  //   oauth 400 POST /token refresh_token invalid_grant 2ms
+  // Only the grant type and error code are logged: never codes, tokens or the query string.
+  const logOAuth = (req: Request, res: Response, next: NextFunction) => {
+    if (!mcpLog) return next();
+    const started = Date.now();
+    const path = req.baseUrl;
+    let error = "";
+    const json = res.json.bind(res);
+    res.json = (body: any) => {
+      if (typeof body?.error === "string") error = body.error;
+      return json(body);
+    };
+    res.on("finish", () => {
+      const grant = ["authorization_code", "refresh_token"].find((g) => g === req.body?.grant_type);
+      const ua = logSafe(req.header("user-agent"));
+      mcpLog([`oauth ${res.statusCode} ${req.method} ${path}`, grant, logSafe(error), `${Date.now() - started}ms ua="${ua}"`].filter(Boolean).join(" "));
+    });
+    next();
+  };
+
   // ---- OAuth for AI connectors --------------------------------------------------------
   // The MCP SDK serves discovery (/.well-known/...), /register, /authorize, /token and /revoke;
   // mcpAuth.ts keeps the clients, codes and tokens and serves the sign-in and consent page.
@@ -169,7 +199,12 @@ export function createApp({
   const oauth = oauthOption && oauthAllowed ? new NotesOAuthProvider(db, mcpUrl) : undefined;
   const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(new URL(mcpUrl));
   if (oauth) {
-    const rateLimit = typeof oauthOption === "object" && oauthOption.rateLimits === false ? (false as const) : undefined;
+    const noLimit = typeof oauthOption === "object" && oauthOption.rateLimits === false;
+    // The SDK's limits are per IP address (50 token calls in 15 minutes, 20 registrations an hour), but
+    // everyone's ChatGPT or Claude calls come from the same few addresses. Secrets here are far too long
+    // to guess, so the limits only need to stop floods.
+    const limit = (max: number) => ({ rateLimit: noLimit ? (false as const) : { max } });
+    app.use(["/register", "/authorize", "/token", "/revoke"], logOAuth);
     app.use(
       mcpAuthRouter({
         provider: oauth,
@@ -178,16 +213,21 @@ export function createApp({
         resourceName: "ProperNotes",
         scopesSupported: [SCOPE],
         // Registered apps keep working: a client secret that expired would silently disconnect them.
-        clientRegistrationOptions: { clientSecretExpirySeconds: 0, ...(rateLimit === false && { rateLimit }) },
-        ...(rateLimit === false && {
-          authorizationOptions: { rateLimit },
-          tokenOptions: { rateLimit },
-          revocationOptions: { rateLimit },
-        }),
+        clientRegistrationOptions: { clientSecretExpirySeconds: 0, ...limit(200) },
+        authorizationOptions: limit(500),
+        tokenOptions: limit(2000),
+        revocationOptions: limit(500),
       }),
     );
+    // Clients also look for the same documents at these addresses.
+    app.get("/.well-known/oauth-protected-resource", (_req, res) => res.redirect(307, "/.well-known/oauth-protected-resource/mcp"));
+    app.get("/.well-known/oauth-authorization-server/mcp", (_req, res) => res.redirect(307, "/.well-known/oauth-authorization-server"));
     app.use(consentRoutes(oauth, requireSession));
   }
+
+  // Anything else a client probes for (openid-configuration, metadata for a connector link) isn't here.
+  // Without this it got the web app's page with a 200, which clients fail to read as JSON.
+  app.use("/.well-known", (_req, res) => void res.status(404).json({ error: "not_found" }));
 
   // Brute-force protection: per client IP across all auth calls, and per username for failed logins.
   const ipLimit = new RateLimiter(rateLimits.perIp, 15 * 60_000);
@@ -797,14 +837,22 @@ export function createApp({
   // ---- AI connector links -------------------------------------------------------------
   // Assistants can't type a password, so each account gets a revocable key for its MCP link.
 
-  app.post("/api/connector-key", requireSession, (_req, res) => {
+  // { keepOthers: true } adds a link and leaves the others working, so connecting Claude doesn't cut off
+  // ChatGPT. Without it (older apps, whose button says "Replace") the new link is the only one.
+  app.post("/api/connector-key", requireSession, (req, res) => {
+    const userId = res.locals.userId as string;
     const key = newSecret("qk_");
-    db.replaceConnectorKey(res.locals.userId, sha256(key));
+    if (req.body?.keepOthers === true) {
+      if ((db.connectorKeyInfo(userId)?.count ?? 0) >= MAX_CONNECTOR_KEYS) {
+        return fail(res, 400, `You already have ${MAX_CONNECTOR_KEYS} connector links. Turn them off to start again.`);
+      }
+      db.addConnectorKey(userId, sha256(key));
+    } else db.replaceConnectorKey(userId, sha256(key));
     res.json({ key, mcpUrl: `${publicUrl}/mcp/${key}` });
   });
 
   app.delete("/api/connector-key", requireSession, (_req, res) => {
-    db.revokeConnectorKey(res.locals.userId);
+    db.revokeConnectorKeys(res.locals.userId);
     res.sendStatus(204);
   });
 
@@ -891,8 +939,10 @@ export function createApp({
         userId = info.extra?.userId as string;
         res.locals.assistant = info.extra?.assistant;
         res.locals.via = "oauth";
-      } catch {
-        // Not one of ours: try it as a connector key.
+      } catch (err) {
+        // Not one of ours: try it as a connector key. Anything else is our fault, not the token's: a 401
+        // would make the app throw away a good sign-in.
+        if (!(err instanceof InvalidTokenError)) throw err;
       }
     }
     // ...or a personal connector key, in the Authorization header or the URL.
@@ -910,7 +960,12 @@ export function createApp({
           `Bearer ${token ? 'error="invalid_token", ' : ""}resource_metadata="${resourceMetadataUrl}"`,
         );
       }
-      return void res.status(401).json({ error: "unauthorized" });
+      return void res.status(401).json({
+        error: "unauthorized",
+        message: fromPath
+          ? "This connector link no longer works. Create a new one in ProperNotes: Settings → Connector Link."
+          : "Sign in to ProperNotes to use this connector.",
+      });
     }
     res.locals.userId = userId;
     next();
@@ -925,7 +980,16 @@ export function createApp({
     });
     try {
       await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
+      // Failures inside a call still answer 200, so note them for the log line. Not their text: it can
+      // hold note titles.
+      const send = transport.send.bind(transport);
+      transport.send = (message, options) => {
+        const m = message as { error?: { code?: number }; result?: { isError?: boolean } };
+        if (m.error) res.locals.mcpError = `error ${m.error.code}`;
+        else if (m.result?.isError) res.locals.mcpError = "tool error";
+        return send(message, options);
+      };
+      await transport.handleRequest(req, res, withCurrentToolNames(req.body));
     } catch (err) {
       console.error("MCP error", err);
       if (!res.headersSent) {
@@ -939,6 +1003,7 @@ export function createApp({
   // One log line per MCP call, so a connector that "only works sometimes" leaves a trace:
   //   mcp 200 tools/call search 42ms chatgpt
   //   mcp 401 initialize 3ms chatgpt (no or unknown key)
+  //   mcp 200 tools/call fetch 4ms chatgpt (tool error)
   //   mcp aborted tools/call update_note 30012ms claude (the client hung up first)
   // Never logs the path: it can hold the connector key.
   const logMcp = (req: Request, res: Response, next: NextFunction) => {
@@ -946,7 +1011,7 @@ export function createApp({
     const started = Date.now();
     const calls = (Array.isArray(req.body) ? req.body : [req.body]) as { method?: unknown; params?: { name?: unknown } }[];
     const what = calls
-      .map((c) => [c?.method, c?.method === "tools/call" ? c.params?.name : undefined].filter((x) => typeof x === "string").join(" "))
+      .map((c) => [c?.method, c?.method === "tools/call" ? c.params?.name : undefined].filter((x) => typeof x === "string").map(logSafe).join(" "))
       .join(", ") || "(no method)";
     let done = false;
     const line = (status: string) => {
@@ -956,8 +1021,8 @@ export function createApp({
       // oauth: an access token; header: a connector key in Authorization; url: a key in the path.
       const via = res.locals.via ?? (req.header("authorization") ? "header" : "url");
       const client = res.locals.assistant ?? assistantFromUserAgent(req.header("user-agent"));
-      const ua = (req.header("user-agent") ?? "").slice(0, 80);
-      const note = status === "401" ? " (no or unknown key)" : status === "aborted" ? " (the client hung up first)" : "";
+      const ua = logSafe(req.header("user-agent"));
+      const note = status === "401" ? " (no or unknown key)" : status === "aborted" ? " (the client hung up first)" : res.locals.mcpError ? ` (${res.locals.mcpError})` : "";
       mcpLog(`mcp ${status} ${what} ${ms}ms ${client} via ${via}${note} ua="${ua}"`);
     };
     res.on("finish", () => line(String(res.statusCode)));
@@ -969,6 +1034,15 @@ export function createApp({
   app.post("/mcp/*token", logMcp, requireConnectorKey, handleMcp);
   app.get(["/mcp", "/mcp/*token"], mcpNotAllowed);
   app.delete(["/mcp", "/mcp/*token"], mcpNotAllowed);
+  // A body that isn't JSON, one that's too big, or a failure while signing in: answer as JSON-RPC, not HTML.
+  app.use("/mcp", (err: any, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    const status = err?.status >= 400 && err?.status < 500 ? err.status : 500;
+    if (status === 500) console.error("MCP error", err);
+    const [code, message] =
+      status === 500 ? [-32603, "Internal error"] : status === 413 ? [-32600, "Request too large"] : [-32700, "Parse error"];
+    res.status(status).json({ jsonrpc: "2.0", error: { code, message }, id: null });
+  });
 
   // ---- Web app ------------------------------------------------------------------------
   if (staticDir && existsSync(staticDir)) {

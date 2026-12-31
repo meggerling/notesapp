@@ -591,6 +591,37 @@ describe("MCP", () => {
     await assert.rejects(mcpClient(`${base}/mcp/${newKey}`));
   });
 
+  test("a new link can leave the others working, up to a limit; turning off ends them all", async () => {
+    const t = await signup("manylinks");
+    const add = () => post("/api/connector-key", { keepOthers: true }, t);
+    const keys = [(await json(await add())).key, (await json(await add())).key];
+    for (const k of keys) await (await mcpClient(`${base}/mcp/${k}`)).close();
+    assert.equal((await json(await get("/api/me", t))).connectorKey.count, 2);
+    for (let i = 2; i < 10; i++) assert.equal((await add()).status, 200);
+    assert.equal((await add()).status, 400);
+    await fetch(`${base}/api/connector-key`, { method: "DELETE", headers: { Authorization: `Bearer ${t}` } });
+    for (const k of keys) await assert.rejects(mcpClient(`${base}/mcp/${k}`));
+  });
+
+  test("tools that were renamed still answer to their old names, without being listed", async () => {
+    const t = await signup("oldtools");
+    const n = note({ body: "<h1>Groceries</h1><p>Milk</p>" });
+    await push(t, [n]);
+    const client = await mcpClient(`${base}/mcp/${(await json(await post("/api/connector-key", {}, t))).key}`);
+    const found = parse(await client.callTool({ name: "search_notes", arguments: { query: "milk" } }));
+    assert.equal(found.results[0].id, n.id);
+    assert.match(parse(await client.callTool({ name: "get_note", arguments: { id: n.id } })).content, /Milk/);
+    const names = (await client.listTools()).tools.map((x) => x.name);
+    assert.ok(!names.includes("get_note") && !names.includes("search_notes"));
+    await client.close();
+  });
+
+  test("a body that isn't JSON gets a JSON-RPC parse error", async () => {
+    const res = await fetch(`${base}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{nope" });
+    assert.equal(res.status, 400);
+    assert.equal((await json(res)).error.code, -32700);
+  });
+
   test("the old shared token still works, as the first account, even with / in it", async () => {
     const s = await startServer();
     const t = (
@@ -634,10 +665,12 @@ describe("MCP", () => {
 
     const client = await mcpClient(`${s.base}/mcp/${key}`);
     await client.callTool({ name: "search", arguments: { query: "anything" } });
+    await client.callTool({ name: "fetch", arguments: { id: "missing" } });
     await client.close();
     await assert.rejects(mcpClient(`${s.base}/mcp/wrong-token`));
     s.server.close();
 
+    assert.ok(lines.some((l) => /^mcp 200 tools\/call fetch .*\(tool error\)/.test(l)), lines.join("\n"));
     assert.ok(lines.some((l) => /^mcp 200 initialize \d+ms assistant via url/.test(l)), lines.join("\n"));
     assert.ok(lines.some((l) => /^mcp 200 tools\/call search \d+ms/.test(l)), lines.join("\n"));
     assert.ok(lines.some((l) => /^mcp 401 initialize .*\(no or unknown key\)/.test(l)), lines.join("\n"));

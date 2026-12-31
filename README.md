@@ -107,8 +107,8 @@ quotes, code blocks, `---` dividers, links, **bold**, *italic*, ~~strike~~, `==h
 and `` `code` ``. A note read with `fetch` (its `content`) can be edited and sent back with `replace` without losing anything.
 
 Each account creates its own private connector link in the app under **Settings → Connector Link**
-(assistants can't type a password, so they use this link instead). The link is shown once; you can
-replace it (the old one stops working) or turn it off at any time.
+(assistants can't type a password, so they use this link instead). The link is shown once.
+Make one per assistant (up to 10): a new link leaves the others working, and **Turn Off** ends them all.
 AI connectors need to reach your server over **public HTTPS** (deploy it, or use a tunnel such as
 `cloudflared tunnel --url http://localhost:8787` while testing).
 
@@ -135,7 +135,7 @@ claude mcp add --transport http propernotes https://YOUR-SERVER/mcp --header "Au
 Notes the assistant creates sync to all your devices; links it returns (`https://YOUR-SERVER/#/note/<id>`)
 open the note in the web app.
 
-> Treat the connector link like a password. Replace it in Settings if it may have leaked.
+> Treat the connector link like a password. If one may have leaked, turn your links off in Settings and make new ones.
 >
 > Servers set up before accounts existed: the old `QUILL_TOKEN` link keeps working and acts as the first
 > account. Once your assistants use a personal connector link, remove `QUILL_TOKEN` from the server's settings.

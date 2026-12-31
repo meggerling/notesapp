@@ -878,8 +878,10 @@ function ConnectorSection() {
   }, []);
 
   const create = async () => {
+    // Servers from before accounts could have several links replace the one there is.
     if (
       info &&
+      info.count === undefined &&
       !(await confirmDialog({
         title: "Replace your connector link?",
         message: "The current link stops working, so you'll need to update it in Claude and ChatGPT.",
@@ -893,7 +895,7 @@ function ConnectorSection() {
     try {
       const r = await createConnectorLink();
       setFresh(r);
-      setInfo({ createdAt: Date.now() });
+      setInfo({ createdAt: Date.now(), count: info?.count === undefined && info ? undefined : (info?.count ?? 0) + 1 });
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -901,10 +903,11 @@ function ConnectorSection() {
     }
   };
 
+  const links = info ? (info.count ?? 1) : 0;
   const revoke = async () => {
     const ok = await confirmDialog({
-      title: "Turn off your connector link?",
-      message: "Claude and ChatGPT lose access to your notes.",
+      title: links > 1 ? `Turn off all ${links} connector links?` : "Turn off your connector link?",
+      message: "Every assistant using a link loses access to your notes. Apps you signed in to stay connected.",
       confirmLabel: "Turn Off",
       destructive: true,
     });
@@ -925,7 +928,7 @@ function ConnectorSection() {
       <h3>Connector Link</h3>
       <p className="muted">
         For tools that can't sign in (like Claude Code), use a private link instead. Anyone with the link can reach
-        your notes, so keep it to yourself.
+        your notes, so keep it to yourself. Make one for each assistant: a new link leaves the others working.
       </p>
 
       {fresh ? (
@@ -946,7 +949,8 @@ function ConnectorSection() {
         </>
       ) : info ? (
         <p className="account-line">
-          Connector link created {new Date(info.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" })}.
+          {links > 1 ? `${links} connector links, the newest created` : "Connector link created"}{" "}
+          {new Date(info.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" })}.
         </p>
       ) : null}
 
@@ -955,11 +959,11 @@ function ConnectorSection() {
       {info !== undefined && (
         <div className="row-buttons start">
           <button className={info ? "text-btn" : "primary-btn small"} disabled={busy} onClick={create}>
-            {busy ? "Creating…" : info ? "Replace Link…" : "Create Connector Link"}
+            {busy ? "Creating…" : !info ? "Create Connector Link" : info.count === undefined ? "Replace Link…" : "New Link"}
           </button>
           {info && (
             <button className="text-btn danger" onClick={revoke}>
-              Turn Off
+              {links > 1 ? "Turn Off All" : "Turn Off"}
             </button>
           )}
         </div>
