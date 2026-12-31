@@ -351,6 +351,14 @@ async function tourPhone(page, seen) {
   await page.locator('[role="menu"] [data-command="note.listOptions"]').click();
   await page.waitForSelector('.sheet[aria-label="Note Settings"]');
   await collect(page, seen);
+  // The list's ••• menu has Select Notes (a phone has no ⌘-click).
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".sheet"));
+  await page.getByRole("button", { name: "Back to" }).click();
+  await settled(page);
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await collect(page, seen);
+  await page.keyboard.press("Escape");
 }
 
 test("every command has a keyboard path and a mouse path", async () => {
@@ -1839,6 +1847,8 @@ test("Smart Folders: save a search, rename it, change its search; it holds no no
   await field.fill("in:Recipes");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector(".list-title h1")?.textContent === "Baking");
+  // (Saved, then shown: the name is already "Baking", so wait for the search itself.)
+  await page.locator(".smart-query code", { hasText: "in:Recipes" }).waitFor();
   assert.equal(await page.locator(".smart-query code").textContent(), "in:Recipes");
   assert.deepEqual(await titles(), ["Bread", "Pancakes"]);
   assert.equal(await smartRow.locator(".count").textContent(), "2");
@@ -2267,6 +2277,43 @@ test("settings on a phone: a list of panes, then the pane", async () => {
   assert.ok(!(await page.locator(".settings-nav").isVisible()));
   await page.getByRole("button", { name: "Back to Settings" }).click();
   await page.locator(".settings-pane-btn", { hasText: "Appearance" }).waitFor();
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("on a phone: the folders screen, and Select mode in the note list", async () => {
+  const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  // The folders are a screen on paper, with Settings at the top and search at the bottom.
+  await page.getByRole("button", { name: "Folders" }).click();
+  await settled(page);
+  const desk = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--desk").trim());
+  assert.equal(await page.locator(".sidebar").evaluate((el) => getComputedStyle(el).getPropertyValue("--text").trim()), await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--text").trim()), "paper, not the cover");
+  assert.ok(desk);
+  assert.ok(await page.locator(".sidebar-header [data-command='app.settings']").isVisible());
+  await page.locator(".folders-search").tap();
+  await settled(page);
+  await page.waitForFunction(() => document.activeElement?.closest(".list-bottom .search"));
+  assert.equal(await page.locator(".large-title-text").textContent(), "Everything");
+
+  // ••• ▸ Select Notes: taps tick notes instead of opening them, and the bar acts on the ticked ones.
+  await openMenu(page, page.getByRole("button", { name: "View options" }));
+  await page.locator('[role="menu"] [data-command="view.select"]').tap();
+  const bar = page.locator(".select-bar");
+  await bar.waitFor();
+  assert.equal(await bar.locator(".select-count").textContent(), "Select notes");
+  await row(page, "Ideas").tap();
+  await row(page, "Bread").tap();
+  assert.equal(await bar.locator(".select-count").textContent(), "2 selected");
+  assert.equal(await page.locator(".app").getAttribute("data-view"), "list", "no note opened");
+  await row(page, "Bread").tap();
+  assert.equal(await bar.locator(".select-count").textContent(), "1 selected");
+  await row(page, "Pancakes").tap();
+  await bar.locator('[data-command="note.trash"]').tap();
+  await page.waitForFunction(() => document.querySelectorAll('.note-list [role="option"]').length === 2);
+  assert.deepEqual(await page.$$eval('.note-list [role="option"]', (els) => els.map((e) => e.dataset.title).sort()), ["Bread", "Packing"]);
+  await bar.getByRole("button", { name: "Done" }).tap();
+  await bar.waitFor({ state: "detached" });
+  await page.locator(".list-bottom .search").waitFor();
   assert.deepEqual(errors, []);
   await context.close();
 });

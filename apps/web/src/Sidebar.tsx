@@ -234,6 +234,7 @@ export function Sidebar(props: {
     </ul>
   );
 
+  const phone = isMobile();
   return (
     <nav className="sidebar" aria-label="Folders">
       <header className="sidebar-header">
@@ -243,11 +244,19 @@ export function Sidebar(props: {
             Proper<span className="brand-accent">Notes</span>
           </span>
         </h1>
-        <Tip label="New Folder" keys={keysOf("folder.new")}>
-          <button className="icon-btn" aria-label="New folder" data-command="folder.new" onClick={() => setNaming(true)}>
-            <I.FolderPlus />
-          </button>
-        </Tip>
+        <span className="toolbar-group">
+          <Tip label="New Folder" keys={keysOf("folder.new")}>
+            <button className="icon-btn" aria-label="New folder" data-command="folder.new" onClick={() => setNaming(true)}>
+              <I.FolderPlus />
+            </button>
+          </Tip>
+          {/* On a phone the folders are a screen of their own: Settings is at the top right, as iPhone apps have it. */}
+          {phone && (
+            <button className="icon-btn" onClick={props.onSettings} aria-label="Settings" data-command="app.settings">
+              <I.Gear />
+            </button>
+          )}
+        </span>
       </header>
       <ContextMenu
         trigger={tree}
@@ -261,12 +270,27 @@ export function Sidebar(props: {
       <footer className="sidebar-footer">
         <SyncDrop onSignIn={props.onSignIn} />
         <span className="toolbar-group">
-          <Tip label="Settings" keys={keysOf("app.settings")}>
-            <button className="icon-btn" onClick={props.onSettings} aria-label="Settings" data-command="app.settings">
-              <I.Gear />
+          {!phone && (
+            <Tip label="Settings" keys={keysOf("app.settings")}>
+              <button className="icon-btn" onClick={props.onSettings} aria-label="Settings" data-command="app.settings">
+                <I.Gear />
+              </button>
+            </Tip>
+          )}
+          {/* On a phone: search at the bottom, as on the note list (it searches everything), and a new note in reach of a thumb. */}
+          {phone && (
+            <button
+              className="folders-search"
+              data-command="app.search"
+              onClick={() => {
+                onScope("all");
+                requestAnimationFrame(() => run("app.search"));
+              }}
+            >
+              <I.Search width={17} height={17} />
+              Search
             </button>
-          </Tip>
-          {/* On a phone, a new note from the folders too, in reach of a thumb (Apple Notes). */}
+          )}
           <button className="compose-btn mobile-only" onClick={() => run("note.new")} aria-label="New note" data-command="note.new">
             <I.Compose />
           </button>

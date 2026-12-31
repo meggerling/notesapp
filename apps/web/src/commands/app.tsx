@@ -780,6 +780,16 @@ export const appCommands: Command[] = [
     run: (ctx) => ctx.app.setView({ gallery: false }),
   },
   {
+    id: "view.select",
+    title: "Select Notes",
+    group: "View",
+    icon: I.Check,
+    keywords: "multiple several bulk choose edit",
+    // A phone has no ⌘-click: this is how several notes are moved, pinned or deleted at once.
+    when: (ctx) => isMobile() && ctx.scope !== "flagged",
+    run: (ctx) => ctx.app.selectNotes(),
+  },
+  {
     id: "view.gallery",
     title: "View as Gallery",
     group: "View",

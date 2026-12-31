@@ -36,6 +36,8 @@ export interface AppActions {
   showShortcuts(): void;
   focusSearch(): void;
   toggleSidebar(): void;
+  /** A phone's Select mode for the note list: starts it, or ends it. */
+  selectNotes(): void;
   back(): void;
   forward(): void;
   /** Starts naming a new folder in the sidebar. */
