@@ -179,6 +179,12 @@ Appearance and Keyboard stay with the device. Visible to Claude & ChatGPT is enf
 every read there goes through `seen`, which leaves out a note whose setting (its own, its folder's, your
 default) is off.
 
+Built in phase 3 (`claude/iphone-pass`): the folders screen on paper (grouped cards, Settings at the top right,
+search and New Note at the bottom), floating translucent bars on the list and note screens with solid ones
+under Reduce Transparency, and Select mode for the note list (••• ▸ Select Notes). Still open from §3: medium
+and large stops for sheets (they already have a grabber and swipe away), the format bar that follows the
+selection, and the pass on a real iPhone.
+
 Each phase ends shippable, with end-to-end tests in `apps/web/e2e` as before.
 
 ## 6. Decisions

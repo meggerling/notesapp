@@ -37,7 +37,7 @@ import { CommandBar } from "./CommandBar";
 import { ShortcutsSheet } from "./ShortcutsSheet";
 import { SelectionSummary } from "./SelectionSummary";
 import { FolderMenuItems, NoteMenuItems, TagMenuItems, TemplateMenuItems, ViewMenuItems } from "./menus";
-import { bindAppKeys, currentContext, keysOf, places, run, setAppContext, swallowTyping, type AppActions, type BarMode } from "./commands";
+import { bindAppKeys, command, currentContext, keysOf, places, run, setAppContext, swallowTyping, type AppActions, type BarMode } from "./commands";
 import { syncDesktopMenu } from "./desktopMenu";
 import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
 import { viewPrefs } from "./viewPrefs";
@@ -100,6 +100,8 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** Notes selected together (⌘-click, ⇧-click, ⌘A). Two or more replace the editor with a summary. */
   const [picked, setPicked] = useState<string[]>([]);
+  /** A phone's Select mode (the list's ••• ▸ Select Notes): taps tick notes, and a bar acts on them. */
+  const [selecting, setSelecting] = useState(false);
   /** Where a ⇧-click or ⇧↓ range starts. */
   const anchor = useRef<string | null>(null);
   const [query, setQuery] = useState("");
@@ -343,9 +345,9 @@ export function App() {
   const pickedSet = useMemo(() => {
     const shown = new Set(visible.map((n) => n.id));
     const still = picked.filter((id) => shown.has(id));
-    return new Set(still.length >= 2 ? still : []);
-  }, [picked, visible]);
-  const multi = pickedSet.size >= 2;
+    return new Set(still.length >= (selecting ? 1 : 2) ? still : []);
+  }, [picked, visible, selecting]);
+  const multi = pickedSet.size >= (selecting ? 1 : 2);
   const menuTarget = menuNote ? everyNote.find((n) => n.id === menuNote) : undefined;
   const targets = menuTarget ? [menuTarget] : multi ? visible.filter((n) => pickedSet.has(n.id)) : selected ? [selected] : [];
 
@@ -473,6 +475,7 @@ export function App() {
   }, [visible, multi]);
 
   const goTo = (s: Scope) => {
+    setSelecting(false);
     setScope(s);
     setQuery("");
     setRenaming(false);
@@ -510,6 +513,7 @@ export function App() {
 
   /** A click or arrow key on a note in the list (see PickMode). */
   const pick = (id: string, mode: PickMode) => {
+    if (selecting) return setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
     // A search that led somewhere is worth offering again.
     if (q && mode === "only") rememberSearch(q);
     // On a phone the list and the note take turns, so there's no selecting several.
@@ -729,6 +733,10 @@ export function App() {
         searchRef.current?.select();
       });
     },
+    selectNotes: () => {
+      setPicked([]);
+      setSelecting((on) => !on);
+    },
     toggleSidebar: () => {
       const toggle = () =>
         setSidebarHidden((h) => {
@@ -890,7 +898,7 @@ export function App() {
         folderMenu={openTagKey !== null ? <TagMenuItems /> : <FolderMenuItems />}
       />
 
-      <section className="list-pane" aria-label={scopeName}>
+      <section className="list-pane" aria-label={scopeName} data-selecting={selecting || undefined}>
         <PaneResizer pane="list" />
         <header className="list-header">
           <button className="icon-btn mobile-only back" onClick={() => goBack("list")} aria-label="Folders">
@@ -959,7 +967,25 @@ export function App() {
             )}
           </div>
         </header>
-        <div className="list-bottom">
+        {selecting && (
+          <div className="list-bottom select-bar" role="toolbar" aria-label="Selected notes">
+            <span className="select-count" aria-live="polite">
+              {pickedSet.size ? `${pickedSet.size} selected` : "Select notes"}
+            </span>
+            {(scope === "trash" ? ["note.restore", "note.deleteForever"] : ["note.moveTo", "note.pin", "note.trash"]).map((id) => (
+              <button key={id} className="icon-btn" disabled={!pickedSet.size} onClick={() => run(id)} aria-label={command(id).name ?? id} data-command={id}>
+                {(() => {
+                  const Icon = command(id).icon ?? I.FolderIcon; // (Move to Folder has no icon of its own)
+                  return <Icon />;
+                })()}
+              </button>
+            ))}
+            <button className="text-btn" onClick={() => actions.selectNotes()} data-command="view.select">
+              Done
+            </button>
+          </div>
+        )}
+        <div className="list-bottom" hidden={selecting}>
           <SearchField
             inputRef={searchRef}
             value={query}
@@ -1094,7 +1120,7 @@ export function App() {
               menuFor={menuNote}
               menu={<NoteMenuItems />}
               listKey={`${scope}|${q}`}
-              swipe={scope !== "trash"}
+              swipe={scope !== "trash" && !selecting}
               onSwipeAction={swipeAction}
               showFolder={!folder && scope !== "notes"}
               folders={folders}

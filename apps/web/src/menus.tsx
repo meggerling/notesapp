@@ -305,6 +305,12 @@ export function ViewMenuItems() {
   if (!isEnabled(command("view.sort"), ctx)) return null;
   return (
     <>
+      {isMobile() && (
+        <>
+          <CommandItem id="view.select" />
+          <MenuSeparator />
+        </>
+      )}
       <MenuGroup label="View as">
         <MenuRadioGroup value={ctx.view.gallery ? "gallery" : "list"} onChange={(v: string) => run(v === "gallery" ? "view.gallery" : "view.list")}>
           <MenuChoice value="list" command="view.list">
