@@ -1,3 +1,4 @@
+import AppIntents
 import Capacitor
 import WidgetKit
 
@@ -11,7 +12,21 @@ public class QuickCapturePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "pendingCaptures", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeCaptures", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSnapshot", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "takeLink", returnType: CAPPluginReturnPromise),
     ]
+
+    /// An action (Siri, Shortcuts, a Control Center control: Shared/Intents.swift) left a link while the
+    /// app was running: tell the page, which takes it.
+    override public func load() {
+        NotificationCenter.default.addObserver(forName: PendingLink.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.notifyListeners("link", data: [:])
+        }
+    }
+
+    /// -> { url?: string }: the propernotes:// link an action left for the app, once.
+    @objc func takeLink(_ call: CAPPluginCall) {
+        if let url = PendingLink.take() { call.resolve(["url": url]) } else { call.resolve([:]) }
+    }
 
     /// -> { json: "[{ id, title?, text?, url?, folderId?, createdAt }]" }, oldest first. They stay until removed.
     @objc func pendingCaptures(_ call: CAPPluginCall) {
@@ -47,5 +62,36 @@ public class QuickCapturePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         WidgetCenter.shared.reloadAllTimelines()
         call.resolve()
+    }
+}
+
+/// What Siri and Spotlight offer without any setup, and the Shortcuts app lists under ProperNotes.
+@available(iOS 16.0, *)
+struct ProperNotesShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: NewNoteIntent(),
+            phrases: ["New note in \(.applicationName)", "Start a note in \(.applicationName)"],
+            shortTitle: "New Note",
+            systemImageName: "square.and.pencil"
+        )
+        AppShortcut(
+            intent: NewChecklistIntent(),
+            phrases: ["New checklist in \(.applicationName)", "Start a checklist in \(.applicationName)"],
+            shortTitle: "New Checklist",
+            systemImageName: "checklist"
+        )
+        AppShortcut(
+            intent: AddNoteIntent(),
+            phrases: ["Add a note in \(.applicationName)", "Add to \(.applicationName)"],
+            shortTitle: "Add Note",
+            systemImageName: "plus"
+        )
+        AppShortcut(
+            intent: SearchNotesIntent(),
+            phrases: ["Search \(.applicationName)", "Search my notes in \(.applicationName)"],
+            shortTitle: "Search Notes",
+            systemImageName: "magnifyingglass"
+        )
     }
 }
