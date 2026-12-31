@@ -1646,6 +1646,12 @@ mark.hit {
     opacity var(--dur-base) var(--ease-out),
     transform var(--dur-base) var(--ease-out);
 }
+/* A phone's note menu (☰) holds the whole toolbar: let it use the screen's height, so Move to Trash shows. */
+@media (max-width: 767px) {
+  .menu {
+    max-height: min(680px, var(--available-height, 80vh));
+  }
+}
 .menu[data-starting-style],
 .menu[data-ending-style] {
   opacity: 0;
@@ -4288,6 +4294,18 @@ li[data-armed] .row-act.move {
   flex: none;
   font-size: 12.5px;
   color: var(--muted);
+}
+/* The note's folder, in its menu on a phone: the folder's dot and name, cut short if it's long. */
+.menu-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 132px;
+}
+.menu-folder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .reminder-custom {
   display: flex;

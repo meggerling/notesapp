@@ -1285,6 +1285,40 @@ test("on a phone: a note slides in, and a swipe from the left edge takes it away
   await context.close();
 });
 
+test("on a phone: a note's toolbar is Back and ☰, whose menu has its folder and reminder too", async () => {
+  // The narrowest iPhone there is.
+  const { context, page, errors } = await openApp({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
+  await row(page, "Pancakes").click();
+  await settled(page);
+
+  // Nothing runs off the screen's edge.
+  const bar = await page.$eval(".editor-pane .toolbar", (t) => ({
+    fits: t.scrollWidth <= t.clientWidth,
+    buttons: [...t.querySelectorAll("button")].filter((b) => b.checkVisibility()).map((b) => b.getAttribute("aria-label")),
+  }));
+  assert.ok(bar.fits, "the toolbar fits the screen");
+  assert.equal(bar.buttons.length, 2, `only Back and the menu: ${bar.buttons}`);
+  assert.match(bar.buttons[0], /^Back to /);
+  assert.equal(bar.buttons[1], "Note options");
+
+  // Its menu says which folder the note is in, and has what the toolbar has on a wider screen.
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  assert.match(await page.getByRole("menuitem", { name: /^Folder/ }).textContent(), /Recipes/);
+  for (const name of ["Pin Note", "Move Note to Trash"]) await page.getByRole("menuitem", { name }).waitFor();
+
+  // Add Reminder… opens the reminder's menu once this one has gone; then the row says when it's due.
+  await page.getByRole("menuitem", { name: "Add Reminder…" }).click();
+  await page.locator('.menu[aria-label="Reminder"] [role="menuitem"]').first().click();
+  await page.waitForFunction(() => document.querySelector(".reminder-chip")?.textContent?.includes("Remind me"));
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  assert.ok((await page.getByRole("menuitem", { name: /^Reminder/ }).locator(".menu-meta").textContent()).length > 0, "when it's due");
+  await closeMenus(page);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("on a phone: swipe a note to pin, move or delete it", async () => {
   const { context, page, errors } = await openApp({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const { drag, touch } = await finger(context, page);

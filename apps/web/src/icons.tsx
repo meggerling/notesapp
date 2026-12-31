@@ -295,6 +295,12 @@ export const ArrowDown = (p: SVGProps<SVGSVGElement>) => (
   </svg>
 );
 /** Plain text: lines with no bullets. */
+/** Three bars: the menu that holds a note's actions on a phone, where its toolbar has no room. */
+export const Hamburger = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </svg>
+);
 export const TextLines = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <path d="M4 6h16M4 12h16M4 18h10" />

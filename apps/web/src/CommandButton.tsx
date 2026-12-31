@@ -37,7 +37,7 @@ export function CommandButton(props: { id: string; state: ButtonState; className
  * A menu row for a registry command, as it stands right now: its title ("Pin 3 Notes"), icon and
  * shortcut, and greyed out when it doesn't apply.
  */
-export function CommandItem(props: { id: string; arg?: unknown; label?: string; icon?: ReactNode; danger?: boolean }) {
+export function CommandItem(props: { id: string; arg?: unknown; label?: string; icon?: ReactNode; danger?: boolean; meta?: ReactNode }) {
   const ctx = currentContext();
   const c = command(props.id);
   const Icon = c.icon;
@@ -47,6 +47,7 @@ export function CommandItem(props: { id: string; arg?: unknown; label?: string; 
       icon={props.icon ?? (Icon ? <Icon width={16} height={16} /> : <span className="menu-blank" />)}
       keys={keysOf(props.id)}
       danger={props.danger}
+      meta={props.meta}
       disabled={!isEnabled(c, ctx)}
       onClick={() => run(props.id, props.arg)}
     >
