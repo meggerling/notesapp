@@ -3,9 +3,11 @@ import {
   BUILT_IN_LIST_RULES,
   MAX_FLAGS,
   MIN_FLAGS,
-  PRIORITY_NAMES,
+  PRIORITIES,
   cleanListRules,
+  flagColor,
   flagColours,
+  flagName,
   noteListRules,
   type ListRules,
   type NoteListRules,
@@ -34,9 +36,29 @@ export interface Settings {
   carryFlags: boolean;
   /** Letter keys (N, /, ?, G then E…) work as shortcuts when you aren't typing. */
   singleKeys: boolean;
+  /** Paper, Midnight, or whichever the system is using. This device. */
+  theme: Theme;
+  /** The size of a note's text, in px. This device. */
+  textSize: number;
+  /** The typeface of a note's text (titles stay in the serif). This device. */
+  noteFont: NoteFont;
+  /** How wide a note's text column is, where the note isn't Full Width. This device. */
+  lineWidth: LineWidth;
+  /** Curly quotes, — and … as you type. */
+  smartPunctuation: boolean;
+  /** Underline misspelled words in notes. */
+  spellcheck: boolean;
+  /** The Settings pane last open, to open there again. */
+  settingsPane: string;
   /** iPhone: show a notification when a note changes on another device (it syncs either way). */
   changeAlerts: boolean;
 }
+
+export type Theme = "system" | "light" | "dark";
+export type NoteFont = "sans" | "serif" | "mono";
+export type LineWidth = "narrow" | "medium" | "wide";
+export const TEXT_SIZES: readonly number[] = [14, 15, 16, 17, 18, 20];
+const oneOf = <T extends string>(v: unknown, all: readonly T[], or: T): T => (all.includes(v as T) ? (v as T) : or);
 
 const KEY = "quill.settings";
 const listeners = new Set<() => void>();
@@ -70,6 +92,13 @@ function read(): Settings {
     ),
     carryFlags: s.carryFlags ?? true,
     singleKeys: s.singleKeys ?? true,
+    theme: oneOf(s.theme, ["system", "light", "dark"], "system"),
+    textSize: TEXT_SIZES.includes(s.textSize as number) ? (s.textSize as number) : 16,
+    noteFont: oneOf(s.noteFont, ["sans", "serif", "mono"], "sans"),
+    lineWidth: oneOf(s.lineWidth, ["narrow", "medium", "wide"], "medium"),
+    smartPunctuation: s.smartPunctuation ?? true,
+    spellcheck: s.spellcheck ?? true,
+    settingsPane: typeof s.settingsPane === "string" ? s.settingsPane : "",
     changeAlerts: !!s.changeAlerts,
   };
 }
@@ -93,15 +122,50 @@ export const settings = {
   },
 };
 
-/** The rules a note's lists follow: its own, then your defaults. */
-export const listRulesOf = (note: { lists?: NoteListRules | null } | null | undefined): ListRules =>
-  noteListRules(current.listDefaults, note?.lists);
+// Folders' list options, by folder id (App keeps this up to date from the database), so a note's rules
+// can be worked out anywhere without a database read.
+let folderLists = new Map<string, NoteListRules>();
+
+/** Takes the folders' list options; a change re-renders whatever reads `settings` (their notes' rules changed). */
+export function setFolderLists(folders: readonly { id: string; lists?: NoteListRules | null; deleted?: boolean }[]) {
+  const next = new Map<string, NoteListRules>();
+  for (const f of folders) if (f.lists && !f.deleted) next.set(f.id, f.lists);
+  const key = (m: Map<string, NoteListRules>) => JSON.stringify([...m].sort());
+  if (key(next) === key(folderLists)) return;
+  folderLists = next;
+  current = { ...current }; // a new snapshot, so subscribers see a change
+  listeners.forEach((l) => l());
+}
+
+/** A folder's own list options, or null. */
+export const folderListsOf = (id: string | null | undefined): NoteListRules | null => (id ? (folderLists.get(id) ?? null) : null);
+
+/** The rules a note's lists follow: its own, then its folder's, then your defaults. */
+export const listRulesOf = (note: { lists?: NoteListRules | null; folderId?: string | null } | null | undefined): ListRules =>
+  noteListRules(current.listDefaults, folderListsOf(note?.folderId), note?.lists);
+
+/** The rules a folder's notes follow unless they change them: its own, then your defaults. */
+export const folderRulesOf = (folder: { lists?: NoteListRules | null } | null | undefined): ListRules =>
+  noteListRules(current.listDefaults, folder?.lists);
+
+/**
+ * The flag colours you chose, as CSS custom properties (--flag-red: #ff8800…) for an element whose flags
+ * follow `rules`. Flags you didn't recolour keep the theme's colours.
+ */
+export function flagVars(rules: ListRules): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of PRIORITIES) {
+    const c = flagColor(rules, p);
+    if (c) out[`--flag-${p}`] = c;
+  }
+  return out;
+}
 
 /** The choices for Flag Colours: 3 to 6. */
 export const FLAG_COUNTS: readonly number[] = Array.from({ length: MAX_FLAGS - MIN_FLAGS + 1 }, (_, i) => MIN_FLAGS + i);
 
-/** "Red, yellow, green and blue": the colours offered with `count` of them, most urgent first. */
-export function flagColourList(count: number): string {
-  const names = flagColours(count).map((p, i) => (i ? PRIORITY_NAMES[p].toLowerCase() : PRIORITY_NAMES[p]));
+/** "Urgent, Soon, Green and Blue": the flags offered under `rules`, most urgent first. */
+export function flagList(rules: ListRules, count = rules.flagCount): string {
+  const names = flagColours(count).map((p) => flagName(rules, p));
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }

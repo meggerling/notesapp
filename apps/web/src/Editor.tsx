@@ -11,7 +11,7 @@ import { ShareSheet } from "./ShareSheet";
 import { Presence, useOthers } from "./Presence";
 import Typography from "@tiptap/extension-typography";
 import type { Slice } from "@tiptap/pm/model";
-import { ASSISTANT_NAMES, LIST_ORDER_NAMES, PRIORITY_NAMES, folderInk, htmlToMarkdown, noteListRules, type ListRules } from "@quill/shared";
+import { ASSISTANT_NAMES, LIST_ORDER_NAMES, flagName, folderInk, htmlToMarkdown, type ListRules } from "@quill/shared";
 import { editedTogether, ownerName, sharedByMe, sharedWithMe, viewOnly, type LocalFolder, type LocalNote } from "./db";
 import { FieldsBar } from "./FieldsBar";
 import { useFields } from "./noteFields";
@@ -45,7 +45,7 @@ import { EditorKeys, currentItemType } from "./editorKeys";
 import { pickState, setPicks, togglePick, type PickState } from "./multiSelect";
 import { command, currentContext, isEnabled, keysOf, run, setActiveEditor } from "./commands";
 import { CommandButton, type ButtonState } from "./CommandButton";
-import { isNative, settings } from "./settings";
+import { flagVars, isNative, listRulesOf, settings } from "./settings";
 import { ensureNotificationPermission } from "./notifications";
 import { Ring, statsOf } from "./NoteList";
 import { Menu, MenuGroup, MenuItem, MenuSeparator, Tip, confirmDialog, toast } from "./ui";
@@ -199,6 +199,8 @@ function NoteEditor({
   const [moveMenu, setMoveMenu] = useState<DOMRect | null>(null);
   const [noteMenu, setNoteMenu] = useState<DOMRect | null>(null);
   const [reminderMenu, setReminderMenu] = useState<DOMRect | null>(null);
+  // What to open once the note's menu has closed (a menu opened from it, on a phone).
+  const afterNoteMenu = useRef<(() => void) | null>(null);
   const remindAt = note.remindAt ?? null;
   const now = useNow(30_000);
   const reminderSet = remindAt !== null && remindAt > now;
@@ -209,9 +211,10 @@ function NoteEditor({
   const [glow, setGlow] = useState<{ top: number; left: number; width: number; height: number; at: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [focusAtEnd] = useState(() => justCreated.delete(note.id));
-  // How this note's lists keep order: its own rules, then your defaults. Read by the list tools on every change.
-  const { listDefaults } = useSyncExternalStore(settings.subscribe, settings.get);
-  const rules = noteListRules(listDefaults, note.lists);
+  // How this note's lists keep order and what its flags look like: its own rules, then its folder's, then
+  // your defaults. Read by the list tools on every change.
+  useSyncExternalStore(settings.subscribe, settings.get);
+  const rules = listRulesOf(note);
   const rulesRef = useRef(rules);
   rulesRef.current = rules;
 
@@ -230,7 +233,8 @@ function NoteEditor({
           ]
         : []),
       // Smart punctuation: curly quotes, — and …, arrows. Not (c) → © and the like.
-      Typography.configure({
+      // Settings ▸ Writing can turn it off (for the next note opened).
+      ...(settings.get().smartPunctuation ? [Typography.configure({
         copyright: false,
         trademark: false,
         servicemark: false,
@@ -245,7 +249,7 @@ function NoteEditor({
         multiplication: false,
         superscriptTwo: false,
         superscriptThree: false,
-      }),
+      })] : []),
       Sections.configure({ noteId: note.id }),
       ItemFolds.configure({ noteId: note.id }),
       FindInNote,
@@ -272,6 +276,7 @@ function NoteEditor({
     content: liveDoc ? undefined : note.body,
     editable: !trashed && !readOnly,
     editorProps: {
+      attributes: { spellcheck: String(settings.get().spellcheck) },
       // ⌘-click (or any click in a note that can't be edited) opens a link.
       handleClick: (view, _pos, event) => {
         const a = (event.target as HTMLElement).closest?.("a[href]");
@@ -451,7 +456,7 @@ function NoteEditor({
   const current = folderOf(note.folderId);
 
   return (
-    <section className="editor-pane" onPointerMove={(e) => e.pointerType === "mouse" && setTyping(false)}>
+    <section className={"editor-pane" + (rules.fullWidth ? " full-width" : "")} style={flagVars(rules)} onPointerMove={(e) => e.pointerType === "mouse" && setTyping(false)}>
       <header className="toolbar">
         <button className="icon-btn mobile-only back" onClick={onBack} aria-label={`Back to ${backLabel}`}>
           <I.Back /> <span>{backLabel}</span>
@@ -464,7 +469,8 @@ function NoteEditor({
             <button className="text-btn" onClick={() => run("note.restore")} data-command="note.restore">
               <I.Restore /> Recover
             </button>
-            <button className="text-btn danger" onClick={() => run("note.deleteForever")} data-command="note.deleteForever">
+            {/* On a phone it's in the menu (☰), which leaves room for the name to go back to. */}
+            <button className="text-btn danger desktop-only" onClick={() => run("note.deleteForever")} data-command="note.deleteForever">
               Delete
             </button>
             <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} />
@@ -476,7 +482,7 @@ function NoteEditor({
             <>
             <Tip label="Move to Folder" side="bottom">
               <button
-                className="move-btn"
+                className="move-btn desktop-only"
                 aria-haspopup="menu"
                 aria-expanded={!!moveMenu}
                 aria-label={`Folder: ${current?.name ?? "Unfiled"}. Move to another folder`}
@@ -491,7 +497,7 @@ function NoteEditor({
             </Tip>
             <Tip label={reminderSet ? `Reminder: ${reminderFmt.format(remindAt)}` : "Add Reminder"} side="bottom">
               <button
-                className={"icon-btn" + (reminderSet ? " active" : "")}
+                className={"icon-btn desktop-only" + (reminderSet ? " active" : "")}
                 onClick={(e) => setReminderMenu(e.currentTarget.getBoundingClientRect())}
                 aria-haspopup="menu"
                 aria-expanded={!!reminderMenu}
@@ -516,7 +522,7 @@ function NoteEditor({
             )}
             <Tip label={note.pinned ? "Unpin Note" : "Pin Note"} keys={keysOf("note.pin")} side="bottom">
               <button
-                className={"icon-btn" + (note.pinned ? " active" : "")}
+                className={"icon-btn desktop-only" + (note.pinned ? " active" : "")}
                 data-command="note.pin"
                 onClick={() => run("note.pin")}
                 aria-label={note.pinned ? "Unpin" : "Pin"}
@@ -526,11 +532,11 @@ function NoteEditor({
               </button>
             </Tip>
             <Tip label="Move to Trash" keys={keysOf("note.trash")} side="bottom">
-              <button className="icon-btn" onClick={() => run("note.trash")} aria-label="Move to Trash" data-command="note.trash">
+              <button className="icon-btn desktop-only" onClick={() => run("note.trash")} aria-label="Move to Trash" data-command="note.trash">
                 <I.Trash />
               </button>
             </Tip>
-            <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} />
+            <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} own={!!note.lists} />
           </div>
         )}
       </header>
@@ -608,8 +614,25 @@ function NoteEditor({
         ))}
       {reminderMenu && <ReminderMenu noteId={note.id} remindAt={remindAt} anchor={reminderMenu} onClose={() => setReminderMenu(null)} />}
       {noteMenu && (
-        <Menu anchor={noteMenu} onClose={() => setNoteMenu(null)} label="Note options" width={248}>
-          <NoteMenuItems inEditor />
+        <Menu
+          anchor={noteMenu}
+          onClose={() => {
+            setNoteMenu(null);
+            afterNoteMenu.current?.();
+            afterNoteMenu.current = null;
+          }}
+          label="Note options"
+          // A phone's menu has the folder and reminder too, with what they are at the right.
+          width={isMobile() ? 272 : 248}
+        >
+          <NoteMenuItems
+            inEditor
+            reminder={{
+              due: reminderSet ? reminderFmt.format(remindAt) : null,
+              // Once this menu has gone, so the reminder's menu opens from the same button.
+              onOpen: () => (afterNoteMenu.current = () => setReminderMenu(noteMenu)),
+            }}
+          />
         </Menu>
       )}
       {moveMenu && (
@@ -636,18 +659,23 @@ function NoteEditor({
   );
 }
 
-/** The note's ••• menu: everything else you can do to it (Duplicate, Copy Link, Copy as Markdown…). */
-function NoteMenuButton({ open, onOpen }: { open: boolean; onOpen: (anchor: DOMRect) => void }) {
+/**
+ * The note's ••• menu: everything else you can do to it (Duplicate, Copy Link, Copy as Markdown…).
+ * On a phone it's ☰, the toolbar's only button, and the menu has the folder, reminder, pin and trash too.
+ */
+function NoteMenuButton({ open, onOpen, own = false }: { open: boolean; onOpen: (anchor: DOMRect) => void; own?: boolean }) {
   return (
     <Tip label="More" side="bottom">
       <button
-        className="icon-btn"
+        className={"icon-btn note-menu-btn" + (own ? " has-own" : "")}
         aria-label="Note options"
+        title={own ? "This note has settings of its own" : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={(e) => onOpen(e.currentTarget.getBoundingClientRect())}
       >
-        <I.More />
+        <I.More className="desktop-only" />
+        <I.Hamburger className="mobile-only" />
       </button>
     </Tip>
   );
@@ -940,9 +968,9 @@ function GroupMenu({
               key={p}
               className={`flag-swatch flag-${p}` + (shared === p ? " on" : "")}
               onClick={act(() => ch().setItemsPriority(shared === p ? null : p, items).run())}
-              aria-label={`${PRIORITY_NAMES[p]} flag on ${items.length} items`}
+              aria-label={`${flagName(editorRules(editor), p)} flag on ${items.length} items`}
               aria-pressed={shared === p}
-              title={withKeys(`${PRIORITY_NAMES[p]} flag`, keysOf(`list.flag.${p}`))}
+              title={withKeys(`${flagName(editorRules(editor), p)} flag`, keysOf(`list.flag.${p}`))}
             >
               <I.Flag width={16} height={16} />
             </button>
@@ -1173,10 +1201,10 @@ function ItemMenu({ editor, pos, anchor, rules, onClose }: MenuState & { editor:
             key={p}
             className={`flag-swatch flag-${p}` + (priority === p ? " on" : "")}
             onClick={act(() => ch().setItemPriority(priority === p ? null : p, pos).run())}
-            aria-label={`${PRIORITY_NAMES[p]} flag`}
+            aria-label={`${flagName(rules, p)} flag`}
             aria-pressed={priority === p}
             data-command={`list.flag.${p}`}
-            title={withKeys(`${PRIORITY_NAMES[p]} flag`, keysOf(`list.flag.${p}`))}
+            title={withKeys(`${flagName(rules, p)} flag`, keysOf(`list.flag.${p}`))}
           >
             <I.Flag width={16} height={16} />
           </button>

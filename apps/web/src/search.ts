@@ -174,7 +174,7 @@ const HINTS: Record<string, string> = {
   "has:reminder": "Notes with a reminder",
   "todo:open": "Unchecked items left",
   "todo:done": "Every item checked",
-  ...Object.fromEntries(PRIORITIES.map((p) => [`flag:${p}`, `${PRIORITY_NAMES[p]} flags`])),
+  ...Object.fromEntries(PRIORITIES.map((p, i) => [`flag:${p}`, `Flag ${i + 1} (built-in: ${PRIORITY_NAMES[p].toLowerCase()})`])),
   "flag:any": "Any flag",
   "due:today": "Due today or overdue",
   "due:overdue": "Past their due date",

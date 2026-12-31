@@ -31,7 +31,7 @@ import {
   trashNote,
 } from "../actions";
 import { syncNow } from "../sync";
-import { FLAG_COUNTS, flagColourList, listRulesOf, settings } from "../settings";
+import { FLAG_COUNTS, folderListsOf, listRulesOf, settings } from "../settings";
 import { isMac } from "../platform";
 import { isMobile } from "../panes";
 import { lastUndo, remember, runUndo } from "../undo";
@@ -95,22 +95,27 @@ export const ICON_NAMES: Record<FolderIcon, string> = {
 const listNote = (ctx: CommandContext) => (live(ctx) && one(ctx) ? ctx.targets[0] : null);
 
 /** What a change of a note's list rules says it did. */
-function listRulesMessage(patch: Partial<ListRules>): string {
+function listRulesMessage(patch: Partial<ListRules>, outer: string): string {
+  // A setting taken off the note: it follows the level outside again.
+  const keys = Object.keys(patch) as (keyof ListRules)[];
+  if (keys.length && keys.every((k) => patch[k] === undefined)) return `This note follows ${outer} there again`;
+  if (patch.fullWidth !== undefined) return patch.fullWidth ? "This note uses the full width" : "This note keeps to a reading column";
   if (patch.flagsFirst !== undefined) return patch.flagsFirst ? "Flagged items go to the top of this note's lists" : "Flagged items stay where you put them";
   if (patch.checkedLast !== undefined) return patch.checkedLast ? "Checked items go to the bottom of this note's checklists" : "Checked items stay where they are";
-  if (patch.flagCount) return `This note offers ${patch.flagCount} flag colours: ${flagColourList(patch.flagCount).toLowerCase()}`;
+  if (patch.flagCount) return `This note offers ${patch.flagCount} flags`;
+  if ("flags" in patch) return "This note's flags changed";
   if (patch.order) return patch.order === "manual" ? "This note's lists stay in your order" : `This note's lists are kept sorted ${LIST_ORDER_NAMES[patch.order]}`;
-  return "This note's lists follow your defaults";
+  return "This note's settings changed";
 }
 
 /**
  * Changes the list rules of the targeted note (`patch`; null: back to your defaults). The open note's lists
  * sort to them at once (Editor.tsx); Undo puts the rules back, and the items too if nothing has changed since.
  */
-async function setListRules(ctx: CommandContext, patch: Partial<ListRules> | null) {
+export async function setListRules(ctx: CommandContext, patch: Partial<ListRules> | null) {
   const note = listNote(ctx);
   if (!note) return;
-  const defaults = settings.get().listDefaults;
+  const defaults = noteListRules(settings.get().listDefaults, folderListsOf(note.folderId));
   const before = noteListRules(defaults, note.lists);
   const lists = patch ? { ...note.lists, ...patch } : null;
   const after = noteListRules(defaults, lists);
@@ -118,7 +123,8 @@ async function setListRules(ctx: CommandContext, patch: Partial<ListRules> | nul
   // Only a note open here sorts now; and only a change of what applies moves anything.
   const editor = ctx.editor && ctx.note?.id === note.id ? ctx.editor : null;
   const moves = editor && (before.flagsFirst !== after.flagsFirst || before.checkedLast !== after.checkedLast || before.order !== after.order);
-  toast(listRulesMessage(patch ?? {}), async () => {
+  const outer = folderListsOf(note.folderId) ? "its folder" : "your defaults";
+  toast(patch ? listRulesMessage(patch, outer) : `This note follows ${outer}`, async () => {
     if (moves && !editor.isDestroyed) editor.commands.undoListRulesSort();
     await undoRules();
   });
@@ -296,7 +302,7 @@ export const appCommands: Command[] = [
   },
   {
     id: "note.flagCount",
-    title: "Flag Colours…",
+    title: "Number of Flags…",
     group: "Note",
     icon: I.Flag,
     keywords: "lists flags priority colours colors more blue purple gray grey",
@@ -305,13 +311,23 @@ export const appCommands: Command[] = [
     variants: (ctx) => {
       const note = listNote(ctx);
       const now = note ? listRulesOf(note).flagCount : null;
-      return FLAG_COUNTS.filter((n) => n !== now).map((n) => ({ arg: n, title: `Flag Colours: ${n}` }));
+      return FLAG_COUNTS.filter((n) => n !== now).map((n) => ({ arg: n, title: `Number of Flags: ${n}` }));
     },
     run: (ctx, arg) => (isFlagCount(arg) ? setListRules(ctx, { flagCount: arg }) : ctx.app.commandBar({ command: "note.flagCount" })),
   },
   {
+    id: "note.fullWidth",
+    title: "Full Width",
+    group: "Note",
+    keywords: "wide width column layout tables margins",
+    when: (ctx) => !!listNote(ctx),
+    checked: (ctx) => !!listNote(ctx) && listRulesOf(listNote(ctx)).fullWidth,
+    run: (ctx) => setListRules(ctx, { fullWidth: !listRulesOf(listNote(ctx)).fullWidth }),
+  },
+  {
     id: "note.listDefaults",
-    title: "Use My Defaults for Lists",
+    title: (ctx) => (folderListsOf(listNote(ctx)?.folderId) ? "Use the Folder's Settings" : "Use My Defaults"),
+    name: "Use My Defaults for This Note",
     group: "Note",
     keywords: "lists sort reset settings",
     when: (ctx) => !!listNote(ctx)?.lists,
@@ -319,10 +335,10 @@ export const appCommands: Command[] = [
   },
   {
     id: "note.listOptions",
-    title: "List Options…",
+    title: "Note Settings…",
     group: "Note",
     icon: I.Sort,
-    keywords: "lists sort flagged checked order settings",
+    keywords: "lists list options sort flagged checked order settings flags colours colors names customize full width",
     when: (ctx) => !!listNote(ctx),
     run: (ctx) => ctx.app.listOptions(listNote(ctx)!.id),
   },
@@ -632,6 +648,17 @@ export const appCommands: Command[] = [
     icon: I.Pencil,
     when: (ctx) => !!ctx.folder,
     run: (ctx) => ctx.app.renameFolder(),
+  },
+  {
+    id: "folder.listOptions",
+    title: (ctx) => `Settings for “${ctx.folder?.name}”…`,
+    name: "Folder Settings…",
+    group: "Folder",
+    icon: I.Sort,
+    keywords: "lists list options flags colours colors names sort checked order defaults folder full width",
+    // A Smart Folder holds no notes of its own.
+    when: (ctx) => !!ctx.folder && !ctx.folder.query,
+    run: (ctx) => ctx.app.folderListOptions(ctx.folder!.id),
   },
   {
     id: "folder.ink",

@@ -14,7 +14,7 @@ import { foldableItems } from "./itemFolds";
 import { isMobile } from "./panes";
 import * as I from "./icons";
 import { templateName } from "./templates";
-import { FLAG_COUNTS, listRulesOf } from "./settings";
+import { FLAG_COUNTS, folderListsOf, listRulesOf } from "./settings";
 
 const icon = (Icon: typeof I.Pin) => <Icon width={16} height={16} />;
 
@@ -38,11 +38,11 @@ function ListsSubmenu() {
         </MenuCheckboxItem>
       </MenuGroup>
       <MenuSeparator />
-      <MenuGroup label="Flag Colours">
+      <MenuGroup label="Number of Flags">
         <MenuRadioGroup value={String(rules.flagCount)} onChange={(n: string) => run("note.flagCount", Number(n))}>
           {FLAG_COUNTS.map((n) => (
             <MenuChoice key={n} value={String(n)} command="note.flagCount">
-              {n} Colours
+              {n} Flags
             </MenuChoice>
           ))}
         </MenuRadioGroup>
@@ -57,12 +57,9 @@ function ListsSubmenu() {
           ))}
         </MenuRadioGroup>
       </MenuGroup>
-      {note?.lists && (
-        <>
-          <MenuSeparator />
-          <CommandItem id="note.listDefaults" label="Use My Defaults" />
-        </>
-      )}
+      <MenuSeparator />
+      <CommandItem id="note.listOptions" label="All Note Settings…" />
+      {note?.lists && <CommandItem id="note.listDefaults" label={folderListsOf(note.folderId) ? "Use the Folder's Settings" : "Use My Defaults"} />}
     </MenuSubmenu>
   );
 }
@@ -143,9 +140,22 @@ function TagSubmenu() {
   );
 }
 
-/** What you can do to a note (or the selected notes): the editor's ••• button and right-click on a note. */
-export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
+/** The open note's reminder, for its menu on a phone: when it's due (if it's set), and how to change it. */
+export interface NoteReminder {
+  due: string | null;
+  onOpen: () => void;
+}
+
+/**
+ * What you can do to a note (or the selected notes): the editor's ••• button and right-click on a note.
+ * On a phone the editor's toolbar is only Back and this menu (☰), so it also shows the note's folder
+ * and its reminder, which have buttons of their own in the toolbar on a wider screen.
+ */
+export function NoteMenuItems({ inEditor = false, reminder }: { inEditor?: boolean; reminder?: NoteReminder }) {
   const ctx = currentContext();
+  const phone = inEditor && isMobile();
+  const here = phone && ctx.targets.length === 1 ? ctx.targets[0] : undefined;
+  const folder = here ? ctx.folders.find((f) => f.id === here.folderId) : undefined;
   // In the note's own ••• menu (not a right-click in the list): Find, and folding when it has sections.
   const sections = inEditor && !!ctx.editor && headings(ctx.editor.state.doc).some((h) => h.end > h.index + 1);
   const outline = inEditor && !!ctx.editor && foldableItems(ctx.editor.state.doc).length > 0;
@@ -171,7 +181,28 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
       )}
       <CommandItem id="note.pin" />
       {/* A phone has no room for a menu beside a menu: Move to… opens a sheet of folders. */}
-      {template ? null : isMobile() ? <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} /> : <MoveSubmenu />}
+      {template ? null : here ? (
+        <CommandItem
+          id="note.moveTo"
+          label="Folder"
+          icon={icon(I.FolderIcon)}
+          meta={
+            <span className="menu-folder">
+              <i className={"dot" + (folder ? "" : " hollow")} data-ink={folder ? folderInk(folder) : undefined} />
+              <span>{folder?.name ?? "Unfiled"}</span>
+            </span>
+          }
+        />
+      ) : isMobile() ? (
+        <CommandItem id="note.moveTo" label="Move to…" icon={icon(I.FolderIcon)} />
+      ) : (
+        <MoveSubmenu />
+      )}
+      {phone && reminder && !template && (
+        <MenuItem icon={icon(I.Bell)} meta={reminder.due ?? undefined} onClick={reminder.onOpen}>
+          {reminder.due ? "Reminder" : "Add Reminder…"}
+        </MenuItem>
+      )}
       {!isMobile() && !template && <TagSubmenu />}
       {inEditor && !template && <CommandItem id="note.addField" />}
       <CommandItem id="note.duplicate" label={template ? "Duplicate Template" : undefined} />
@@ -179,8 +210,17 @@ export function NoteMenuItems({ inEditor = false }: { inEditor?: boolean }) {
       {ctx.targets.length === 1 && (
         <>
           <MenuSeparator />
-          {/* A phone has no room for a menu beside a menu: List Options… opens a sheet. */}
-          {isMobile() ? <CommandItem id="note.listOptions" /> : <ListsSubmenu />}
+          {/* A phone has no room for a menu beside a menu: Note Settings… opens a sheet, with Full Width in it. */}
+          {isMobile() ? (
+            <CommandItem id="note.listOptions" />
+          ) : (
+            <>
+              <ListsSubmenu />
+              <MenuCheckboxItem command="note.fullWidth" checked={listRulesOf(ctx.targets[0]).fullWidth} onChange={() => run("note.fullWidth")}>
+                Full Width
+              </MenuCheckboxItem>
+            </>
+          )}
         </>
       )}
       {inEditor && (
@@ -228,6 +268,7 @@ export function FolderMenuItems() {
       <CommandItem id="note.new" />
       {folder.query && <CommandItem id="smart.edit" />}
       <CommandItem id="folder.rename" label={`Rename ${kind}`} />
+      {!folder.query && <CommandItem id="folder.listOptions" label="Folder Settings…" />}
       <MenuRadioGroup label="Ink" className="ink-row" value={folderInk(folder)} onChange={(ink) => run("folder.ink", ink)}>
         {FOLDER_INKS.map((ink) => (
           <MenuRadioItem key={ink} value={ink} label={INK_NAMES[ink]} className="ink-swatch" data-ink={ink} data-command="folder.ink" />

@@ -138,7 +138,8 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "note.tag",
       "note.duplicate",
       "-",
-      { submenu: "Lists", items: ["note.flagsFirst", "note.checkedLast", "-", "note.flagCount", "note.listOrder", "-", "note.listDefaults"] },
+      { submenu: "Lists", items: ["note.flagsFirst", "note.checkedLast", "-", "note.flagCount", "note.listOrder", "-", "note.listOptions", "note.listDefaults"] },
+      "note.fullWidth",
       "-",
       "note.history",
       "note.copyLink",
@@ -189,7 +190,7 @@ function entry(c: Command, ctx: CommandContext): MenuEntry {
       submenu: all.map((v) => ({
         id: c.id,
         arg: v.arg,
-        label: v.title.replace(/^(Go to|Move Note to|Move \d+ Notes to|Sort by|Tag Note|Tag \d+ Notes|Keep Lists Sorted:|Flag Colours:) /, ""),
+        label: v.title.replace(/^(Go to|Move Note to|Move \d+ Notes to|Sort by|Tag Note|Tag \d+ Notes|Keep Lists Sorted:|Number of Flags:) /, ""),
         enabled,
         ...(current !== undefined ? { checked: v.arg === current } : {}),
       })),
@@ -199,7 +200,8 @@ function entry(c: Command, ctx: CommandContext): MenuEntry {
   return {
     id: c.id,
     // A ticked item keeps its name ("Group by Date ✓", not "Don't Group by Date ✓").
-    label: c.editor || c.checked ? nameOf(c) : titleOf(c, ctx),
+    // Flags go by the open note's names for them.
+    label: c.id.startsWith("list.flag.") || !(c.editor || c.checked) ? titleOf(c, ctx) : nameOf(c),
     accelerator: key && accelerator(key),
     enabled,
     ...(c.checked && !c.editor ? { checked: c.checked(ctx) } : {}),
@@ -267,7 +269,7 @@ export function noteMenuEntries(ctx = currentContext()): MenuEntry[] {
     e("note.duplicate"),
     e("note.saveAsTemplate"),
     ...(ctx.targets.length === 1
-      ? [sep, { label: "Lists", enabled: true, submenu: [e("note.flagsFirst"), e("note.checkedLast"), sep, e("note.flagCount"), e("note.listOrder"), sep, e("note.listDefaults")] }]
+      ? [sep, { label: "Lists", enabled: true, submenu: [e("note.flagsFirst"), e("note.checkedLast"), sep, e("note.flagCount"), e("note.listOrder"), sep, e("note.listOptions"), e("note.listDefaults")] }, e("note.fullWidth")]
       : []),
     sep,
     ...(ctx.signedIn ? [e("note.history"), e("note.copyLink")] : []),
@@ -290,6 +292,7 @@ export function folderMenuEntries(ctx = currentContext()): MenuEntry[] {
     e("note.new"),
     ...(folder.query ? [e("smart.edit")] : []),
     e("folder.rename", `Rename ${kind}`),
+    ...(folder.query ? [] : [e("folder.listOptions", "Folder Settings…")]),
     {
       label: "Ink",
       enabled: true,

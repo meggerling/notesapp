@@ -53,6 +53,8 @@ export interface AppActions {
   /** Shows a note's List Options as a sheet (phones have no room for the ••• menu's Lists submenu). */
   listOptions(id: string): void;
   history(id: string): void;
+  /** Shows a folder's List Options (for the notes in it) as a sheet. */
+  folderListOptions(id: string): void;
   setView(patch: Partial<ViewPrefs>): void;
   /** In the gallery, the open note goes back to the cards. False where that isn't how it's showing. */
   leaveGalleryNote(): boolean;

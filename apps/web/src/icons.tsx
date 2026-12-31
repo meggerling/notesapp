@@ -295,6 +295,12 @@ export const ArrowDown = (p: SVGProps<SVGSVGElement>) => (
   </svg>
 );
 /** Plain text: lines with no bullets. */
+/** Three bars: the menu that holds a note's actions on a phone, where its toolbar has no room. */
+export const Hamburger = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </svg>
+);
 export const TextLines = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <path d="M4 6h16M4 12h16M4 18h10" />
@@ -365,5 +371,24 @@ export const FolderSymbol = ({ icon, ...p }: SVGProps<SVGSVGElement> & { icon: F
     {FOLDER_PATHS[icon].map((d) => (
       <path key={d} d={d} />
     ))}
+  </svg>
+);
+export const Person = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21a8 8 0 0 1 16 0" />
+  </svg>
+);
+export const Palette = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 3v18" />
+    <path d="M12 7.5h7.8M12 12h9M12 16.5h7.8" />
+  </svg>
+);
+export const Box = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5Z" />
+    <path d="m4 7.5 8 4.5 8-4.5M12 12v9" />
   </svg>
 );

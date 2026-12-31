@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { PRIORITIES, PRIORITY_NAMES, folderInk, noteTitle } from "@quill/shared";
+import { PRIORITIES, flagName, folderInk, noteTitle } from "@quill/shared";
+import { flagVars, listRulesOf, settings } from "./settings";
 import type { LocalFolder, LocalNote } from "./db";
 import { flaggedItems, setFlaggedItemChecked, type FlaggedItem } from "./actions";
 import { toast } from "./ui";
@@ -40,7 +41,8 @@ export function FlaggedView(props: {
         return (
           <section key={p} className="note-group">
             <h2 className="group-title flag-heading" data-flag={p}>
-              <i /> {PRIORITY_NAMES[p]} <span className="count">{group.length}</span>
+              {/* Your defaults' name for the flag: notes and folders can have their own (each item shows its note's colour). */}
+              <i /> {flagName(settings.get().listDefaults, p)} <span className="count">{group.length}</span>
             </h2>
             <ul>
               {group.map((i) => (
@@ -62,7 +64,7 @@ function Item({ item, note, folders, onOpen }: { item: FlaggedItem; note: LocalN
   const folder = note.folderId ? folders.find((f) => f.id === note.folderId) : undefined;
   const label = item.text || "Untitled item";
   return (
-    <div className={"flag-item" + (ticking ? " ticking" : "")} data-flag={item.priority}>
+    <div className={"flag-item" + (ticking ? " ticking" : "")} data-flag={item.priority} style={flagVars(listRulesOf(note))}>
       {item.task ? (
         <button
           className="check-box"
