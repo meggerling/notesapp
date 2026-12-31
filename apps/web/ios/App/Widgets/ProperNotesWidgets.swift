@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -9,6 +10,39 @@ struct ProperNotesWidgets: WidgetBundle {
     var body: some Widget {
         NewNoteWidget()
         RecentNotesWidget()
+        if #available(iOSApplicationExtension 18.0, *) {
+            NewNoteControl()
+            NewChecklistControl()
+        }
+    }
+}
+
+// MARK: - Controls (Control Center, the Lock Screen's corners, the Action button; iOS 18 on)
+
+/// One tap to a new note, from anywhere. The action (Shared/Intents.swift) opens the app on it.
+@available(iOSApplicationExtension 18.0, *)
+struct NewNoteControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.meggerling.notes.control.newNote") {
+            ControlWidgetButton(action: NewNoteIntent()) {
+                Label("New Note", systemImage: "square.and.pencil")
+            }
+        }
+        .displayName("New Note")
+        .description("Start a note in ProperNotes.")
+    }
+}
+
+@available(iOSApplicationExtension 18.0, *)
+struct NewChecklistControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.meggerling.notes.control.newChecklist") {
+            ControlWidgetButton(action: NewChecklistIntent()) {
+                Label("New Checklist", systemImage: "checklist")
+            }
+        }
+        .displayName("New Checklist")
+        .description("Start a checklist in ProperNotes.")
     }
 }
 

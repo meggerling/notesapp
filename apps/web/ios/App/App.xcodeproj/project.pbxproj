@@ -15,6 +15,8 @@
 		C7D00A5E0000000000000025 /* CaptureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D00A5E0000000000000001 /* CaptureStore.swift */; };
 		C7D00A5E0000000000000026 /* Brand.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D00A5E0000000000000002 /* Brand.swift */; };
 		C7D00A5E0000000000000027 /* ProperNotesWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D00A5E0000000000000007 /* ProperNotesWidgets.swift */; };
+		C7D00A5E0000000000000031 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D00A5E0000000000000030 /* Intents.swift */; };
+		C7D00A5E0000000000000032 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D00A5E0000000000000030 /* Intents.swift */; };
 		C7D00A5E0000000000000028 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C7D00A5E000000000000000A /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C7D00A5E0000000000000029 /* Widgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C7D00A5E000000000000000B /* Widgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
@@ -65,6 +67,7 @@
 /* Begin PBXFileReference section */
 		C7D00A5E0000000000000001 /* CaptureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureStore.swift; sourceTree = "<group>"; };
 		C7D00A5E0000000000000002 /* Brand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Brand.swift; sourceTree = "<group>"; };
+		C7D00A5E0000000000000030 /* Intents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Intents.swift; sourceTree = "<group>"; };
 		C7D00A5E0000000000000003 /* QuickCapturePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickCapturePlugin.swift; sourceTree = "<group>"; };
 		C7D00A5E0000000000000004 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		C7D00A5E0000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -121,6 +124,7 @@
 			children = (
 				C7D00A5E0000000000000001 /* CaptureStore.swift */,
 				C7D00A5E0000000000000002 /* Brand.swift */,
+				C7D00A5E0000000000000030 /* Intents.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -340,6 +344,7 @@
 				C7D00A5E0000000000000027 /* ProperNotesWidgets.swift in Sources */,
 				C7D00A5E0000000000000025 /* CaptureStore.swift in Sources */,
 				C7D00A5E0000000000000026 /* Brand.swift in Sources */,
+				C7D00A5E0000000000000032 /* Intents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -353,6 +358,7 @@
 				A1C0A5170000000000000002 /* MainViewController.swift in Sources */,
 				C7D00A5E0000000000000021 /* QuickCapturePlugin.swift in Sources */,
 				C7D00A5E0000000000000020 /* CaptureStore.swift in Sources */,
+				C7D00A5E0000000000000031 /* Intents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

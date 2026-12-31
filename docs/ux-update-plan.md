@@ -191,6 +191,11 @@ in the Mac app, Settings as a Mac window (⌘,), the Meet ProperNotes folder on 
 state. Search needed nothing new: / goes to the search field from anywhere, typing in the list travels to a
 title, and recent searches were already under the field.
 
+Built in phase 5 (`claude/iphone-entry-points`): New Note and New Checklist controls for Control Center, the
+Lock Screen and the Action button (iOS 18 on), and four actions for Siri and Shortcuts (New Note, New
+Checklist, Add Note, Search Notes; iOS 16 on). The app builds for the simulator and its bundle lists the
+actions; tapping a control and asking Siri still need trying on a real iPhone, with a signed build.
+
 Each phase ends shippable, with end-to-end tests in `apps/web/e2e` as before.
 
 ## 6. Decisions

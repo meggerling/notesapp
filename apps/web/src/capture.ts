@@ -33,6 +33,10 @@ interface QuickCapturePlugin {
   removeCaptures(opts: { ids: string[] }): Promise<void>;
   /** Saves the Snapshot and has the widgets redraw. */
   setSnapshot(opts: { json: string }): Promise<void>;
+  /** The propernotes:// link an action left for the app (Siri, Shortcuts, a control), once. */
+  takeLink(): Promise<{ url?: string }>;
+  /** "link": an action left one while the app was running. */
+  addListener(event: "link", cb: () => void): Promise<unknown>;
 }
 const QuickCapture = registerPlugin<QuickCapturePlugin>("QuickCapture");
 
@@ -137,6 +141,14 @@ export function startQuickCapture() {
   void CapApp.getLaunchUrl().then((r) => r?.url && follow(r.url));
   void CapApp.addListener("appUrlOpen", ({ url }) => follow(url));
   void takeCaptures();
-  void CapApp.addListener("appStateChange", ({ isActive }) => isActive && void takeCaptures());
+  // Siri, Shortcuts and the Control Center controls leave their link with the plugin (ios Shared/Intents.swift).
+  const takeLink = () => void QuickCapture.takeLink().then((r) => r.url && follow(r.url), () => {});
+  takeLink();
+  void QuickCapture.addListener("link", takeLink);
+  void CapApp.addListener("appStateChange", ({ isActive }) => {
+    if (!isActive) return;
+    void takeCaptures();
+    takeLink();
+  });
   publishSnapshot();
 }
