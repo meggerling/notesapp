@@ -259,9 +259,15 @@ async function syncOnce() {
       await setCursor(0);
       await db.meta.put({ key: "syncProtocol", value: SYNC_PROTOCOL });
     }
+    await pushPrefs();
     const pulled = await api<SyncPullResponseV2>(`${v2 ? "/api/v2/sync" : "/api/sync"}?since=${await getCursor()}`);
     await applyRemote(pulled.folders, pulled.notes, pulled.fields ?? []);
     await setCursor(pulled.cursor);
+    // The account's preferences (your defaults and the like); ones it doesn't have yet go up next.
+    if (pulled.prefs) {
+      settings.takePrefs(pulled.prefs);
+      await pushPrefs();
+    }
     failures = 0;
     setState({ kind: "synced", at: Date.now() });
   } catch (e) {
@@ -277,7 +283,26 @@ async function syncOnce() {
   }
 }
 
+/** Uploads the preferences changed here (Settings that follow the account). Older servers don't take them. */
+async function pushPrefs() {
+  const prefs = settings.dirtyPrefs();
+  if (!Object.keys(prefs).length) return;
+  try {
+    await api("/api/me/prefs", { body: { prefs } });
+    settings.prefsSent(prefs);
+  } catch (e) {
+    if (!(e instanceof ServerError && /\b404\b/.test(e.message))) throw e;
+  }
+}
+
 let debounce: ReturnType<typeof setTimeout> | undefined;
+// A preference changed here goes up with the next sync.
+let prefTimes = settings.get().prefTimes;
+settings.subscribe(() => {
+  const s = settings.get();
+  if (s.prefTimes !== prefTimes && s.prefsDirty.length && s.token && !s.offline) scheduleSync();
+  prefTimes = s.prefTimes;
+});
 /** Called after local edits; batches rapid typing into one sync. */
 export function scheduleSync(delay = 1500) {
   clearTimeout(debounce);

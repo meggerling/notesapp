@@ -51,19 +51,21 @@ interface Pane {
   title: string;
   icon: (p: { width?: number; height?: number }) => ReactNode;
   /** Which devices the pane's settings apply to. */
-  follows: string;
+  follows: string | ((s: Settings) => string);
   /** What the pane is set to, in a few words (the phone's list shows it). */
   value?: (s: Settings) => string;
   show?: (s: Settings) => boolean;
 }
+/** Settings that follow the account once you're signed in (see prefs.ts in shared). */
+const synced = (s: Settings) => (s.token ? "All your devices" : thisDevice);
 const thisDevice = isNative ? "This iPhone" : window.quillDesktop ? "This Mac" : "This browser";
 const THEME_NAMES: Record<Theme, string> = { system: "System", light: "Paper", dark: "Midnight" };
 
 const PANES: Pane[] = [
   { id: "account", title: "Account", icon: I.Person, follows: "Your account", value: (s) => (s.token ? s.username : "Not signed in") },
-  { id: "lists", title: "Lists & Notes", icon: I.Checklist, follows: thisDevice },
+  { id: "lists", title: "Lists & Notes", icon: I.Checklist, follows: synced },
   { id: "appearance", title: "Appearance", icon: I.Palette, follows: thisDevice, value: (s) => THEME_NAMES[s.theme] },
-  { id: "writing", title: "Writing", icon: I.Pencil, follows: thisDevice },
+  { id: "writing", title: "Writing", icon: I.Pencil, follows: synced },
   { id: "keyboard", title: "Keyboard", icon: I.Keyboard, follows: thisDevice },
   { id: "notifications", title: "Notifications", icon: I.Bell, follows: thisDevice, show: (s) => !!s.token && isNative, value: (s) => (s.changeAlerts ? "On" : "Off") },
   { id: "assistants", title: "Claude & ChatGPT", icon: I.Link, follows: "Your account", show: (s) => !!s.token },
@@ -79,6 +81,8 @@ const INDEX: { pane: PaneId; id?: string; label: string; words?: string }[] = [
   { pane: "lists", id: "order", label: "Keep Lists Sorted", words: "order alphabetical a-z newest oldest manual" },
   { pane: "lists", id: "flags", label: "Flags: Number, Colours and Names", words: "colors priority red yellow green blue" },
   { pane: "lists", id: "fullWidth", label: "Full Width", words: "wide column margins layout" },
+  { pane: "lists", id: "template", label: "New Notes Start From", words: "template blank default new note" },
+  { pane: "lists", id: "assistants", label: "Visible to Claude & ChatGPT", words: "ai assistant private hide hidden privacy connector" },
   { pane: "lists", id: "carryFlags", label: "New Items Keep the Flag", words: "return enter carry" },
   { pane: "lists", id: "own", label: "Folders and Notes With Their Own Settings", words: "overrides exceptions changed reset" },
   { pane: "appearance", id: "theme", label: "Theme", words: "dark light mode paper midnight night" },
@@ -185,7 +189,7 @@ export function SettingsSheet({ onClose, onSignIn, onOpenLevel }: { onClose: () 
             </button>
             <div className="settings-title">
               <Drawer.Title render={<h2 />}>{pane.title}</Drawer.Title>
-              <small className="muted">{pane.follows}</small>
+              <small className="muted">{typeof pane.follows === "string" ? pane.follows : pane.follows(s)}</small>
             </div>
             <DoneButton />
           </header>
@@ -326,6 +330,16 @@ export function SettingsSheet({ onClose, onSignIn, onOpenLevel }: { onClose: () 
           )}
           {pane.id === "assistants" && (
             <>
+              <section className="sheet-section">
+                <p className="muted">
+                  Assistants you connect can find, read and change your notes.{" "}
+                  {s.listDefaults.assistants ? "A folder or a note can be hidden from them" : "Your notes are hidden from them unless a folder or a note says otherwise"}: its
+                  settings ▸ Visible to Claude &amp; ChatGPT.
+                </p>
+                <button className="text-btn" onClick={() => go("lists", "assistants")}>
+                  Change the Default…
+                </button>
+              </section>
               <ConnectedAppsSection serverUrl={s.serverUrl} />
               <ConnectorSection />
             </>

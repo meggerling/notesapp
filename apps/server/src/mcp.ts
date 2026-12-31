@@ -6,6 +6,10 @@ import {
   type Note,
   type SharedNote,
   type NoteFields,
+  type ListRules,
+  type NoteListRules,
+  BUILT_IN_LIST_RULES,
+  noteListRules,
   findOption,
   noteFieldValues,
   appendMarkdown,
@@ -60,12 +64,35 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     },
   );
 
+  // Visible to Claude & ChatGPT (a setting in the user's defaults, on a folder or on a note): a note with
+  // it off doesn't exist as far as these tools go. Everything below reads notes through `seen`.
+  const visible = (() => {
+    let rules: { defaults: ListRules; folders: Map<string, NoteListRules> } | undefined;
+    return (n: Note): boolean => {
+      rules ??= {
+        defaults: noteListRules(BUILT_IN_LIST_RULES, db.getPrefs(userId).listDefaults?.v),
+        folders: new Map(db.listFolders(userId).flatMap((f) => (f.lists ? [[f.id, f.lists] as const] : []))),
+      };
+      return noteListRules(rules.defaults, n.folderId ? rules.folders.get(n.folderId) : null, n.lists).assistants;
+    };
+  })();
+  const seen = {
+    getNote: (id: string) => {
+      const n = db.getNote(userId, id);
+      return n && visible(n) ? n : undefined;
+    },
+    // (Read without the limit, so hidden notes don't use up its places.)
+    listNotes: (opts: Parameters<NotesDB["listNotes"]>[1] = {}) =>
+      db.listNotes(userId, { ...opts, limit: 100_000 }).filter(visible).slice(0, opts.limit ?? 100_000),
+    searchNotes: (query: string, limit = 20) => db.searchNotes(userId, query, 100_000).filter(visible).slice(0, limit),
+  };
+
   const noteUrl = (id: string) => `${publicUrl}/#/note/${id}`;
   // "[[Note title]]" in what an assistant writes links to the note with that title (the most recently
   // edited one, if several share it), as the apps' own note links do.
   const withNoteLinks = (md: string) => {
     if (!md.includes("[[")) return md;
-    const notes = db.listNotes(userId, { limit: 5000 });
+    const notes = seen.listNotes({ limit: 5000 });
     return linkNoteTitles(md, (title) => {
       const t = title.toLowerCase();
       const n = notes.find((x) => noteTitle(x.body).toLowerCase() === t);
@@ -189,7 +216,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       annotations: { readOnlyHint: true },
     },
     async ({ query, limit }) =>
-      json({ results: db.searchNotes(userId, query, limit ?? 20).map((n) => ({ ...summary(n), url: noteUrl(n.id) })) }),
+      json({ results: seen.searchNotes(query, limit ?? 20).map((n) => ({ ...summary(n), url: noteUrl(n.id) })) }),
   );
 
   server.registerTool(
@@ -206,7 +233,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       annotations: { readOnlyHint: true },
     },
     async ({ id }) => {
-      const n = db.getNote(userId, id);
+      const n = seen.getNote(id);
       if (!n) return fail(`Note ${id} not found`);
       return json({
         id: n.id,
@@ -258,7 +285,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     },
     async () => {
       const tags = new Map<string, { tag: string; notes: number }>();
-      for (const n of db.listNotes(userId, { limit: 100_000 })) {
+      for (const n of seen.listNotes({ limit: 100_000 })) {
         for (const t of noteTags(n.body)) {
           const e = tags.get(tagKey(t)) ?? { tag: t, notes: 0 };
           e.notes++;
@@ -282,7 +309,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       annotations: { readOnlyHint: true },
     },
     async () => {
-      const notes = db.listNotes(userId, { limit: 100_000 });
+      const notes = seen.listNotes({ limit: 100_000 });
       return json(
         db.listFields(userId).map((f) => ({
           name: f.name,
@@ -312,7 +339,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
         if ("error" in r) return fail(r.error);
         folderId = r.id;
       }
-      return json(db.listNotes(userId, { folderId, limit: limit ?? 30 }).map(summary));
+      return json(seen.listNotes({ folderId, limit: limit ?? 30 }).map(summary));
     },
   );
 
@@ -329,8 +356,8 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
     },
     async () =>
       json(
-        db
-          .listNotes(userId, { templates: true, limit: 200 })
+        seen
+          .listNotes({ templates: true, limit: 200 })
           .map((n) => ({ id: n.id, title: noteTitle(n.body), content: htmlToMarkdown(n.body) })),
       ),
   );
@@ -398,7 +425,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       },
     },
     async ({ id, mode, content, title, folder, pinned, reminder, fields }) => {
-      const n = db.getNote(userId, id);
+      const n = seen.getNote(id);
       if (!n) return fail(`Note ${id} not found`);
       const remindAt = parseReminder(reminder);
       if (remindAt && typeof remindAt === "object") return fail(remindAt.error);
@@ -434,7 +461,7 @@ export function createMcpServer(db: NotesDB, userId: string, publicUrl: string, 
       annotations: { destructiveHint: true },
     },
     async ({ id }) => {
-      const n = db.getNote(userId, id);
+      const n = seen.getNote(id);
       if (!n) return fail(`Note ${id} not found`);
       const now = Math.max(Date.now(), n.updatedAt + 1);
       db.putNote(userId, { ...n, trashedAt: now, updatedAt: now });

@@ -66,6 +66,18 @@ async function person(username, options = {}) {
   await page.waitForFunction(() => window.__quill);
   return { id: user.id, token, context, page, errors };
 }
+/** Another device of the same person: the app signed in to their account in a browser of its own. */
+async function device(who, username) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await context.addInitScript(
+    (s) => localStorage.getItem("quill.settings") || localStorage.setItem("quill.settings", s),
+    JSON.stringify({ serverUrl: api, token: who.token, userId: who.id, username, localOnly: false }),
+  );
+  const page = await context.newPage();
+  await page.goto(url);
+  await page.waitForFunction(() => window.__quill);
+  return { ...who, context, page };
+}
 const text = (page) => page.locator(".editor-pane .ProseMirror");
 const sync = (page) => page.evaluate(async () => (await import("/src/sync.ts")).syncNow());
 const has = (page, s) => page.waitForFunction((s) => document.querySelector(".editor-pane .ProseMirror")?.textContent.includes(s), s, { timeout: 15_000 });
@@ -154,4 +166,40 @@ test("two people edit one note", async () => {
   assert.deepEqual(ben.errors, []);
   await ann.context.close();
   await ben.context.close();
+});
+
+test("your defaults follow the account from one device to another", async () => {
+  const mac = await person("cara");
+  const prefs = (page) =>
+    page.evaluate(async () => {
+      const s = (await import("/src/settings.ts")).settings.get();
+      return { flagsFirst: s.listDefaults.flagsFirst, order: s.listDefaults.order, carryFlags: s.carryFlags, waiting: s.prefsDirty.length };
+    });
+  // On the Mac: Settings ▸ Lists & Notes ▸ Flagged Items on Top. It says where it applies.
+  await mac.page.locator('[data-command="app.settings"]').click();
+  await mac.page.locator(".settings-pane-btn", { hasText: "Lists & Notes" }).click();
+  assert.equal(await mac.page.locator(".settings-title small").textContent(), "All your devices");
+  await mac.page.locator('.sheet [data-setting="flagsFirst"] input').check();
+  await mac.page.keyboard.press("Escape");
+  await sync(mac.page);
+  assert.equal((await prefs(mac.page)).waiting, 0, "uploaded");
+
+  // A phone signing in later starts with the account's defaults.
+  const phone = await device(mac, "cara");
+  await sync(phone.page);
+  assert.deepEqual(await prefs(phone.page), { flagsFirst: true, order: "manual", carryFlags: true, waiting: 0 });
+
+  // Each changes a different setting before syncing: both changes are kept, on both.
+  await phone.page.evaluate(async () => (await import("/src/settings.ts")).settings.set({ carryFlags: false }));
+  await mac.page.evaluate(async () => {
+    const { settings } = await import("/src/settings.ts");
+    settings.set({ listDefaults: { ...settings.get().listDefaults, order: "alpha" } });
+  });
+  await sync(phone.page);
+  await sync(mac.page);
+  await sync(phone.page);
+  for (const p of [mac.page, phone.page]) assert.deepEqual(await prefs(p), { flagsFirst: true, order: "alpha", carryFlags: false, waiting: 0 });
+
+  assert.deepEqual(mac.errors, []);
+  await Promise.all([mac.context.close(), phone.context.close()]);
 });

@@ -2217,6 +2217,39 @@ test("settings: panes and search, the theme, and a note's own settings row by ro
   await page.locator(".editor-pane.full-width").waitFor();
   assert.deepEqual(await stored(), { fullWidth: true });
 
+  // So is Visible to Claude & ChatGPT: off, the note says so in its settings (the server does the hiding).
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
+  await openMenu(page, page.getByRole("button", { name: "Note options" }));
+  await page.locator('[role="menu"] [data-command="note.assistants"]').click();
+  await page.locator(".toast", { hasText: "hidden from Claude and ChatGPT" }).waitFor();
+  assert.deepEqual(await stored(), { fullWidth: true, assistants: false });
+
+  // New Notes Start From: your default is a template, and a folder can start blank all the same.
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Daily</h1><p>Top three today</p>", { template: true, open: false });
+  });
+  await page.locator('[data-command="app.settings"]').click();
+  await page.locator(".settings-pane-btn", { hasText: "Lists & Notes" }).click();
+  await page.locator('[data-setting="template"] select').selectOption({ label: "Daily" });
+  await page.keyboard.press("Escape");
+  await closed();
+  await page.locator('.sidebar [role="treeitem"]', { hasText: "Everything" }).click();
+  await page.locator('[data-command="note.new"]:visible').first().click();
+  await page.waitForFunction(() => document.querySelector(".editor-pane .ProseMirror")?.textContent.includes("Top three today"));
+  const recipes = page.locator('.sidebar [role="treeitem"]', { hasText: "Recipes" });
+  await recipes.click({ button: "right" });
+  await page.locator('[role="menu"] [data-command="folder.listOptions"]').click();
+  const folderSheet = page.locator('.sheet[aria-label="Folder Settings"]');
+  assert.equal(await folderSheet.locator('[data-setting="template"] small').textContent(), "Your default");
+  await folderSheet.locator('[data-setting="template"] select').selectOption({ label: "Blank Note" });
+  await folderSheet.locator('[data-setting="template"] .opt-back').waitFor();
+  await page.keyboard.press("Escape");
+  await closed();
+  await recipes.click();
+  await page.locator('[data-command="note.new"]:visible').first().click();
+  await page.waitForFunction(() => document.querySelector(".editor-pane .ProseMirror")?.textContent.trim() === "");
+
   assert.deepEqual(errors, []);
   await context.close();
 });

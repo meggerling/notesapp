@@ -10,7 +10,7 @@ import { createServer as createHttpServer } from "node:http";
 import { type KeyObject, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { type Note, type PushNote, htmlToText, markdownToHtml, noteTitle } from "@quill/shared";
+import { type Note, type PushNote, htmlToText, markdownToHtml, newId, noteTitle } from "@quill/shared";
 import { NotesDB } from "../src/db.ts";
 import { createApp, type AppOptions } from "../src/app.ts";
 import { APPLE_ISSUER, AppleAuth, hashNonce } from "../src/apple.ts";
@@ -452,6 +452,55 @@ describe("sync", () => {
     await push(b, [{ ...secret, body: "<p>hijacked</p>", updatedAt: 9999 }]);
     assert.equal((await pull(a)).notes[0].body, "<p>grace's diary</p>");
     assert.equal((await pull(b)).notes.length, 0);
+  });
+
+  test("preferences follow the account: the later change of each one wins", async () => {
+    const t = await signup("prefs");
+    assert.deepEqual((await json(await get("/api/me/prefs", t))).prefs, {});
+    const send = (prefs: unknown) => post("/api/me/prefs", { prefs }, t).then(json);
+    await send({ carryFlags: { v: false, t: 1000 }, listDefaults: { v: { flagsFirst: true, nonsense: 1 }, t: 1000 }, madeUp: { v: 1, t: 5 } });
+    // Another device changed one of them later, and one earlier: each is judged on its own.
+    const merged = (await send({ carryFlags: { v: true, t: 500 }, listDefaults: { v: { order: "alpha" }, t: 2000 }, spellcheck: { v: "yes", t: 9 } })).prefs;
+    assert.deepEqual(merged, { carryFlags: { v: false, t: 1000 }, listDefaults: { v: { order: "alpha" }, t: 2000 } }, "unknown keys and bad values are dropped");
+    assert.deepEqual((await get("/api/v2/sync?since=0", t).then(json)).prefs, merged, "they come down with a sync");
+    assert.equal((await post("/api/me/prefs", {}, t)).status, 400);
+    const other = await signup("prefs2");
+    assert.deepEqual((await json(await get("/api/me/prefs", other))).prefs, {}, "each account has its own");
+  });
+
+  test("Visible to Claude & ChatGPT: a note with it off isn't there for an assistant", async () => {
+    const t = await signup("private");
+    const f = { id: newId(), name: "Journal", color: null, updatedAt: 1000, deleted: false, lists: { assistants: false } };
+    await post("/api/sync", { folders: [f], notes: [] }, t);
+    const open = note({ body: "<h1>Groceries</h1><p>zebra milk</p>" });
+    const own = note({ body: "<h1>Diary</h1><p>zebra thoughts</p>", lists: { assistants: false } });
+    const inFolder = note({ body: "<h1>Monday</h1><p>zebra day</p>", folderId: f.id });
+    const shown = note({ body: "<h1>Reading list</h1><p>zebra books</p>", folderId: f.id, lists: { assistants: true } });
+    await push(t, [open, own, inFolder, shown]);
+    const key = (await json(await post("/api/connector-key", {}, t))).key;
+    const client = await mcpClient(`${base}/mcp/${key}`);
+    const call = async (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args });
+    const titles = (r: any) => (Array.isArray(r) ? r : r.results).map((n: { title: string }) => n.title).sort();
+
+    // The note's own setting, then its folder's; a note in the folder can choose to be seen.
+    assert.deepEqual(titles(parse(await call("search", { query: "zebra" }))), ["Groceries", "Reading list"]);
+    assert.deepEqual(titles(parse(await call("list_notes", { limit: 2 }))), ["Groceries", "Reading list"], "hidden notes don't use up the limit");
+    for (const hidden of [own, inFolder]) {
+      assert.ok((await call("fetch", { id: hidden.id })).isError, "it can't be read");
+      assert.ok((await call("update_note", { id: hidden.id, mode: "append", content: "x" })).isError, "or changed");
+      assert.ok((await call("delete_note", { id: hidden.id })).isError, "or deleted");
+    }
+    assert.equal(parse(await call("fetch", { id: shown.id })).title, "Reading list");
+    // [[Diary]] doesn't become a link: that would say the note exists.
+    const made = parse(await call("create_note", { title: "Plan", content: "See [[Diary]] and [[Groceries]]" })).created;
+    const body = (await pull(t)).notes.find((n: Note) => n.id === made.id).body;
+    assert.ok(body.includes(`/#/note/${open.id}`) && !body.includes(own.id));
+
+    // Your defaults (from the account's preferences) are the outermost layer: off there hides the rest,
+    // and the note that chose to be seen still is.
+    await post("/api/me/prefs", { prefs: { listDefaults: { v: { assistants: false }, t: 1000 } } }, t);
+    assert.deepEqual(titles(parse(await call("search", { query: "zebra" }))), ["Reading list"]);
+    await client.close();
   });
 });
 

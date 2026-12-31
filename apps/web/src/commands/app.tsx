@@ -100,6 +100,7 @@ function listRulesMessage(patch: Partial<ListRules>, outer: string): string {
   const keys = Object.keys(patch) as (keyof ListRules)[];
   if (keys.length && keys.every((k) => patch[k] === undefined)) return `This note follows ${outer} there again`;
   if (patch.fullWidth !== undefined) return patch.fullWidth ? "This note uses the full width" : "This note keeps to a reading column";
+  if (patch.assistants !== undefined) return patch.assistants ? "Claude and ChatGPT can see this note" : "This note is hidden from Claude and ChatGPT";
   if (patch.flagsFirst !== undefined) return patch.flagsFirst ? "Flagged items go to the top of this note's lists" : "Flagged items stay where you put them";
   if (patch.checkedLast !== undefined) return patch.checkedLast ? "Checked items go to the bottom of this note's checklists" : "Checked items stay where they are";
   if (patch.flagCount) return `This note offers ${patch.flagCount} flags`;
@@ -323,6 +324,15 @@ export const appCommands: Command[] = [
     when: (ctx) => !!listNote(ctx),
     checked: (ctx) => !!listNote(ctx) && listRulesOf(listNote(ctx)).fullWidth,
     run: (ctx) => setListRules(ctx, { fullWidth: !listRulesOf(listNote(ctx)).fullWidth }),
+  },
+  {
+    id: "note.assistants",
+    title: "Visible to Claude & ChatGPT",
+    group: "Note",
+    keywords: "ai assistant private hide hidden connector mcp secret",
+    when: (ctx) => !!listNote(ctx),
+    checked: (ctx) => !!listNote(ctx) && listRulesOf(listNote(ctx)).assistants,
+    run: (ctx) => setListRules(ctx, { assistants: !listRulesOf(listNote(ctx)).assistants }),
   },
   {
     id: "note.listDefaults",
