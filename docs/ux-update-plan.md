@@ -181,9 +181,15 @@ default) is off.
 
 Built in phase 3 (`claude/iphone-pass`): the folders screen on paper (grouped cards, Settings at the top right,
 search and New Note at the bottom), floating translucent bars on the list and note screens with solid ones
-under Reduce Transparency, and Select mode for the note list (••• ▸ Select Notes). Still open from §3: medium
-and large stops for sheets (they already have a grabber and swipe away), the format bar that follows the
-selection, and the pass on a real iPhone.
+under Reduce Transparency, and Select mode for the note list (••• ▸ Select Notes). Still open from §3: the pass
+on a real iPhone.
+
+Built after phase 5 (`claude/iphone-sheets-format-bar`): medium and large stops for the phone sheets that can be
+tall (Note Info, Note and Folder Settings, Move to Folder, Version History): they open at half the screen, a
+drag up takes them to full height, where they scroll, and a drag down brings them back and then away. Settings
+stays at full height and Share at the height of what's in it. And the format bar follows the selection on touch
+screens: selected text brings bold, italic, underline, highlight and Link to the front; a list item brings
+outdent, indent, flag and move; the rest scrolls sideways.
 
 Built in phase 4 (`claude/mac-web-pass`): Note Info (⌥⌘I; outline, linked from, words and dates, a Settings
 tab), Focus Mode (⌘.), a note in a window of its own (the note's menu ▸ Open in New Window) with Keep on Top

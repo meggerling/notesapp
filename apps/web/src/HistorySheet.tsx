@@ -19,7 +19,7 @@ const whenFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "s
 
 export function HistorySheet({ note, onClose }: { note: LocalNote; onClose: () => void }) {
   return (
-    <Sheet label="Version History" className="history-sheet" onClose={onClose}>
+    <Sheet label="Version History" className="history-sheet" onClose={onClose} stops="medium">
       <History note={note} />
     </Sheet>
   );

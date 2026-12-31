@@ -26,18 +26,35 @@ export function SheetHeader({ title, children }: { title: string; children?: Rea
   );
 }
 
-export function Sheet(props: { label: string; onClose: () => void; className?: string; children: ReactNode }) {
+const phone = window.matchMedia("(max-width: 767px)");
+/** A phone sheet's stops: half the screen, and all of it. */
+const STOPS = [0.5, 1];
+
+/**
+ * `stops` (phones only) says where a sheet taller than half the screen opens: at "medium" it covers
+ * half and a drag up takes it to full height, where its contents scroll; "large" opens it at full
+ * height, and a drag down brings it to half before it goes away. A sheet shorter than half the screen
+ * is as tall as what's in it, either way.
+ */
+export function Sheet(props: { label: string; onClose: () => void; className?: string; stops?: "medium" | "large"; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [stops] = useState(() => (props.stops && phone.matches ? props.stops : null));
   // Mount closed, then open, so it slides in.
   useEffect(() => setOpen(true), []);
   const close = useCallback(() => setOpen(false), []);
   return (
-    <Drawer.Root open={open} onOpenChange={(o) => !o && setOpen(false)} onOpenChangeComplete={(o) => !o && props.onClose()}>
+    <Drawer.Root
+      open={open}
+      onOpenChange={(o) => !o && setOpen(false)}
+      onOpenChangeComplete={(o) => !o && props.onClose()}
+      snapPoints={stops ? STOPS : undefined}
+      defaultSnapPoint={stops ? (stops === "medium" ? 0.5 : 1) : undefined}
+    >
       <Drawer.VirtualKeyboardProvider>
         <Drawer.Portal>
-          <Drawer.Backdrop className="sheet-backdrop" />
+          <Drawer.Backdrop className={"sheet-backdrop" + (stops ? " stops" : "")} />
           <Drawer.Viewport className="sheet-viewport">
-            <Drawer.Popup className={"sheet" + (props.className ? ` ${props.className}` : "")} aria-label={props.label}>
+            <Drawer.Popup className={"sheet" + (stops ? " stops" : "") + (props.className ? ` ${props.className}` : "")} aria-label={props.label}>
               <div className="sheet-grabber" aria-hidden="true" />
               <Drawer.Content className="sheet-content">
                 <CloseSheet.Provider value={close}>{props.children}</CloseSheet.Provider>

@@ -124,7 +124,7 @@ function Body({ note, folder, linkedFrom, onOpenNote }: Props) {
 export function InfoPanel(props: Props) {
   if (isMobile())
     return (
-      <Sheet label="Note Info" onClose={props.onClose} className="info-sheet">
+      <Sheet label="Note Info" onClose={props.onClose} className="info-sheet" stops="medium">
         <SheetHeader title={noteTitle(props.note.body) || "Untitled"} />
         <Body {...props} />
       </Sheet>
