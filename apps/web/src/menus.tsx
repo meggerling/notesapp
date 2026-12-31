@@ -14,7 +14,7 @@ import { foldableItems } from "./itemFolds";
 import { isMobile } from "./panes";
 import * as I from "./icons";
 import { templateName } from "./templates";
-import { FLAG_COUNTS, listRulesOf } from "./settings";
+import { FLAG_COUNTS, folderListsOf, listRulesOf } from "./settings";
 
 const icon = (Icon: typeof I.Pin) => <Icon width={16} height={16} />;
 
@@ -38,11 +38,11 @@ function ListsSubmenu() {
         </MenuCheckboxItem>
       </MenuGroup>
       <MenuSeparator />
-      <MenuGroup label="Flag Colours">
+      <MenuGroup label="Number of Flags">
         <MenuRadioGroup value={String(rules.flagCount)} onChange={(n: string) => run("note.flagCount", Number(n))}>
           {FLAG_COUNTS.map((n) => (
             <MenuChoice key={n} value={String(n)} command="note.flagCount">
-              {n} Colours
+              {n} Flags
             </MenuChoice>
           ))}
         </MenuRadioGroup>
@@ -57,12 +57,9 @@ function ListsSubmenu() {
           ))}
         </MenuRadioGroup>
       </MenuGroup>
-      {note?.lists && (
-        <>
-          <MenuSeparator />
-          <CommandItem id="note.listDefaults" label="Use My Defaults" />
-        </>
-      )}
+      <MenuSeparator />
+      <CommandItem id="note.listOptions" label="Customize Flags…" />
+      {note?.lists && <CommandItem id="note.listDefaults" label={folderListsOf(note.folderId) ? "Use the Folder's Options" : "Use My Defaults"} />}
     </MenuSubmenu>
   );
 }
@@ -228,6 +225,7 @@ export function FolderMenuItems() {
       <CommandItem id="note.new" />
       {folder.query && <CommandItem id="smart.edit" />}
       <CommandItem id="folder.rename" label={`Rename ${kind}`} />
+      {!folder.query && <CommandItem id="folder.listOptions" label="List Options…" />}
       <MenuRadioGroup label="Ink" className="ink-row" value={folderInk(folder)} onChange={(ink) => run("folder.ink", ink)}>
         {FOLDER_INKS.map((ink) => (
           <MenuRadioItem key={ink} value={ink} label={INK_NAMES[ink]} className="ink-swatch" data-ink={ink} data-command="folder.ink" />

@@ -408,3 +408,28 @@ Checked Items at Bottom off, another note left alone, and a Settings default; th
 submenu and the phone's List Options sheet. The end-to-end tests that expected flags to rise now opt their notes
 in. Not covered end to end: Keep Sorted ▸ Priority in a note with flags off (the shared unit test covers its
 rules), and ticking from the Flagged view.
+
+## 13. Flags and folders (December 29)
+
+**Flags are slots you can recolour and rename.** A note offers 3 to 6 flags (`ListRules.flagCount`,
+default 3), most urgent first. Items still store their flag by the built-in colour's name
+(`data-priority="red"` is flag 1, then yellow, green, blue, purple, gray), so existing notes, Markdown
+(🔴 🟡 🟢 🔵 🟣 ⚪) and assistants are unchanged. `ListRules.flags` gives any slot its own colour
+(`#rrggbb`, any colour) and name; recolouring a slot repaints every flag in it. A recoloured slot without
+a name is called after its nearest everyday colour ("Orange"). The colours are CSS custom properties:
+your defaults' on `<body>` (`<html>` keeps the theme's, which the colour wells show as the starting point),
+a folder's or note's on the editor and on that note's row and Flagged items.
+
+**A folder level between the note and your defaults.** `Folder.lists` holds options for the notes in
+it, synced like `Note.lists` (server column `folders.list_rules`; clients from before it leave it out and
+the stored ones stay). A note's rules are its own, then its folder's, then your defaults
+(`noteListRules(defaults, folder, note)`). Flags merge slot by slot and field by field, so a folder can
+recolour flag 1 while your name for it still shows, and a note can rename it again.
+
+**Where:** Settings ▸ Lists (your defaults), a folder's menu ▸ List Options… (Smart Folders hold no notes,
+so they have none), and a note's ••• ▸ Lists ▸ Customize Flags… or List Options… All three use the same
+sheet rows: number of flags, then per flag a colour well, a name, and ↺ back to the level outside.
+
+**Not covered:** Markdown and assistants see the slot's built-in emoji and name, not yours; the Flagged
+view groups by slot and heads each group with your defaults' name (each item shows its own note's
+colour); `flag:` searches use the built-in names. Your defaults are still per device until phase 2.

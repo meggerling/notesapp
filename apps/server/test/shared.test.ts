@@ -15,6 +15,9 @@ import {
   tagRanges,
   BUILT_IN_LIST_RULES,
   cleanListRules,
+  colourName,
+  flagColor,
+  flagName,
   itemGroup,
   noteListRules,
   parseListRules,
@@ -297,8 +300,8 @@ test("renaming and removing a tag changes whole tags only", () => {
 });
 
 test("list rules: a note's own over your defaults, and a list's own Keep Sorted over the note's", () => {
-  assert.deepEqual(BUILT_IN_LIST_RULES, { flagsFirst: false, checkedLast: true, order: "manual", flagCount: 3 }, "nothing moves but checked items; three flag colours");
-  const defaults = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3 };
+  assert.deepEqual(BUILT_IN_LIST_RULES, { flagsFirst: false, checkedLast: true, order: "manual", flagCount: 3, flags: {} }, "nothing moves but checked items; three flag colours");
+  const defaults = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3, flags: {} };
   assert.deepEqual(noteListRules(defaults, null), defaults);
   assert.deepEqual(noteListRules(defaults, { flagsFirst: true }), { ...defaults, flagsFirst: true });
   assert.deepEqual(noteListRules(defaults, { flagCount: 5 }), { ...defaults, flagCount: 5 }, "a note can offer more colours than your default");
@@ -324,7 +327,7 @@ test("sorting a list: flags first only when asked, checked last when asked, then
   const item = (text: string, priority: string | null = null, checked = false, created = 0) => ({ text, priority, checked, created, updated: 0 });
   const items = [item("Milk"), item("Bread", "yellow"), item("Apples", null, true), item("Coffee", "red"), item("Eggs")];
   const names = (rules: Parameters<typeof sortedIndices>[1]) => sortedIndices(items, rules).map((i) => items[i].text);
-  const base = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3 };
+  const base = { flagsFirst: false, checkedLast: true, order: "manual" as const, flagCount: 3, flags: {} };
   assert.deepEqual(names(base), ["Milk", "Bread", "Coffee", "Eggs", "Apples"], "flags stay put; the checked item sinks");
   assert.deepEqual(names({ ...base, flagsFirst: true }), ["Coffee", "Bread", "Milk", "Eggs", "Apples"]);
   assert.deepEqual(names({ ...base, checkedLast: false }), ["Milk", "Bread", "Apples", "Coffee", "Eggs"], "nothing moves");
@@ -336,4 +339,35 @@ test("sorting a list: flags first only when asked, checked last when asked, then
   const ladder = ["red", "yellow", "green", "blue", "purple", "gray", null].map((p) => itemGroup({ priority: p }, on));
   assert.deepEqual([...ladder].sort((x, y) => x - y), ladder, "red, yellow, green, blue, purple, gray, then unflagged");
   assert.ok(itemGroup({ priority: "gray", checked: true }, on) > itemGroup({ priority: null }, on), "checked items below every flag");
+});
+
+test("flag looks: your colours and names, then a folder's, then a note's, slot by slot", () => {
+  const defaults = { ...BUILT_IN_LIST_RULES, flags: { red: { color: "#ff8800", name: "Urgent" }, yellow: { name: "Soon" } } };
+  const folder = { flags: { red: { color: "#0055ff" } } };
+  const note = { flags: { red: { name: "Today" }, green: { color: "#777777" } } };
+  const r = noteListRules(defaults, folder, note);
+  assert.deepEqual(r.flags.red, { color: "#0055ff", name: "Today" }, "the folder's colour, the note's name");
+  assert.deepEqual(r.flags.yellow, { name: "Soon" }, "untouched slots follow the defaults");
+  assert.equal(flagName(r, "red"), "Today");
+  assert.equal(flagName(r, "green"), "Gray", "recoloured but unnamed: the colour's name");
+  assert.equal(flagName(r, "blue"), "Blue", "untouched: the built-in name");
+  assert.equal(flagColor(r, "blue"), null, "untouched: the theme's colour");
+  assert.equal(noteListRules(defaults, null, null), defaults);
+  assert.deepEqual(defaults.flags.red, { color: "#ff8800", name: "Urgent" }, "merging doesn't change the defaults");
+});
+
+test("flag looks from outside are cleaned", () => {
+  assert.deepEqual(
+    cleanListRules({ flags: { red: { color: "#FF0000", name: "  Do   now " }, pink: { name: "x" }, green: { color: "red", name: "" }, blue: "x" } }),
+    { flags: { red: { color: "#ff0000", name: "Do now" } } },
+  );
+  assert.equal(cleanListRules({ flags: { green: { color: "javascript:" } } }), null);
+  assert.equal(cleanListRules({ flags: { red: { name: "x".repeat(100) } } })!.flags!.red!.name!.length, 40);
+});
+
+test("colour names", () => {
+  assert.equal(colourName("#f28c28"), "Orange");
+  assert.equal(colourName("#1f6feb"), "Blue");
+  assert.equal(colourName("#2ea043"), "Green");
+  assert.equal(colourName("#d63384"), "Pink");
 });

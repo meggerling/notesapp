@@ -265,6 +265,7 @@ export class NotesDB {
     addColumn("folders", "sort_order", "REAL");
     addColumn("folders", "icon", "TEXT");
     addColumn("folders", "query", "TEXT");
+    addColumn("folders", "list_rules", "TEXT");
     // Field values on notes (JSON: field id → option ids), and the fields themselves (see fields.ts).
     addColumn("notes", "fields", "TEXT");
     // A note's own list rules, where they differ from the owner's defaults (JSON; see listRules.ts).
@@ -840,6 +841,7 @@ export class NotesDB {
       sortOrder: typeof r.sort_order === "number" ? r.sort_order : null,
       icon: isFolderIcon(r.icon) ? r.icon : null,
       query: queryOrNull(r.query),
+      lists: parseListRules(r.list_rules),
       updatedAt: r.updated_at,
       deleted: !!r.deleted,
     };
@@ -944,13 +946,15 @@ export class NotesDB {
     const icon = f.icon === undefined ? (isFolderIcon(existing?.icon) ? existing.icon : null) : isFolderIcon(f.icon) ? f.icon : null;
     // A Smart Folder's search. Clients from before Smart Folders leave it out: it stays one.
     const query = f.query === undefined ? queryOrNull(existing?.query) : queryOrNull(f.query);
+    // List options for its notes. Clients from before folder options leave them out: they stay.
+    const lists = f.lists === undefined ? parseListRules(existing?.list_rules) : cleanListRules(f.lists);
     this.db
       .prepare(
-        `INSERT INTO folders (id, user_id, name, color, sort_order, icon, query, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO folders (id, user_id, name, color, sort_order, icon, query, list_rules, updated_at, deleted, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order,
-           icon=excluded.icon, query=excluded.query, updated_at=excluded.updated_at, deleted=excluded.deleted, seq=excluded.seq`,
+           icon=excluded.icon, query=excluded.query, list_rules=excluded.list_rules, updated_at=excluded.updated_at, deleted=excluded.deleted, seq=excluded.seq`,
       )
-      .run(f.id, userId, f.name, color, sortOrder, icon, query, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
+      .run(f.id, userId, f.name, color, sortOrder, icon, query, lists ? JSON.stringify(lists) : null, f.updatedAt, f.deleted ? 1 : 0, this.nextSeq());
     this.onChange?.(userId, origin, []);
     return null;
   }

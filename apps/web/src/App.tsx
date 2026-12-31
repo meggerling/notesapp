@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { useLiveQuery } from "dexie-react-hooks";
-import { cleanTag, escapeHtml, folderInk, isoDay, noteTitle, sortFolders } from "@quill/shared";
+import { BUILT_IN_LIST_RULES, PRIORITIES, cleanTag, escapeHtml, folderInk, isoDay, noteListRules, noteTitle, sortFolders } from "@quill/shared";
 import { db, sharedWithMe, type LocalFolder, type LocalNote } from "./db";
 import { type InvitePreview, acceptInvite, pendingInvite, previewInvite } from "./sharing";
 import { NetworkError } from "./api";
@@ -24,7 +24,7 @@ import { noteFromTemplate } from "./templates";
 import { onAppLink } from "./capture";
 import { CHECKLIST_BODY, type AppLink } from "./captureText";
 import { syncNow, syncStatus } from "./sync";
-import { settings } from "./settings";
+import { flagVars, setFolderLists, settings } from "./settings";
 import { consumeProviderResult, peekProviderResult } from "./account";
 import { isUnread, markSeen, seenStore } from "./seen";
 import { Editor, type Reveal } from "./Editor";
@@ -43,7 +43,7 @@ import { focusEditorSoon, focusPane, isMobile, refocusIfLost } from "./panes";
 import { viewPrefs } from "./viewPrefs";
 import { Menu, MenuSeparator, Overlays, Tip, confirmDialog, toast, useKeyboardInset } from "./ui";
 import { MoveSheet } from "./MoveSheet";
-import { ListOptionsSheet } from "./ListOptionsSheet";
+import { ListOptionsSheet, type ListOptionsTarget } from "./ListOptionsSheet";
 import { HistorySheet } from "./HistorySheet";
 import { PaneResizer, usePaneWidths } from "./PaneResizer";
 import { SearchField } from "./SearchField";
@@ -134,8 +134,8 @@ export function App() {
   const [menuNote, setMenuNote] = useState<string | null>(null);
   /** Notes being moved with the Move to Folder sheet. */
   const [moving, setMoving] = useState<string[] | null>(null);
-  /** The note whose List Options sheet is showing. */
-  const [listOptionsOf, setListOptionsOf] = useState<string | null>(null);
+  /** The note or folder whose List Options sheet is showing. */
+  const [listOptionsOf, setListOptionsOf] = useState<{ kind: "note" | "folder"; id: string } | null>(null);
   const [historyOf, setHistoryOf] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const appRef = useRef<HTMLDivElement>(null);
@@ -168,7 +168,29 @@ export function App() {
     [],
     [] as LocalFolder[],
   );
+  // Folders' list options, for working out their notes' rules anywhere (settings.ts).
+  useLayoutEffect(() => setFolderLists(folders), [folders]);
+  // Your flag colours (Settings ▸ Lists), on <body> so everything shows them; <html> keeps the theme's.
+  const defaultFlags = account.listDefaults.flags;
+  useLayoutEffect(() => {
+    const vars = flagVars(noteListRules(BUILT_IN_LIST_RULES, { flags: defaultFlags }));
+    for (const p of PRIORITIES) {
+      const v = vars[`--flag-${p}`];
+      if (v) document.body.style.setProperty(`--flag-${p}`, v);
+      else document.body.style.removeProperty(`--flag-${p}`);
+    }
+  }, [defaultFlags]);
   const folder = isFolder(scope) ? folders.find((f) => f.id === scope) : undefined;
+  // The List Options sheet's note or folder, as it is now (gone: no sheet).
+  const listOptionsTarget = useMemo((): ListOptionsTarget | null => {
+    if (!listOptionsOf) return null;
+    if (listOptionsOf.kind === "folder") {
+      const f = folders.find((x) => x.id === listOptionsOf.id);
+      return f ? { kind: "folder", folder: f } : null;
+    }
+    const n = everyNote.find((x) => x.id === listOptionsOf.id);
+    return n ? { kind: "note", note: n, folder: folders.find((x) => x.id === n.folderId) ?? null } : null;
+  }, [listOptionsOf, folders, everyNote]);
   // Smart Folders are saved searches: they're in the sidebar with the folders, but notes aren't put in them.
   const placeList = useMemo(() => places(folders), [folders]);
   const smart = folder?.query ? folder : undefined;
@@ -751,7 +773,8 @@ export function App() {
         });
       else setSelectedId(next ?? null);
     },
-    listOptions: (id) => setListOptionsOf(id),
+    listOptions: (id) => setListOptionsOf({ kind: "note", id }),
+    folderListOptions: (id) => setListOptionsOf({ kind: "folder", id }),
     history: (id) => setHistoryOf(id),
     chooseFolder: (ids) => {
       // By touch, a sheet of folders; with a keyboard or mouse, the ⌘K bar lists them.
@@ -1155,9 +1178,7 @@ export function App() {
       {historyOf && everyNote.some((n) => n.id === historyOf) && (
         <HistorySheet note={everyNote.find((n) => n.id === historyOf)!} onClose={() => setHistoryOf(null)} />
       )}
-      {listOptionsOf && everyNote.some((n) => n.id === listOptionsOf) && (
-        <ListOptionsSheet note={everyNote.find((n) => n.id === listOptionsOf)!} onClose={() => setListOptionsOf(null)} />
-      )}
+      {listOptionsTarget && <ListOptionsSheet target={listOptionsTarget} onClose={() => setListOptionsOf(null)} />}
       <ShortcutsSheet open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       {showSettings && (
         <SettingsSheet
