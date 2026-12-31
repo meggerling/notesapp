@@ -21,6 +21,7 @@ const VIA_COMMAND_BAR = {
   "app.goToNote": "clicking a note in the list is the mouse version",
   "nav.back": "the Mac app's Go menu; in a browser, the toolbar has no Back",
   "nav.forward": "the Mac app's Go menu; in a browser, the toolbar has no Forward",
+  "view.keepOnTop": "the Mac app's View menu and the toolbar of a note's own window; a browser can't keep a window on top",
 };
 /** Commands whose controls only show when signed in (the test runs signed out), and where they are. */
 const SIGNED_IN = {
@@ -2314,6 +2315,96 @@ test("on a phone: the folders screen, and Select mode in the note list", async (
   await bar.getByRole("button", { name: "Done" }).tap();
   await bar.waitFor({ state: "detached" });
   await page.locator(".list-bottom .search").waitFor();
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("the info panel (outline, about, settings) and focus mode", async () => {
+  const { context, page, errors } = await openApp();
+  await page.evaluate(async () => {
+    const { createNote } = await import("/src/actions.ts");
+    await createNote(null, "<h1>Trip</h1><p>one two three</p><h2>Flights</h2><p>four five</p><h3>Seats</h3><p>six</p><h2>Hotel</h2><p>seven</p>", { open: false });
+  });
+  await row(page, "Trip").click();
+  await page.locator(".editor-pane .ProseMirror").click();
+
+  // ⌥⌘I, or ⓘ in the toolbar: the headings (not the title), and how long the note is.
+  await page.keyboard.press(`${mod}+Alt+i`);
+  const panel = page.locator(".info-panel");
+  await panel.waitFor();
+  assert.deepEqual(await panel.locator(".info-outline").first().locator("button").allTextContents(), ["Flights", "Seats", "Hotel"]);
+  assert.equal(await panel.locator(".info-facts dd").first().textContent(), "11", "words, with the title and headings");
+  // A heading there scrolls the note to it.
+  await panel.locator(".info-outline button", { hasText: "Hotel" }).click();
+  // Its Settings tab is the note's settings, the same rows as Note Settings.
+  await panel.getByRole("tab", { name: "Settings" }).click();
+  await panel.locator('[data-setting="fullWidth"] input').click();
+  await page.locator(".editor-pane.full-width").waitFor();
+  await panel.locator('[data-setting="fullWidth"] .opt-back').click();
+  await page.waitForFunction(() => !document.querySelector(".editor-pane.full-width"));
+  // It stays open from note to note, and closes from its button.
+  await row(page, "Ideas").click();
+  await panel.waitFor();
+  await page.locator('.toolbar [data-command="note.info"]').click();
+  await panel.waitFor({ state: "detached" });
+
+  // Focus mode (⌘.): the note alone; Exit Focus, in the toolbar, brings the panes back.
+  await page.locator(".editor-pane .ProseMirror").click();
+  await page.keyboard.press(`${mod}+.`);
+  await page.waitForFunction(() => document.querySelector(".app").hasAttribute("data-focus"));
+  assert.ok(!(await page.locator(".sidebar").isVisible()) && !(await page.locator(".list-pane").isVisible()));
+  await page.locator(".toolbar").hover();
+  await page.locator(".focus-exit").click();
+  await page.locator(".list-pane").waitFor();
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("first run: Meet ProperNotes, a folder of notes to try things in", async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url);
+  // The sign-in screen: using the app without an account starts with the folder, not an empty app.
+  await page.getByRole("button", { name: "Use without an account" }).click();
+  const folder = page.locator('.sidebar [role="treeitem"]', { hasText: "Meet ProperNotes" });
+  await folder.waitFor();
+  await folder.click();
+  await page.waitForFunction(() => document.querySelectorAll('.note-list [role="option"]').length === 3);
+  assert.deepEqual(await page.$$eval('.note-list [role="option"]', (els) => els.map((e) => e.dataset.title)), ["Start here", "Make it yours", "Bring Claude or ChatGPT"]);
+  // Once: deleting it and coming back doesn't bring it again.
+  await page.evaluate(async () => {
+    const { welcome } = await import("/src/welcome.ts");
+    const { db } = await import("/src/db.ts");
+    await db.notes.clear();
+    await db.folders.clear();
+    await welcome();
+  });
+  assert.equal(await page.evaluate(async () => (await import("/src/db.ts")).db.folders.count()), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a note in a window of its own, and settings followed from one window to another", async () => {
+  const { context, page, errors } = await openApp();
+  await row(page, "Ideas").click();
+  // The note's ••• menu ▸ Open in New Window: that note alone, with no way "back" to a list.
+  await page.locator(".editor-pane .note-menu-btn").click();
+  const [solo] = await Promise.all([context.waitForEvent("page"), page.getByRole("menuitem", { name: "Open in New Window" }).click()]);
+  await solo.locator(".app[data-solo] .ProseMirror h1").waitFor();
+  assert.equal(await solo.locator(".ProseMirror h1").textContent(), "Ideas");
+  assert.ok(!(await solo.locator(".list-pane").isVisible()) && !(await solo.locator(".focus-exit").isVisible()));
+  // A browser can't keep a window on top: no button for it.
+  assert.equal(await solo.locator(".keep-on-top").count(), 0);
+  // What's typed there is in the first window's note.
+  await solo.locator(".ProseMirror").click();
+  await solo.keyboard.press(`${mod}+ArrowDown`);
+  await solo.keyboard.type(" from the other window");
+  await page.locator(".editor-pane .ProseMirror", { hasText: "from the other window" }).waitFor();
+  // A setting changed in one window is the setting in the other (the Mac app's Settings window relies on it).
+  await solo.evaluate(async () => (await import("/src/settings.ts")).settings.set({ spellcheck: false }));
+  await page.waitForFunction(async () => (await import("/src/settings.ts")).settings.get().spellcheck === false);
   assert.deepEqual(errors, []);
   await context.close();
 });

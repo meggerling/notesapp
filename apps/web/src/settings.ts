@@ -113,6 +113,14 @@ function read(): Settings {
 }
 
 let current = read();
+// Another window of the app changed the settings (the Mac app's Settings window, a second window or tab):
+// follow it, so one window doesn't show, or write back, what another has since changed.
+if (typeof window !== "undefined")
+  window.addEventListener?.("storage", (e) => {
+    if (e.key !== KEY) return;
+    current = read();
+    listeners.forEach((l) => l());
+  });
 
 export const settings = {
   get: () => current,

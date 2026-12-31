@@ -237,6 +237,8 @@ export function NoteMenuItems({ inEditor = false, reminder }: { inEditor?: boole
         </>
       )}
       <MenuSeparator />
+      <CommandItem id="note.info" />
+      {isEnabled(command("note.openWindow"), ctx) && <CommandItem id="note.openWindow" />}
       {isEnabled(command("note.history"), ctx) && <CommandItem id="note.history" />}
       {ctx.signedIn && <CommandItem id="note.copyLink" />}
       <CommandItem id="note.copyMarkdown" />
@@ -348,6 +350,12 @@ export function ViewMenuItems() {
       <MenuCheckboxItem command="view.pinned" checked={ctx.view.pinnedCollapsed} onChange={() => run("view.pinned")}>
         Collapse Pinned Notes
       </MenuCheckboxItem>
+      {isEnabled(command("view.focus"), ctx) && (
+        <>
+          <MenuSeparator />
+          <CommandItem id="view.focus" />
+        </>
+      )}
     </>
   );
 }
