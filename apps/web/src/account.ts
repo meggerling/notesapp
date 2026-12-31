@@ -150,7 +150,10 @@ export async function changePassword(currentPassword: string, newPassword: strin
 }
 
 export interface ConnectorInfo {
+  /** When the newest link was made. */
   createdAt: number;
+  /** How many links work. Missing from older servers, which allow one. */
+  count?: number;
 }
 
 export async function connectorInfo(): Promise<ConnectorInfo | null> {
@@ -255,9 +258,9 @@ export async function resendEmailCode() {
   await api("/api/me/email/resend", { method: "POST", body: {} });
 }
 
-/** Creates (or replaces) this account's AI connector link. The key is only ever shown now. */
+/** Creates an AI connector link; the account's other links keep working. The key is only ever shown now. */
 export async function createConnectorLink(): Promise<{ key: string; mcpUrl: string }> {
-  return api("/api/connector-key", { method: "POST" });
+  return api("/api/connector-key", { method: "POST", body: { keepOthers: true } });
 }
 
 export async function revokeConnectorLink() {

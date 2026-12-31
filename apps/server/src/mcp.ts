@@ -37,6 +37,25 @@ export function assistantFromUserAgent(ua: string | undefined): Assistant {
 }
 
 /**
+ * Tools that were renamed, old name → new. Assistants keep the tool list they read when a connector was
+ * added or a chat was started, sometimes for weeks, so a retired name has to keep working. They aren't
+ * listed, so nothing new picks them up. Add to this whenever a tool is renamed or merged.
+ */
+const RETIRED_TOOLS = new Map([
+  ["search_notes", "search"],
+  ["get_note", "fetch"],
+]);
+
+/** The JSON-RPC body with calls to retired tools pointed at their replacements. */
+export function withCurrentToolNames(body: unknown): unknown {
+  if (Array.isArray(body)) return body.map(withCurrentToolNames);
+  const m = body as { method?: unknown; params?: { name?: unknown } } | null | undefined;
+  if (m?.method !== "tools/call" || typeof m.params?.name !== "string") return body;
+  const name = RETIRED_TOOLS.get(m.params.name);
+  return name ? { ...m, params: { ...m.params, name } } : body;
+}
+
+/**
  * MCP tools for Claude (custom connectors / Claude Code / Claude Desktop) and
  * ChatGPT (developer-mode connectors / Apps SDK). `search` and `fetch` follow
  * the shape ChatGPT uses for deep research and company knowledge; the rest
