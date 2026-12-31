@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { welcome } from "./welcome";
 import { settings, isNative } from "./settings";
 import {
   type ProviderInfo,
@@ -110,6 +111,8 @@ export function AuthScreen({ signedOut, onClose, invite }: Props) {
       }
       if (mode === "reset") await resetPassword(server, email, code, password);
       else await signIn(mode, server, username, password, email, invite?.kind === "invite" ? invite.token : undefined);
+      // A new account starts with a few notes to try things in (not someone arriving by an invitation to a note).
+      if (mode === "signup" && !invite) void welcome();
       onClose?.();
     } catch (err) {
       setError(describeError(err));
@@ -355,7 +358,12 @@ export function AuthScreen({ signedOut, onClose, invite }: Props) {
             </button>
           )}
           {!onClose && (
-            <button type="button" className="link-btn muted" onClick={() => settings.set({ localOnly: true })}>
+            <button type="button" className="link-btn muted" 
+              onClick={() => {
+                if (!signedOut) void welcome();
+                settings.set({ localOnly: true });
+              }}
+            >
               {signedOut ? "Continue offline" : "Use without an account"}
             </button>
           )}

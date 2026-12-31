@@ -34,6 +34,7 @@ import { syncNow } from "../sync";
 import { FLAG_COUNTS, folderListsOf, listRulesOf, settings } from "../settings";
 import { isMac } from "../platform";
 import { isMobile } from "../panes";
+import { viewState } from "../viewState";
 import { lastUndo, remember, runUndo } from "../undo";
 import { SORT_NAMES, type SortBy } from "../viewPrefs";
 import { confirmDialog, toast } from "../ui";
@@ -324,6 +325,19 @@ export const appCommands: Command[] = [
     when: (ctx) => !!listNote(ctx),
     checked: (ctx) => !!listNote(ctx) && listRulesOf(listNote(ctx)).fullWidth,
     run: (ctx) => setListRules(ctx, { fullWidth: !listRulesOf(listNote(ctx)).fullWidth }),
+  },
+  {
+    id: "note.info",
+    title: () => (viewState.get().info ? "Hide Note Info" : "Show Note Info"),
+    name: "Note Info",
+    group: "Note",
+    keys: ["Mod-Alt-i"],
+    whileTyping: true,
+    icon: I.Info,
+    keywords: "outline headings contents word count backlinks statistics details inspector panel",
+    when: (ctx) => !!ctx.note,
+    checked: () => viewState.get().info,
+    run: () => viewState.toggleInfo(),
   },
   {
     id: "note.assistants",
@@ -778,6 +792,20 @@ export const appCommands: Command[] = [
     when: (ctx) => ctx.scope !== "flagged",
     checked: (ctx) => !ctx.view.gallery,
     run: (ctx) => ctx.app.setView({ gallery: false }),
+  },
+  {
+    id: "view.focus",
+    title: () => (viewState.get().focus ? "Exit Focus Mode" : "Focus Mode"),
+    name: "Focus Mode",
+    group: "View",
+    keys: ["Mod-."],
+    whileTyping: true,
+    icon: I.Focus,
+    keywords: "distraction free zen full screen hide panes write typewriter",
+    // A phone already shows the note alone.
+    when: (ctx) => !isMobile() && !!ctx.note,
+    checked: () => viewState.get().focus,
+    run: () => viewState.toggleFocus(),
   },
   {
     id: "view.select",

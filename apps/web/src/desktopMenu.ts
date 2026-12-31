@@ -142,6 +142,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "note.fullWidth",
       "note.assistants",
       "-",
+      "note.info",
       "note.history",
       "note.copyLink",
       "note.copyMarkdown",
@@ -153,7 +154,7 @@ const LAYOUT: { label: string; items: (string | "-" | { submenu: string; items: 
       "trash.empty",
     ],
   },
-  { label: "View", items: ["view.list", "view.gallery", "-", "view.sidebar", "-", "view.sort", "view.groupByDate", "view.compact", "view.pinned"] },
+  { label: "View", items: ["view.list", "view.gallery", "-", "view.sidebar", "view.focus", "-", "view.sort", "view.groupByDate", "view.compact", "view.pinned"] },
   { label: "Go", items: ["nav.back", "nav.forward", "-", "go.scope"] },
   { label: "Help", items: ["app.shortcuts"] },
 ];

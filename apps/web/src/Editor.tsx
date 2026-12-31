@@ -46,6 +46,8 @@ import { pickState, setPicks, togglePick, type PickState } from "./multiSelect";
 import { command, currentContext, isEnabled, keysOf, run, setActiveEditor } from "./commands";
 import { CommandButton, type ButtonState } from "./CommandButton";
 import { flagVars, isNative, listRulesOf, settings } from "./settings";
+import { viewState } from "./viewState";
+import { InfoPanel } from "./InfoPanel";
 import { ensureNotificationPermission } from "./notifications";
 import { Ring, statsOf } from "./NoteList";
 import { Menu, MenuGroup, MenuItem, MenuSeparator, Tip, confirmDialog, toast } from "./ui";
@@ -165,6 +167,7 @@ function NoteEditor({
     useCallback((l: () => void) => liveNote?.onPendingChange(l) ?? (() => {}), [liveNote]),
     () => liveNote?.pending ?? false,
   );
+  const { info } = useSyncExternalStore(viewState.subscribe, viewState.get);
   const trashed = note.trashedAt !== null;
   // Live, the server says what this connection may do (it reconnects if that changes).
   const [liveReadOnly, setLiveReadOnly] = useState(liveDoc?.authorizedScope === "readonly");
@@ -456,7 +459,7 @@ function NoteEditor({
   const current = folderOf(note.folderId);
 
   return (
-    <section className={"editor-pane" + (rules.fullWidth ? " full-width" : "")} style={flagVars(rules)} onPointerMove={(e) => e.pointerType === "mouse" && setTyping(false)}>
+    <section className={"editor-pane" + (rules.fullWidth ? " full-width" : "") + (info ? " with-info" : "")} style={flagVars(rules)} onPointerMove={(e) => e.pointerType === "mouse" && setTyping(false)}>
       <header className="toolbar">
         <button className="icon-btn mobile-only back" onClick={onBack} aria-label={`Back to ${backLabel}`}>
           <I.Back /> <span>{backLabel}</span>
@@ -536,10 +539,26 @@ function NoteEditor({
                 <I.Trash />
               </button>
             </Tip>
+            <Tip label={info ? "Hide Note Info" : "Note Info"} keys={keysOf("note.info")} side="bottom">
+              <button
+                className={"icon-btn desktop-only" + (info ? " active" : "")}
+                data-command="note.info"
+                onClick={() => run("note.info")}
+                aria-label="Note info"
+                aria-pressed={info}
+              >
+                <I.Info />
+              </button>
+            </Tip>
             <NoteMenuButton open={!!noteMenu} onOpen={setNoteMenu} own={!!note.lists} />
           </div>
         )}
+        {/* Focus mode: the way back, since the other panes (and their buttons) are away. */}
+        <button className="text-btn focus-exit" onClick={() => run("view.focus")} data-command="view.focus">
+          Exit Focus
+        </button>
       </header>
+      {info && <InfoPanel note={note} folder={current ?? null} linkedFrom={linkedFrom} onOpenNote={(id) => openLink(noteHref(id))} onClose={() => viewState.setInfo(false)} />}
       {editor && <FindBar editor={editor} />}
       <div className="editor-scroll" ref={scrollRef}>
         {trashed && <p className="trash-banner">This note is in the Trash. Recover it to edit.</p>}

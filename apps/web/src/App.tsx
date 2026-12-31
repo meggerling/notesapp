@@ -45,6 +45,7 @@ import { Menu, MenuSeparator, Overlays, Tip, confirmDialog, toast, useKeyboardIn
 import { MoveSheet } from "./MoveSheet";
 import { isDark, onDarkChange } from "./appearance";
 import { LevelSettingsSheet, type LevelTarget } from "./LevelSettings";
+import { viewState } from "./viewState";
 import { HistorySheet } from "./HistorySheet";
 import { PaneResizer, usePaneWidths } from "./PaneResizer";
 import { SearchField } from "./SearchField";
@@ -871,6 +872,7 @@ export function App() {
 
   const ink = folder ? folderInk(folder) : undefined;
   const paneWidths = usePaneWidths();
+  const { focus } = useSyncExternalStore(viewState.subscribe, viewState.get);
 
   return (
     <div
@@ -879,6 +881,7 @@ export function App() {
       data-view={view}
       data-ink={ink}
       data-sidebar={sidebarHidden ? "hidden" : undefined}
+      data-focus={focus && selected && !multi ? "" : undefined}
       data-gallery={gallery ? (galleryOpen && selected && !multi ? "note" : "grid") : undefined}
       style={paneWidths}
     >

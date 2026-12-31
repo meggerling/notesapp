@@ -392,3 +392,14 @@ export const Box = (p: SVGProps<SVGSVGElement>) => (
     <path d="m4 7.5 8 4.5 8-4.5M12 12v9" />
   </svg>
 );
+export const Info = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5.5M12 7.6v.2" />
+  </svg>
+);
+export const Focus = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M4 9V5.5A1.5 1.5 0 0 1 5.500 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.500V15" />
+  </svg>
+);

@@ -1,0 +1,28 @@
+/**
+ * Two things about how a note is shown that aren't the note's or the list's: the info panel beside it
+ * (docs/ux-update-plan.md §4; ⌥⌘I) and focus mode (the note alone, the other panes away). Kept on this
+ * device. On a phone the info panel is a sheet, so it doesn't stay open from one note to the next.
+ */
+import { isMobile } from "./panes";
+
+const KEY = "quill.info";
+let state = { info: !isMobile() && localStorage.getItem(KEY) === "1", focus: false };
+const listeners = new Set<() => void>();
+const set = (patch: Partial<typeof state>) => {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+};
+
+export const viewState = {
+  get: () => state,
+  subscribe(l: () => void) {
+    listeners.add(l);
+    return () => void listeners.delete(l);
+  },
+  setInfo(info: boolean) {
+    if (!isMobile()) localStorage.setItem(KEY, info ? "1" : "0");
+    set({ info });
+  },
+  toggleInfo: () => viewState.setInfo(!state.info),
+  toggleFocus: () => set({ focus: !state.focus }),
+};
